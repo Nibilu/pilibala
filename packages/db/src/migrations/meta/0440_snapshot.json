@@ -1,6 +1,6 @@
 {
-  "id": "dedfce21-7ff9-4079-b5da-4a74a856a251",
-  "prevId": "5b40e9ac-12aa-4757-aac7-36218c7500a8",
+  "id": "0c990bdc-6df0-44ca-8f21-28124f7b39e7",
+  "prevId": "d290d707-7d29-43a0-a697-06eecbdb743d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -28984,6 +28984,22 @@
           "method": "btree",
           "with": {}
         },
+        "environments_managed_plugin_environment_idx": {
+          "name": "environments_managed_plugin_environment_idx",
+          "columns": [
+            {
+              "expression": "(\"metadata\" ->> 'managedPluginEnvironment')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "jsonb_typeof(\"environments\".\"metadata\" -> 'managedPluginEnvironment') = 'string'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "environments_name_idx": {
           "name": "environments_name_idx",
           "columns": [
@@ -34864,6 +34880,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "legacy_process_settlement": {
+          "name": "legacy_process_settlement",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "last_output_at": {
           "name": "last_output_at",
           "type": "timestamp with time zone",
@@ -35071,6 +35093,28 @@
           ],
           "isUnique": false,
           "where": "\"heartbeat_runs\".\"status\" = 'scheduled_retry' and jsonb_typeof(\"heartbeat_runs\".\"result_json\"->'startupCancellation') = 'object'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "heartbeat_runs_tree_hold_suppression_idx": {
+          "name": "heartbeat_runs_tree_hold_suppression_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(\"result_json\"->'treeHoldSuppression'->>'holdId')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"heartbeat_runs\".\"status\" = 'cancelled' and \"heartbeat_runs\".\"result_json\" ? 'treeHoldSuppression'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -44407,6 +44451,256 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.native_provider_artifact_references": {
+      "name": "native_provider_artifact_references",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artifact_id": {
+          "name": "artifact_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "backup_id": {
+          "name": "backup_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "native_provider_artifact_references_artifact_idx": {
+          "name": "native_provider_artifact_references_artifact_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "artifact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "native_provider_artifact_references_run_idx": {
+          "name": "native_provider_artifact_references_run_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "artifact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"native_provider_artifact_references\".\"backup_id\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "native_provider_artifact_references_backup_idx": {
+          "name": "native_provider_artifact_references_backup_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "artifact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "backup_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"native_provider_artifact_references\".\"backup_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "native_provider_artifact_references_artifact_id_native_provider_artifacts_id_fk": {
+          "name": "native_provider_artifact_references_artifact_id_native_provider_artifacts_id_fk",
+          "tableFrom": "native_provider_artifact_references",
+          "tableTo": "native_provider_artifacts",
+          "columnsFrom": [
+            "artifact_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "native_provider_artifact_references_backup_id_native_harness_backups_id_fk": {
+          "name": "native_provider_artifact_references_backup_id_native_harness_backups_id_fk",
+          "tableFrom": "native_provider_artifact_references",
+          "tableTo": "native_harness_backups",
+          "columnsFrom": [
+            "backup_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.native_provider_artifacts": {
+      "name": "native_provider_artifacts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "closure_digest": {
+          "name": "closure_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "upload_token": {
+          "name": "upload_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "descriptor": {
+          "name": "descriptor",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "native_provider_artifacts_company_digest_idx": {
+          "name": "native_provider_artifacts_company_digest_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "closure_digest",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"native_provider_artifacts\".\"status\" = 'ready'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -64037,6 +64331,139 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.mcp_oauth_client_changes": {
+      "name": "mcp_oauth_client_changes",
+      "schema": "",
+      "columns": {
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "mcp_client_changes_revision_idx": {
+          "name": "mcp_client_changes_revision_idx",
+          "columns": [
+            {
+              "expression": "revision",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mcp_client_change_revision": {
+          "name": "mcp_client_change_revision",
+          "value": "\"mcp_oauth_client_changes\".\"revision\" >= 1"
+        },
+        "mcp_client_change_operation": {
+          "name": "mcp_client_change_operation",
+          "value": "\"mcp_oauth_client_changes\".\"operation\" IN ('upsert','delete')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.mcp_oauth_client_mirror_state": {
+      "name": "mcp_oauth_client_mirror_state",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "remote_responsibility": {
+          "name": "remote_responsibility",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "device_cutover_stack_id": {
+          "name": "device_cutover_stack_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "device_cutover_at": {
+          "name": "device_cutover_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "receipt": {
+          "name": "receipt",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mcp_client_mirror_singleton": {
+          "name": "mcp_client_mirror_singleton",
+          "value": "\"mcp_oauth_client_mirror_state\".\"id\" = 'public'"
+        },
+        "mcp_client_mirror_revision": {
+          "name": "mcp_client_mirror_revision",
+          "value": "\"mcp_oauth_client_mirror_state\".\"revision\" >= 0"
+        },
+        "mcp_device_cutover_identity": {
+          "name": "mcp_device_cutover_identity",
+          "value": "(\"mcp_oauth_client_mirror_state\".\"device_cutover_at\" IS NULL AND \"mcp_oauth_client_mirror_state\".\"device_cutover_stack_id\" IS NULL) OR (\"mcp_oauth_client_mirror_state\".\"device_cutover_at\" IS NOT NULL AND \"mcp_oauth_client_mirror_state\".\"device_cutover_stack_id\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.mcp_oauth_clients": {
       "name": "mcp_oauth_clients",
       "schema": "",
@@ -64104,6 +64531,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "ingress_owner": {
+          "name": "ingress_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'tenant'"
         },
         "device_code_hash": {
           "name": "device_code_hash",
@@ -64260,7 +64694,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "mcp_device_ingress_owner": {
+          "name": "mcp_device_ingress_owner",
+          "value": "\"mcp_oauth_device_requests\".\"ingress_owner\" IN ('tenant','cloud')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.mcp_oauth_grants": {
@@ -64320,6 +64759,19 @@
         "revoked_at": {
           "name": "revoked_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revocation_revision": {
+          "name": "revocation_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "revocation_index_receipt": {
+          "name": "revocation_index_receipt",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -64653,6 +65105,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "revocation_revision": {
+          "name": "revocation_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -64688,6 +65147,33 @@
           "columns": [
             {
               "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mcp_oauth_tokens_revocation_revision_idx": {
+          "name": "mcp_oauth_tokens_revocation_revision_idx",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "revocation_revision",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
