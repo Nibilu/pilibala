@@ -1,6 +1,6 @@
 {
-  "id": "c88ec89d-ff6e-4b78-8b80-068d3375a6d0",
-  "prevId": "4839b071-2dd1-4d71-ba1a-19b040d8d33f",
+  "id": "fc291982-7cb7-476d-af1b-897c656d4879",
+  "prevId": "c8fecdd3-9df8-4f88-bea4-d60e7e23daf7",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1783,6 +1783,518 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.agent_capability_observations": {
+      "name": "agent_capability_observations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "adapter_type": {
+          "name": "adapter_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "endpoint_label": {
+          "name": "endpoint_label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unversioned'"
+        },
+        "protocol_version": {
+          "name": "protocol_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operations": {
+          "name": "operations",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "error": {
+          "name": "error",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "document": {
+          "name": "document",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_extras": {
+          "name": "observed_extras",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "freshness_deadline": {
+          "name": "freshness_deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by_user_id": {
+          "name": "requested_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by_agent_id": {
+          "name": "requested_by_agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "agent_capability_observations_company_agent_checked_idx": {
+          "name": "agent_capability_observations_company_agent_checked_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "checked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_capability_observations_agent_checked_idx": {
+          "name": "agent_capability_observations_agent_checked_idx",
+          "columns": [
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "checked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_capability_observations_agent_adapter_checked_uq": {
+          "name": "agent_capability_observations_agent_adapter_checked_uq",
+          "columns": [
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "adapter_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "checked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "agent_capability_observations_company_id_companies_id_fk": {
+          "name": "agent_capability_observations_company_id_companies_id_fk",
+          "tableFrom": "agent_capability_observations",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agent_capability_observations_agent_id_agents_id_fk": {
+          "name": "agent_capability_observations_agent_id_agents_id_fk",
+          "tableFrom": "agent_capability_observations",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_capability_observations_requested_by_agent_id_agents_id_fk": {
+          "name": "agent_capability_observations_requested_by_agent_id_agents_id_fk",
+          "tableFrom": "agent_capability_observations",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "requested_by_agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "capability_observations_company_agent_fk": {
+          "name": "capability_observations_company_agent_fk",
+          "tableFrom": "agent_capability_observations",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "company_id",
+            "agent_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "capability_observations_company_requester_fk": {
+          "name": "capability_observations_company_requester_fk",
+          "tableFrom": "agent_capability_observations",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "company_id",
+            "requested_by_agent_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agent_capability_observations_company_id_uq": {
+          "name": "agent_capability_observations_company_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.agent_capability_upgrade_requests": {
+      "name": "agent_capability_upgrade_requests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observation_id": {
+          "name": "observation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "selected_agent_id": {
+          "name": "selected_agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "diff": {
+          "name": "diff",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_by_user_id": {
+          "name": "requested_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by_agent_id": {
+          "name": "requested_by_agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "admission_state": {
+          "name": "admission_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'awaiting_user_confirmation'"
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_by_user_id": {
+          "name": "confirmed_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "capability_upgrade_key_uq": {
+          "name": "capability_upgrade_key_uq",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "capability_upgrade_observation_uq": {
+          "name": "capability_upgrade_observation_uq",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "capability_upgrade_issue_uq": {
+          "name": "capability_upgrade_issue_uq",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "agent_capability_upgrade_requests_company_id_companies_id_fk": {
+          "name": "agent_capability_upgrade_requests_company_id_companies_id_fk",
+          "tableFrom": "agent_capability_upgrade_requests",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "capability_upgrade_observation_fk": {
+          "name": "capability_upgrade_observation_fk",
+          "tableFrom": "agent_capability_upgrade_requests",
+          "tableTo": "agent_capability_observations",
+          "columnsFrom": [
+            "company_id",
+            "observation_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "capability_upgrade_issue_fk": {
+          "name": "capability_upgrade_issue_fk",
+          "tableFrom": "agent_capability_upgrade_requests",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "company_id",
+            "issue_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "capability_upgrade_agent_fk": {
+          "name": "capability_upgrade_agent_fk",
+          "tableFrom": "agent_capability_upgrade_requests",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "company_id",
+            "selected_agent_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "capability_upgrade_requester_fk": {
+          "name": "capability_upgrade_requester_fk",
+          "tableFrom": "agent_capability_upgrade_requests",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "company_id",
+            "requested_by_agent_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "capability_upgrade_admission_check": {
+          "name": "capability_upgrade_admission_check",
+          "value": "(\"agent_capability_upgrade_requests\".\"admission_state\" = 'awaiting_user_confirmation' AND \"agent_capability_upgrade_requests\".\"confirmed_at\" IS NULL AND \"agent_capability_upgrade_requests\".\"confirmed_by_user_id\" IS NULL) OR (\"agent_capability_upgrade_requests\".\"admission_state\" = 'admitted' AND \"agent_capability_upgrade_requests\".\"confirmed_at\" IS NOT NULL AND \"agent_capability_upgrade_requests\".\"confirmed_by_user_id\" IS NOT NULL)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.agent_commentary": {
@@ -10745,8 +11257,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "paperclip_user_id": {
-          "name": "paperclip_user_id",
+        "pilibala_user_id": {
+          "name": "pilibala_user_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -10808,7 +11320,7 @@
               "nulls": "last"
             },
             {
-              "expression": "paperclip_user_id",
+              "expression": "pilibala_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -16379,7 +16891,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'paperclip_managed'"
+          "default": "'pilibala_managed'"
         },
         "external_ref": {
           "name": "external_ref",
@@ -27067,7 +27579,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"environments\".\"driver\" = 'sandbox' AND (\"environments\".\"metadata\" ->> 'managedByPaperclip')::boolean = true",
+          "where": "\"environments\".\"driver\" = 'sandbox' AND (\"environments\".\"metadata\" ->> 'managedByPilibala')::boolean = true",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -29336,21 +29848,21 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'paperclip-feedback-envelope-v2'"
+          "default": "'pilibala-feedback-envelope-v2'"
         },
         "bundle_version": {
           "name": "bundle_version",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'paperclip-feedback-bundle-v2'"
+          "default": "'pilibala-feedback-bundle-v2'"
         },
         "payload_version": {
           "name": "payload_version",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'paperclip-feedback-v1'"
+          "default": "'pilibala-feedback-v1'"
         },
         "payload_digest": {
           "name": "payload_digest",
@@ -32529,8 +33041,8 @@
           "method": "btree",
           "with": {}
         },
-        "heartbeat_runs_company_ctx_paperclip_issue_created_idx": {
-          "name": "heartbeat_runs_company_ctx_paperclip_issue_created_idx",
+        "heartbeat_runs_company_ctx_pilibala_issue_created_idx": {
+          "name": "heartbeat_runs_company_ctx_pilibala_issue_created_idx",
           "columns": [
             {
               "expression": "company_id",
@@ -32539,7 +33051,7 @@
               "nulls": "last"
             },
             {
-              "expression": "(\"context_snapshot\" -> 'paperclipIssue' ->> 'id')",
+              "expression": "(\"context_snapshot\" -> 'pilibalaIssue' ->> 'id')",
               "asc": true,
               "isExpression": true,
               "nulls": "last"
@@ -46268,6 +46780,19 @@
           "notNull": true,
           "default": false
         },
+        "lifecycle": {
+          "name": "lifecycle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'standing'"
+        },
+        "bound_issue_id": {
+          "name": "bound_issue_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -53305,7 +53830,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'paperclip_vault'"
+          "default": "'pilibala_vault'"
         },
         "external_credential": {
           "name": "external_credential",
@@ -53582,11 +54107,11 @@
         },
         "tool_connections_credential_source_check": {
           "name": "tool_connections_credential_source_check",
-          "value": "\"tool_connections\".\"credential_source\" in ('paperclip_vault', 'vercel_connect')"
+          "value": "\"tool_connections\".\"credential_source\" in ('pilibala_vault', 'vercel_connect')"
         },
         "tool_connections_credential_source_one_of_check": {
           "name": "tool_connections_credential_source_one_of_check",
-          "value": "(\n      (\"tool_connections\".\"credential_source\" = 'paperclip_vault' and \"tool_connections\".\"external_credential\" is null)\n      or\n      (\"tool_connections\".\"credential_source\" = 'vercel_connect' and \"tool_connections\".\"external_credential\" is not null and jsonb_array_length(\"tool_connections\".\"credential_refs\") = 0 and jsonb_array_length(\"tool_connections\".\"credential_secret_refs\") = 0)\n    )"
+          "value": "(\n      (\"tool_connections\".\"credential_source\" = 'pilibala_vault' and \"tool_connections\".\"external_credential\" is null)\n      or\n      (\"tool_connections\".\"credential_source\" = 'vercel_connect' and \"tool_connections\".\"external_credential\" is not null and jsonb_array_length(\"tool_connections\".\"credential_refs\") = 0 and jsonb_array_length(\"tool_connections\".\"credential_secret_refs\") = 0)\n    )"
         },
         "tool_connections_credential_policy_check": {
           "name": "tool_connections_credential_policy_check",
@@ -57734,7 +58259,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'paperclip_managed'"
+          "default": "'pilibala_managed'"
         },
         "provider_config_id": {
           "name": "provider_config_id",
@@ -60844,6 +61369,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "generation": {
           "name": "generation",
           "type": "integer",
@@ -61032,6 +61563,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "muse_bindings_active_grant_uq": {
+          "name": "muse_bindings_active_grant_uq",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"muse_agent_bindings\".\"revoked_at\" IS NULL AND \"muse_agent_bindings\".\"grant_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -61059,6 +61606,19 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "muse_agent_bindings_grant_id_mcp_oauth_grants_id_fk": {
+          "name": "muse_agent_bindings_grant_id_mcp_oauth_grants_id_fk",
+          "tableFrom": "muse_agent_bindings",
+          "tableTo": "mcp_oauth_grants",
+          "columnsFrom": [
+            "grant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -62104,6 +62664,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "continuation_receipt_id": {
+          "name": "continuation_receipt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "digest": {
           "name": "digest",
