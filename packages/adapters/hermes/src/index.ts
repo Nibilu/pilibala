@@ -237,10 +237,14 @@ export function createServerAdapter(): ServerAdapterModule {
     // Persistence-boundary write-guard: the (provider, model) pair is validated
     // against the provider's LIVE catalog before an agent config is stored, so
     // switching a model keeps the current provider and a stale/foreign pair is
-    // rejected at write time instead of mis-routing at run time.
-    validateConfig: async (adapterConfig) => {
+    // rejected at write time instead of mis-routing at run time. A pair
+    // identical to the agent's prior stored pair is grandfathered (AMB-392):
+    // the guard gates NEW pairs, so an unrelated edit — toggling quiet output,
+    // changing an env binding — must not be blocked by a stored pair that
+    // predates the guard.
+    validateConfig: async (adapterConfig, context) => {
       const { validateHermesAdapterConfig } = await import("./server/model-pair.js");
-      await validateHermesAdapterConfig(adapterConfig);
+      await validateHermesAdapterConfig(adapterConfig, { priorConfig: context?.priorConfig ?? null });
     },
   };
 }

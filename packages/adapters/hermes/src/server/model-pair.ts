@@ -36,6 +36,16 @@ export interface HermesModelPairDeps {
   listProviders?: () => Promise<HermesProviderEntryLike[]>;
   listProviderModels?: (provider: string) => Promise<HermesModelListResultLike>;
   detectModel?: () => Promise<{ model: string } | null>;
+  /**
+   * The agent's persisted adapter config before this write, when the caller is
+   * updating an existing agent (null/omitted on create and draft paths). A
+   * (provider, model) pair identical to the prior pair is grandfathered:
+   * this guard rejects NEW incoherent pairs at the write boundary, so an
+   * unrelated edit — a runtime/harness toggle, an env binding — must not be
+   * blocked by a stored pair that predates the guard (AMB-392). Any change to
+   * either side of the pair re-enables full validation.
+   */
+  priorConfig?: Record<string, unknown> | null;
 }
 
 function configString(value: unknown): string {
@@ -49,6 +59,16 @@ export async function validateHermesAdapterConfig(
   const provider = configString(config.provider);
   const model = configString(config.model);
   if (provider === "auto") return;
+
+  // Grandfather an unchanged pair (AMB-392): this guard rejects NEW incoherent
+  // pairs at the write boundary. When the write keeps the stored (provider,
+  // model) pair — e.g. the user only toggled a runtime/harness option — the
+  // pair predates this write and must not block it. Legacy `auto` and the
+  // modern empty selection mean the same inherited-host behavior, so an
+  // `auto`→empty rewrite of an unchanged pair still counts as unchanged.
+  const priorProvider = configString(deps.priorConfig?.provider);
+  const priorModel = configString(deps.priorConfig?.model);
+  if (provider === (priorProvider === "auto" ? "" : priorProvider) && model === priorModel) return;
 
   // Default-path invariant: with no explicit provider the ONLY model Hermes
   // can resolve is the host config's own default. Hermes keeps a slash-form
