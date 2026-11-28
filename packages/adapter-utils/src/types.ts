@@ -618,8 +618,18 @@ export interface ServerAdapterModule {
    * adapter's LIVE provider catalog — never against static config-file
    * heuristics (name-prefix inference, cached snapshots), which are not the
    * provider's source of truth.
+   *
+   * `context.priorConfig` carries the agent's persisted adapter config before
+   * this write (update paths only; null/omitted on create). An adapter may
+   * grandfather a pair (e.g. provider↔model) that is identical to the prior
+   * one: the boundary guards NEW incoherent pairs, so an unrelated edit (a
+   * runtime toggle, an env binding) must not be blocked by a stored pair that
+   * predates the guard.
    */
-  validateConfig?: (adapterConfig: Record<string, unknown>) => Promise<void>;
+  validateConfig?: (
+    adapterConfig: Record<string, unknown>,
+    context?: { priorConfig?: Record<string, unknown> | null },
+  ) => Promise<void>;
   /**
    * Optional: return a declarative config schema so the UI can render
    * adapter-specific form fields without shipping React components.

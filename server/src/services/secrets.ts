@@ -981,6 +981,13 @@ export function secretService(db: Db | DbTransaction) {
     strictMode?: boolean;
     adapterType?: string | null;
     actor?: { userId?: string | null; agentId?: string | null };
+    /**
+     * The agent's persisted adapter config before this write (update paths
+     * only; create paths omit it). Handed to the adapter's write-guard as
+     * `context.priorConfig` so an unchanged provider↔model pair is
+     * grandfathered instead of blocking an unrelated edit (AMB-392).
+     */
+    priorAdapterConfig?: unknown;
   };
 
   async function getById(id: string, source: Pick<Db | DbTransaction, "select"> = db) {
@@ -1972,7 +1979,7 @@ export function secretService(db: Db | DbTransaction) {
       const adapter = findActiveServerAdapter(opts.adapterType);
       if (adapter?.validateConfig) {
         try {
-          await adapter.validateConfig(normalized);
+          await adapter.validateConfig(normalized, { priorConfig: asRecord(opts?.priorAdapterConfig) });
         } catch (err) {
           throw badRequest(
             err instanceof Error ? err.message : "Adapter config failed validation",

@@ -2209,6 +2209,7 @@ export function agentRoutes(
     adapterConfig: Record<string, unknown>;
     constraintAdapterConfig?: Record<string, unknown>;
     setupOnly?: boolean;
+    priorAdapterConfig?: unknown;
   }): Promise<Record<string, unknown>> {
     const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
       input.companyId,
@@ -2216,6 +2217,7 @@ export function agentRoutes(
       {
         strictMode: strictSecretsMode,
         adapterType: input.adapterType ?? null,
+        priorAdapterConfig: input.priorAdapterConfig,
       },
     );
     const incompleteModelSetup = input.setupOnly && input.adapterType === "pilibala_runner"
@@ -5239,7 +5241,7 @@ export function agentRoutes(
     const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
       existing.companyId,
       syncedAdapterConfig,
-      { strictMode: strictSecretsMode, adapterType: existing.adapterType },
+      { strictMode: strictSecretsMode, adapterType: existing.adapterType, priorAdapterConfig: existingAdapterConfig },
     );
     const actor = getActorInfo(req);
     const agent = await svc.update(
@@ -5324,7 +5326,7 @@ export function agentRoutes(
     const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
       existing.companyId,
       adapterConfig,
-      { strictMode: strictSecretsMode, adapterType: existing.adapterType },
+      { strictMode: strictSecretsMode, adapterType: existing.adapterType, priorAdapterConfig: existing.adapterConfig },
     );
     await svc.update(
       id,
@@ -5816,24 +5818,39 @@ export function agentRoutes(
       // reject a model the bound connection serves with "not served by
       // provider …". Once a binding exists, the connection's catalog is the
       // pair's truth (validated separately in validateManagedAgentBinding).
-      const effectiveAdapterConfigForPersistence = (() => {
-        if (requestedAdapterType !== "hermes_local") return effectiveAdapterConfig;
-        const effectiveAiBinding = aiRuntimeConnectionBindingSchema.safeParse(
+      // The same projection applies to the grandfathered prior pair (AMB-392):
+      // strip the inert provider from BOTH sides so an unchanged pair still
+      // compares as unchanged instead of re-triggering the guard on every
+      // unrelated save.
+      const effectiveHermesAiBinding = requestedAdapterType === "hermes_local"
+        ? aiRuntimeConnectionBindingSchema.safeParse(
           requestedRuntimeConfig ? requestedRuntimeConfig.aiConnection : existing.runtimeConfig.aiConnection,
-        ).data;
-        if (!effectiveAiBinding || effectiveAiBinding.mode === "router" || !("provider" in effectiveAdapterConfig)) {
-          return effectiveAdapterConfig;
+        ).data
+        : undefined;
+      const stripConnectionOwnedProvider = (config: Record<string, unknown>): Record<string, unknown> => {
+        if (!effectiveHermesAiBinding || effectiveHermesAiBinding.mode === "router" || !("provider" in config)) {
+          return config;
         }
         // Copy: rawEffectiveAdapterConfig may alias the persisted record when
         // the patch does not carry an adapterConfig of its own.
-        const withoutProvider = { ...effectiveAdapterConfig };
+        const withoutProvider = { ...config };
         delete withoutProvider.provider;
         return withoutProvider;
-      })();
+      };
+      const effectiveAdapterConfigForPersistence = stripConnectionOwnedProvider(effectiveAdapterConfig);
+      // The prior side of the grandfathered pair: only an update that keeps the
+      // same adapter type compares against the stored config; a type switch
+      // validates the new config with no prior (null).
+      const priorAdapterConfigForPersistence = changingAdapterType
+        ? null
+        : requestedAdapterType === "hermes_local"
+          ? stripConnectionOwnedProvider(existingAdapterConfig)
+          : existingAdapterConfig;
       const normalizedEffectiveAdapterConfig = await normalizeMediatedAdapterConfigForPersistence({
         companyId: existing.companyId,
         adapterType: requestedAdapterType,
         adapterConfig: effectiveAdapterConfigForPersistence,
+        priorAdapterConfig: priorAdapterConfigForPersistence,
         setupOnly: existing.lifecycleHolds?.includes("setup"),
       });
       patchData.adapterConfig = syncInstructionsBundleConfigFromFilePath(existing, normalizedEffectiveAdapterConfig);
