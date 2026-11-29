@@ -72,10 +72,21 @@ export async function prepareAgentConfiguration(db: Db, existing: AgentConfigura
     Object.prototype.hasOwnProperty.call(normalizedPatch, "adapterConfig") &&
     isPlainRecord(normalizedPatch.adapterConfig)
   ) {
+    // The persistence-boundary write-guard runs here a second time for every
+    // svc.update that carries an adapterConfig (the route paths already
+    // normalized it). Without the prior config this pass would re-validate an
+    // unchanged stored pair as a NEW incoherent pair and re-block exactly the
+    // unrelated edits the route-level grandfathering just allowed (AMB-392).
+    // A patch that switches the adapter type validates with no prior.
+    const changingAdapterType = normalizedPatch.adapterType !== undefined
+      && normalizedPatch.adapterType !== existing.adapterType;
     const normalizedAdapterConfig = await secretService(db).normalizeAdapterConfigForPersistence(
       existing.companyId,
       normalizedPatch.adapterConfig,
-      { adapterType: (normalizedPatch.adapterType ?? existing.adapterType) as string },
+      {
+        adapterType: (normalizedPatch.adapterType ?? existing.adapterType) as string,
+        priorAdapterConfig: changingAdapterType ? null : existing.adapterConfig,
+      },
     );
     normalizedPatch.adapterConfig = normalizePilibalaRunnerAdapterConfig(
       (normalizedPatch.adapterType ?? existing.adapterType) as string,

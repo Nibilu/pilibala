@@ -5444,7 +5444,10 @@ export function agentRoutes(
     const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
       existing.companyId,
       result.adapterConfig,
-      { strictMode: strictSecretsMode, adapterType: existing.adapterType },
+      // An instructions-file write is an unrelated edit: it must not be
+      // blocked by a stored (provider, model) pair that predates the guard
+      // (AMB-392), so hand the write-guard the agent's prior config.
+      { strictMode: strictSecretsMode, adapterType: existing.adapterType, priorAdapterConfig: existing.adapterConfig },
     );
     await svc.update(
       id,
