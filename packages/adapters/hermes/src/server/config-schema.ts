@@ -73,6 +73,19 @@ export function getConfigSchema(): AdapterConfigSchema {
         meta: acpVisible,
       },
       {
+        key: "permissionMode",
+        label: "ACP permission mode",
+        type: "select",
+        default: DEFAULT_ACP_ENGINE_PERMISSION_MODE,
+        options: [
+          { value: "approve-all", label: "Full auto (approve all)" },
+          { value: "approve-reads", label: "Board approvals for non-reads" },
+          { value: "deny-all", label: "Deny all" },
+        ],
+        hint: "approve-reads routes non-read tool permission requests to the board approval card. approve-all/deny-all decide without the board.",
+        meta: acpVisible,
+      },
+      {
         key: "stateDir",
         label: "ACP state directory",
         type: "text",
