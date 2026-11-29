@@ -2912,6 +2912,12 @@ class AutoApprovalIssueMissingError extends Error {
 function toCompactIssue(issue: any): CompactIssue {
   return {
     externalConversationState: issue.externalConversationState ?? null,
+    // Compact rows must carry the server's display-status projection: the
+    // shared task-status glyph contract (task-status-presentation.ts) resolves
+    // every list surface through it, and falling back to the raw status here
+    // made list rows render "In Progress" while the issue view rendered the
+    // projected status (AMB-424).
+    displayStatus: issue.displayStatus ?? null,
     id: issue.id,
     companyId: issue.companyId,
     projectId: issue.projectId,
