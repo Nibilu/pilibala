@@ -38,6 +38,16 @@ describe("hermes adapter config schema (AMB-267 / C5)", () => {
     expect(verboseHint).toContain("Never changes the rendered transcript");
   });
 
+  it("exposes the ACP permission mode with the bridge semantics (AMB-406)", () => {
+    const permissionMode = field("permissionMode");
+    expect(permissionMode?.type).toBe("select");
+    expect(permissionMode?.default).toBe("approve-all");
+    expect(permissionMode?.meta?.visibleWhen).toEqual({ key: "engine", values: ["acp"] });
+    const values = (permissionMode?.options ?? []).map((o) => o.value);
+    expect(values).toEqual(["approve-all", "approve-reads", "deny-all"]);
+    expect(String(permissionMode?.hint ?? "")).toContain("board approval card");
+  });
+
   it("describes the pilibalaApiUrl engine scope honestly", () => {
     const hint = String(field("pilibalaApiUrl")?.hint ?? "");
     expect(hint).toContain("ACP engine ignores it");

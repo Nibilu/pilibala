@@ -1,6 +1,7 @@
 import type { AdapterConfigSchema } from "@pilibalaai/adapter-utils";
 import {
   DEFAULT_ACP_ENGINE_MODE,
+  DEFAULT_ACP_ENGINE_PERMISSION_MODE,
   DEFAULT_ACP_ENGINE_NON_INTERACTIVE_PERMISSIONS,
   DEFAULT_ACP_ENGINE_WARM_HANDLE_IDLE_MS,
 } from "@pilibalaai/adapter-utils/acpx-engine/constants";
@@ -51,6 +52,19 @@ export function getConfigSchema(): AdapterConfigSchema {
           { value: "fail", label: "Fail" },
         ],
         hint: "Fallback if the ACP agent asks for input outside an interactive session.",
+        meta: acpVisible,
+      },
+      {
+        key: "permissionMode",
+        label: "ACP permission mode",
+        type: "select",
+        default: DEFAULT_ACP_ENGINE_PERMISSION_MODE,
+        options: [
+          { value: "approve-all", label: "Full auto (approve all)" },
+          { value: "approve-reads", label: "Board approvals for non-reads" },
+          { value: "deny-all", label: "Deny all" },
+        ],
+        hint: "approve-reads routes non-read tool permission requests to the board approval card. approve-all/deny-all decide without the board.",
         meta: acpVisible,
       },
       {
