@@ -272,10 +272,11 @@ export async function awaitBoardToolApproval(
         status: "pending",
         payload: {
           title: `Tool approval: ${request.toolName}`,
-          gateway: "hermes_gateway",
+          gateway: request.source ?? "hermes_gateway",
           toolName: request.toolName,
           command: request.command,
           requestId: request.requestId,
+          ...(request.acpSessionId ? { acpSessionId: request.acpSessionId } : {}),
           runId: input.runId,
           agentName: input.agentName,
           choices: request.choices,

@@ -285,6 +285,10 @@ export interface AdapterExecutionContext {
     command: string | null;
     requestId: string | null;
     choices: string[];
+    /** ACP session identity (acpx bridge, AMB-405); absent on gateway lanes. */
+    acpSessionId?: string;
+    /** Approval surface tag persisted into the approvals payload; defaults to the legacy gateway tag. */
+    source?: string;
   }) => Promise<{ choice: string } | null>;
   /**
    * Reports the provider-side run identifier as soon as the adapter has

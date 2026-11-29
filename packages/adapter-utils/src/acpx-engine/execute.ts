@@ -113,6 +113,7 @@ import {
   type AcpRuntimeUsageCost,
   type AcpSessionRecord,
 } from "acpx/runtime";
+import { bridgeAcpxPermissionRequest } from "./permission-bridge.js";
 import {
   ACP_TOOL_KINDS,
   ACPX_CLAUDE_MCP_TOOL_TIMEOUT_MS,
@@ -4844,12 +4845,19 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           // must not merge the Pilibala server's ambient environment back in
           // when it spawns the provider child.
           inheritProcessEnv: false,
-          // Observe permission requests without deciding them: returning
-          // undefined leaves the decision to ACPX's permission-mode resolver.
+          // approve-all / deny-all: observe without deciding (mode resolver
+          // owns the outcome, unchanged). approve-reads: bridge the escalated
+          // request to the host's board approval gate (AMB-405) — inline
+          // await, no side pump.
           onPermissionRequest: async (request) => {
             const toolCallId = request.raw?.toolCall?.toolCallId;
             if (typeof toolCallId === "string" && toolCallId) permissionRequestedToolCallIds.add(toolCallId);
-            return undefined;
+            return bridgeAcpxPermissionRequest({
+              request,
+              permissionMode: prepared.permissionMode,
+              onToolApproval: ctx.onToolApproval,
+              log: (line) => ctx.onLog("stdout", line),
+            }).catch(() => undefined);
           },
           onAgentStderr: prepared.childStderrLogPath
             ? (chunk) => routeChildStderr(childStderrState, chunk)
