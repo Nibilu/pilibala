@@ -137,3 +137,79 @@ describe("validateHermesAdapterConfig (provider↔model live pair guard)", () =>
     ).rejects.toThrow(/without a provider/);
   });
 });
+
+describe("validateHermesAdapterConfig grandfathering (AMB-392)", () => {
+  // The exact AMB-392 pair: an agent whose stored config predates the guard
+  // holds a model without a provider. Toggling a runtime/harness option keeps
+  // that pair, so the write must pass instead of re-blocking an unchanged pair.
+  test("grandfathers an unchanged model-only pair that predates the guard", async () => {
+    await expect(
+      validateHermesAdapterConfig(
+        { model: "minimaxai/minimax-m3.1-flash" },
+        {
+          ...depsWith({}),
+          detectModel: async () => ({ model: "z-ai/glm-5.3-flash" }),
+          priorConfig: { model: "minimaxai/minimax-m3.1-flash" },
+        },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("still rejects a NEW model-only pair on the create path (no prior config)", async () => {
+    await expect(
+      validateHermesAdapterConfig(
+        { model: "minimaxai/minimax-m3.1-flash" },
+        {
+          ...depsWith({}),
+          detectModel: async () => ({ model: "z-ai/glm-5.3-flash" }),
+        },
+      ),
+    ).rejects.toThrow(/without a provider/);
+  });
+
+  test("re-validates when the model side of the pair changes", async () => {
+    const deps = {
+      ...depsWith({}),
+      detectModel: async () => ({ model: "z-ai/glm-5.3-flash" }),
+      priorConfig: { model: "minimaxai/minimax-m3.1-flash" },
+    };
+    await expect(
+      validateHermesAdapterConfig({ model: "01-ai/yi-large" }, deps),
+    ).rejects.toThrow(/without a provider/);
+  });
+
+  test("grandfathers an unchanged explicit pair without consulting the live catalog, re-validates a changed one", async () => {
+    const deps = {
+      ...depsWith({ models: { provider: "nvidia", models: [], discovered: true } }),
+      priorConfig: { provider: "nvidia", model: "deepseek-ai/deepseek-v4.1-flash" },
+    };
+    // Unchanged pair: grandfathered — the empty discovered catalog would
+    // otherwise reject it even though nothing about the pair changed.
+    await expect(
+      validateHermesAdapterConfig(
+        { provider: "nvidia", model: "deepseek-ai/deepseek-v4.1-flash" },
+        deps,
+      ),
+    ).resolves.toBeUndefined();
+    // Changed model: the guard rejects on the same catalog.
+    await expect(
+      validateHermesAdapterConfig(
+        { provider: "nvidia", model: "deepseek-ai/deepseek-v4.1-x" },
+        deps,
+      ),
+    ).rejects.toThrow(/not served by provider "nvidia"/);
+  });
+
+  test("treats a legacy auto prior provider as the empty selection", async () => {
+    await expect(
+      validateHermesAdapterConfig(
+        { model: "minimaxai/minimax-m3.1-flash" },
+        {
+          ...depsWith({}),
+          detectModel: async () => ({ model: "z-ai/glm-5.3-flash" }),
+          priorConfig: { provider: "auto", model: "minimaxai/minimax-m3.1-flash" },
+        },
+      ),
+    ).resolves.toBeUndefined();
+  });
+});
