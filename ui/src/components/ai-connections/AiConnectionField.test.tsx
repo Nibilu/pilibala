@@ -300,3 +300,34 @@ it("shows readable copy with a retry when connections cannot be loaded", async (
   expect(document.body.textContent).toContain("Reconnect account");
   expect(document.body.textContent).not.toContain("Retry connections");
 });
+
+it("keeps harness-incompatible connections visible but disabled so a saved endpoint is never silently missing", async () => {
+  const chat = account({
+    id: "local-chat", grantId: "local-chat-grant", companyId: "company", provider: "openai", method: "api_key",
+    name: "Company-zorCN", ownership: "shared", ownerUserId: undefined, isDefault: false, status: "connected",
+    routing: { kind: "local", protocol: "chat", baseUrl: "http://127.0.0.1:3002/v1", auth: "bearer", models: [{ id: "deepseek-flash" }] },
+  });
+  const responses = account({
+    id: "local-responses", grantId: "local-responses-grant", companyId: "company", provider: "openai", method: "api_key",
+    name: "Company zor-NIM", ownership: "shared", ownerUserId: undefined, isDefault: false, status: "connected",
+    routing: { kind: "local", protocol: "responses", baseUrl: "http://127.0.0.1:3002/v1", auth: "bearer", models: [{ id: "z-ai/glm-5.3-flash" }] },
+  });
+  mocks.list.mockResolvedValue({ currentUserId: "owner", connections: [chat, responses], canManageConnections: true });
+  flushSync(() => root.render(<QueryClientProvider client={client}>
+    <AiConnectionField companyId="company" agentId="agent" agentName="Hermi" adapterType="hermes_local" model="deepseek-flash"
+      onChange={onChange} onClear={() => {}} />
+  </QueryClientProvider>));
+  await settle();
+  expect(container.textContent).toContain("1 saved connection is not usable with this harness.");
+  const trigger = container.querySelector('[role="combobox"][aria-label="Connection"]')!;
+  flushSync(() => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+  await settle();
+  const option = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes(name));
+  const usable = option("Company-zorCN");
+  const unsupported = option("Company zor-NIM");
+  expect(usable, "chat-completions local endpoint should be offered").toBeDefined();
+  expect(usable?.getAttribute("aria-disabled")).not.toBe("true");
+  expect(unsupported, "responses local endpoint should stay listed").toBeDefined();
+  expect(unsupported?.getAttribute("aria-disabled")).toBe("true");
+  expect(unsupported?.textContent).toContain("Not usable with this harness");
+});
