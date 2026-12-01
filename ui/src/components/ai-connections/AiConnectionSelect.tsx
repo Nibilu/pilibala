@@ -77,6 +77,17 @@ export function AiConnectionSelect({
       !loading &&
       !error,
   );
+  // Connections the harness cannot use stay visible but disabled: the
+  // Connections page lists every saved account, so silently omitting the rest
+  // here reads as a lost record. The reason is the endpoint protocol, which the
+  // runtime enforces (see isAiRoutingCompatible / managedProviderRouting).
+  const unsupported = connections
+    .filter(
+      (c) =>
+        c.companyId === requirement.companyId &&
+        !compatible.some((compatibleConnection) => compatibleConnection.id === c.id),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
   const canUseDefault = isAiConnectionCompatible(
     {
       provider: requirement.provider,
@@ -157,6 +168,11 @@ export function AiConnectionSelect({
               <ConnectionLabel connection={c} label={`${aiConnectionDisplayLabel(c)}${c.status !== "connected" ? " · Reconnect" : ""}`} wrap />
             </SelectItem>
           ))}
+          {unsupported.map((c) => (
+            <SelectItem key={`unsupported-${c.id}`} value={`unsupported-${c.id}`} disabled>
+              <ConnectionLabel connection={c} label={`${aiConnectionDisplayLabel(c)} · Not usable with this harness`} wrap />
+            </SelectItem>
+          ))}
           {(personal && canUseDefault) && (
             <SelectItem value="responsible_user" disabled={!canUseDefault}>
               <span className="flex size-5 shrink-0 items-center justify-center"><UserRound className="size-4" /></span>
@@ -171,6 +187,15 @@ export function AiConnectionSelect({
       </Select>
       {!readOnly && onReconnect && !loading && !error && (
         <Button type="button" variant="outline" onClick={onReconnect}>Reconnect account</Button>
+      )}
+      {!loading && !error && unsupported.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {unsupported.length === 1
+            ? "1 saved connection is not usable with this harness."
+            : `${unsupported.length} saved connections are not usable with this harness.`}{" "}
+          The endpoint protocol decides: Responses only works with Codex, Messages
+          only with Claude, and chat completions with Hermes, OpenCode and Pi.
+        </p>
       )}
       {error && (
         <div className="space-y-2">
