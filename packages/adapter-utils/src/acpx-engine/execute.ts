@@ -2361,9 +2361,17 @@ async function buildRuntime(input: {
       : acpxAgent === "gemini" && !executionTargetIsRemote
         ? await fs.realpath(cwd)
         : cwd;
-  // The 17 fields the session fingerprint hashes. Company, agent, and task
+  // The 16 fields the session fingerprint hashes. Company, agent, and task
   // identifiers are NOT here; they scope the outer session key only (see
   // `keyIdentity`). The fingerprint builder accepts only this identity.
+  //
+  // The requested model is deliberately excluded (AMB-436): it is per-session
+  // state applied through session model control (`setSessionModel`) and
+  // persisted as the acpx record's desired model, so switching the model
+  // between runs must NOT bust the fingerprint and orphan the resumable
+  // session — the same contract that keeps the run token out of the hash.
+  // `applySessionConfigOptions` still delivers the current model on every
+  // launch, fresh or resumed.
   const fingerprintIdentity: SessionFingerprintIdentity = {
     ...(input.ctx.agentIdentity ? { agentIdentityKeyId: input.ctx.agentIdentity.keyId } : {}),
     acpxAgent,
@@ -2372,7 +2380,6 @@ async function buildRuntime(input: {
     mode,
     permissionMode,
     nonInteractivePermissions,
-    requestedModel,
     requestedThinkingEffort,
     fastMode,
     remoteExecutionIdentity,

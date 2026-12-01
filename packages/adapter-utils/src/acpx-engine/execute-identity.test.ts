@@ -19,7 +19,9 @@ import type {
   SessionFingerprintIdentity,
 } from "./run-contracts.js";
 
-// A complete fingerprint identity with representative values for the 17 fields.
+// A complete fingerprint identity with representative values for the 16 fields.
+// The requested model is deliberately absent (AMB-436): a model switch between
+// runs must not orphan the resumable session.
 const SAMPLE_FINGERPRINT_IDENTITY: SessionFingerprintIdentity = {
   acpxAgent: "claude",
   agentCommand: "claude",
@@ -27,7 +29,6 @@ const SAMPLE_FINGERPRINT_IDENTITY: SessionFingerprintIdentity = {
   mode: "persistent",
   permissionMode: "approve-all",
   nonInteractivePermissions: "deny",
-  requestedModel: "",
   requestedThinkingEffort: "",
   fastMode: false,
   remoteExecutionIdentity: null,
@@ -73,6 +74,30 @@ describe("acpx identity split and launch environment", () => {
       runAuthTokenHash: "run-token-b",
     });
     expect(first).toBe(second);
+  });
+
+  it("keeps the fingerprint independent of the requested model", () => {
+    // AMB-436: the model is per-session state applied through session model
+    // control (`setSessionModel`) and persisted as the acpx record's desired
+    // model. Switching the model between runs must not bust the fingerprint
+    // and orphan the resumable session — the same contract as the run token
+    // above. The type no longer carries a model field (a compile-time
+    // assertion), so the behavioral proof lives in the engine test
+    // "delivers a mid-task model switch to the resumed session instead of
+    // restarting it" in execute.test.ts. Here we only guard that the sibling
+    // per-session options still invalidate, so a future edit cannot quietly
+    // drop them alongside the model.
+    const first = buildSessionFingerprint(SAMPLE_FINGERPRINT_IDENTITY);
+    const effortChanged = buildSessionFingerprint({
+      ...SAMPLE_FINGERPRINT_IDENTITY,
+      requestedThinkingEffort: "high",
+    });
+    expect(effortChanged).not.toBe(first);
+    const fastModeChanged = buildSessionFingerprint({
+      ...SAMPLE_FINGERPRINT_IDENTITY,
+      fastMode: true,
+    });
+    expect(fastModeChanged).not.toBe(first);
   });
 
   it("test_finalize_launch_environment_is_sole_constructor_of_branded_environment", () => {

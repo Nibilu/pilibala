@@ -433,10 +433,19 @@ export interface PilibalaClaudeSettingsIdentity {
 }
 
 /**
- * The 17 fields the session fingerprint hashes. Company, agent, and task
+ * The 16 fields the session fingerprint hashes. Company, agent, and task
  * identifiers are NOT here; they scope the outer session key only (see
  * `SessionKeyIdentity`). A change to any field here invalidates a warm handle
  * or a resumable session and forces a fresh launch.
+ *
+ * The requested model is deliberately NOT a fingerprint field (AMB-436): the
+ * model is per-session state that the acpx runtime applies through session
+ * model control and persists as the record's desired model, so a model switch
+ * between runs must not orphan the resumable session. This mirrors the
+ * run-scoped token below: identity isolation lives in the process lifecycle,
+ * while conversation identity survives cross-run model changes. The engine
+ * still delivers the new model on every launch via `applySessionConfigOptions`
+ * (`setSessionModel`), including on a resumed session.
  */
 export interface SessionFingerprintIdentity {
   readonly agentIdentityKeyId?: string;
@@ -446,7 +455,6 @@ export interface SessionFingerprintIdentity {
   readonly mode: AcpxRunMode;
   readonly permissionMode: AcpxPermissionMode;
   readonly nonInteractivePermissions: AcpxNonInteractivePermissions;
-  readonly requestedModel: string;
   readonly requestedThinkingEffort: string;
   readonly fastMode: boolean;
   readonly remoteExecutionIdentity: Record<string, unknown> | null;

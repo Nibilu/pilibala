@@ -470,7 +470,7 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(claude.logs.some((row) => row.stream === "stderr" && row.text.includes("[pilibala][verbose] ACPX runtime:"))).toBe(false);
   });
 
-  it.each(["agentCommand", "cwd", "model", "thinkingEffort", "mode", "fastMode"] as const)(
+  it.each(["agentCommand", "cwd", "thinkingEffort", "mode", "fastMode"] as const)(
     "folds configured %s into the engine session fingerprint",
     async (dimension) => {
       const root = await makeTempRoot();
@@ -481,7 +481,7 @@ describe("shared ACPX engine runtime behavior", () => {
         pilibalaRuntimeSkills: [], pilibalaSkillSync: { desiredSkills: [] },
       };
       const changed: Record<string, unknown> = {
-        agentCommand: "node ./other-acp.js", cwd: path.join(root, "other-workspace"), model: "test-model",
+        agentCommand: "node ./other-acp.js", cwd: path.join(root, "other-workspace"),
         thinkingEffort: "high", mode: "oneshot", fastMode: true,
       };
       const first = await runExecutor(config);
@@ -493,6 +493,36 @@ describe("shared ACPX engine runtime behavior", () => {
       expect(second.result.sessionParams?.configFingerprint).not.toBe(first.result.sessionParams?.configFingerprint);
     },
   );
+
+  it("delivers a mid-task model switch to the resumed session instead of restarting it", async () => {
+    // AMB-436: the model is per-session state (session model control + the
+    // acpx record's desired model), NOT session identity. A model change
+    // between runs must keep the fingerprint stable so the next run resumes
+    // the same ACP session, while the new model is still delivered through
+    // `setSessionModel` and recorded in the session params.
+    const root = await makeTempRoot();
+    const config = {
+      agent: "custom", agentCommand: "node ./fake-acp.js",
+      stateDir: path.join(root, "state"), cwd: root,
+      pilibalaRuntimeSkills: [], pilibalaSkillSync: { desiredSkills: [] },
+    };
+    const first = await runExecutor({ ...config, model: "model-a" });
+    expect(first.result.sessionParams?.model).toBe("model-a");
+
+    const second = await runExecutor({ ...config, model: "model-b" }, {
+      runtime: { sessionParams: first.result.sessionParams },
+    });
+
+    // Session identity survives the model switch: same fingerprint, same
+    // session key, and the prior ACP session is resumed rather than recreated.
+    expect(second.result.sessionParams?.configFingerprint).toBe(first.result.sessionParams?.configFingerprint);
+    expect(second.result.sessionParams?.sessionKey).toBe(first.result.sessionParams?.sessionKey);
+    expect(second.sessionInputs[0]?.resumeSessionId).toBe(first.result.sessionId);
+
+    // The new model still reaches the session, via session model control.
+    expect(second.sessionModelCalls.map((call) => call.modelId)).toEqual(["model-b"]);
+    expect(second.result.sessionParams?.model).toBe("model-b");
+  });
 
   it("integrates the env-free store while delivering current credentials and options to the provider", async () => {
     const root = await makeTempRoot();
