@@ -100,7 +100,13 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
 
 ## 4. 回执区（执行时追加）
 
-- [ ] T0 快照/分支/窗口宣告
+- [x] T0 快照/分支/窗口宣告（2026-12-07）
+  - 快照: `~/.paperclip/backups/dev-2026-12-07.pre-sync.dump`（80.9MB, custom 格式, TOC 334 表数据, pg_dump 18-alpine 容器工具链；embedded-postgres 18.1 自带 bin 无 pg_dump）
+  - restore 演练: `paperclip_dev_drill` 临时库 restore 通过（migrations 449=449, issues 448=448, 10.5s, -j4），演练库已删
+  - 同步分支: `sync/upstream-2026-12` @ cb1724c719，隔离 worktree `/home/amber/paperclip-worktrees/upstream-sync-2026-12`
+  - 基线复现: 分支上 `merge-tree` = **2,199 conflicts**（与评估一致）
+  - 窗口宣告: 手动 worktrees（amb-436 / amb419-ws-guard / quiet-verbose-contract）均 0 commits 领先 clip_fork、无热区未合并改动——无撞车；`.pilibala/worktrees/*` 为运行时任务树，不阻塞
+  - 工具链注: dev DB 备份/restore 用 `pgautoupgrade/pgautoupgrade:18-alpine` 容器 `--entrypoint pg_dump/pg_restore --network host`；psql 密码读 systemd unit 原文
 - [ ] T1 各批冲突数与裁决记录
 - [ ] T2 PR 链接 + CI
 - [ ] T3 回归/e2e 证据
