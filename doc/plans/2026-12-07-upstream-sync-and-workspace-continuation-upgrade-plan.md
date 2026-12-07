@@ -107,7 +107,12 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
   - 基线复现: 分支上 `merge-tree` = **2,199 conflicts**（与评估一致）
   - 窗口宣告: 手动 worktrees（amb-436 / amb419-ws-guard / quiet-verbose-contract）均 0 commits 领先 clip_fork、无热区未合并改动——无撞车；`.pilibala/worktrees/*` 为运行时任务树，不阻塞
   - 工具链注: dev DB 备份/restore 用 `pgautoupgrade/pgautoupgrade:18-alpine` 容器 `--entrypoint pg_dump/pg_restore --network host`；psql 密码读 systemd unit 原文
-- [ ] T1 各批冲突数与裁决记录
+- [~] T1 进行中（2026-12-07：机械批完成，语义批待做）
+  - 历史澄清：11 月 strategy-C 序列 = `0ac1783d2a`(merge 17b9e10252 于 pre-rebrand e99e13ac4) → `2747a88aeb`(replay) → `bbf3437b85`(reconcile)；本次 12 月同步采用"直接 merge + 重命名感知分类 +事后 replay"变体（merge-base=17b9e10252，含 11 月已合入的上游史）
+  - 裁决判据：`forward(base 内容) == ours 内容`（正向 rebrand 变换对比，避免反解歧义）→ 相等=纯 rebrand 噪声（机械取 theirs/rm），不等=fork 功能性改动（语义批）
+  - **机械批结果**：真实 merge（worktree `sync/upstream-2026-12`）未合并集 2,141 → 机械裁决 1,973（take-theirs 1,258 / rm 712 / keep-ours 3〔fork 迁移快照 0445-0447〕）→ **剩 168 语义冲突**（UU 130 / UD 26 / DU 8 / UA 2 / AU 2；ui/src 70、server/src 48、runner/adapter 域 22、docs 4）
+  - 语义批清单已固化：worktree 内 `.t1-semantic-deferred.txt`（168 行，class+path）
+  - 待办：语义批 hunk-merge（按 playbook re-hosting 模式）→ 静态验证（冲突标记/JSON/括号差分）→ merge commit → rebrand-replay → 残留 `git grep -i paperclip`=0 → 131 迁移副本演练
 - [ ] T2 PR 链接 + CI
 - [ ] T3 回归/e2e 证据
 - [ ] T4 dry-run 审计 + 归一化 SQL 审计 = 0
