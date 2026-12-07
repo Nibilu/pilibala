@@ -1,0 +1,107 @@
+# 升级计划：上游同步 × 工作区续传契约（WBC）
+
+- Date: 2026-12-07
+- Status: planned (execution ordered, not started)
+- Parent baselines: strategy-C merge #1 (fork base 17b9e10252, 2026-11-07); `rebrand-playbook.md` § Incremental sync baseline 2026-12-07
+- Scope: fork `clip_fork`（dev :3104 运行分支）＋ 上游 `paperclipai/paperclip@master`
+- 执行纪律: 每个任务先满足验证目标再进入下一个；改动在独立 worktree；working-tree 卫生规约照旧（不卷入他任务 WIP）
+
+## 0. 背景（实测基线，2026-12-07）
+
+- 落差：upstream +2,182 commits / fork +284 commits；双方改动交集 3,269 文件
+- 冲突面：2,199（content 1,154 / modify-delete 740〔上游测试目录重组，机械〕/ location 233 / rename-delete 67 / rename-rename 5）；热点：native-runtime 214、heartbeat 45、recovery 23
+- DB 漂移：131 个新迁移；dev 服务 `PILIBALA_MIGRATION_AUTO_APPLY=true`（重启即自动应用，必须先快照）
+- 触发事件：AMB-154 reopen 后 `setup_failed`（`inherited_workspace_reuse_unavailable`：issue 持 `reuse_existing` 绑定指向已被 2026-11-11 批量清理归档、无 restore point 配方的工作区行）；同类暴露面 76 行
+- 设计判定：runner ADR（control-plane 权威、分类失败、设置隔离）与 WBC 契约一致；上游对该硬失败路径至今未修，补丁可上游化
+
+## 1. 模块任务分解（按序执行）
+
+### T0 安全网与基线（半天）
+- 升级任务：
+  - dev DB 物理快照（pg_dump → `~/.paperclip/backups/dev-<date>.sql.gz`）并演练一次 restore 到临时库
+  - 建同步集成分支 `sync/upstream-2026-12`（自 clip_fork），独立 worktree 承载
+  - 核对进行中 worktree 任务（AMB-253/254/274/282/283/436…）与本计划的文件交集，宣告 merge window
+- 验证目标：
+  - 临时库 restore 成功且 schema 版本与源一致
+  - `git merge-tree` 基线数字（2,199）复现并写入本计划回执区
+  - 无未宣告的并行改动面
+
+### T1 上游小步同步（2–4 天，主成本）
+- 升级任务（分批，按既有 rebrand-playbook 策略 C）：
+  1. 机械批：740 modify-delete（上游 `server/src/__tests__/` 重组）+ 233 location + 67 rename-delete 批量按类裁决（upstream deletions / rename-follow）
+  2. 语义批：native-runtime(214) → heartbeat(45) → recovery(23) 逐冲突按"fork 需求语义 + 合并版设计文档"裁决（用户既定规则），记录 TODO(port)
+  3. rebrand replay（9,677 edits + 1,805 renames 既有脚本）→ 与 clip_fork reconcile（按类 bulk-resolve）
+  4. 131 迁移：先在快照副本库演练 `paperclip migrate`，再合入；journal 冲突按既有 0355/0356 重编号配方处理
+  5. 收敛门：typecheck-layers、authoritative layers 脚本、定向套件（heartbeat/workspace/recovery/native）
+- 验证目标：
+  - `git grep -i paperclip`（migrations 外）= 0；全包构建 + pilibala-runner（Rust + replay goldens）绿
+  - 定向套件绿 + 失败批归因（环境丢失 vs 移植回归，按 playbook 判据）
+  - dev :3104 冒烟：用真实业务请求验证 agent 输出（非仅 HTTP 连通），并核对容器 env/健康
+  - 131 迁移在副本库全绿后，正式库应用；应用后 `select * from migrations` 计数一致
+
+### T2 WBC 契约层（1 天，可与 T1 并行——merge-正交）
+- 升级任务：
+  - 新模块 `server/src/services/heartbeat/workspace-binding.ts`：`resolveWorkspaceBindingVerdict()` 折叠 reuse 请求 × freshness 决策 × 行状态 × 配方元数据 × 降级策略 → 类型化 verdict（state: active|restorable|expired|none|conflict；action: restore_exact|restore_latest|fresh_with_note|fresh_and_rebind|block）
+  - `WorkspaceBindingResolutionFailure`（结构化 resultJson `bindingResolution`）替换 provision 内裸 Error
+  - `recovery/error-classification.ts`（fork 本地文件）新增规则：`workspace.binding_stale` → retryPolicy `rebind_once`、ladderHint `L0`
+  - 旧谓词 `resolveExecutionWorkspaceReuseRequestForIssue` 保留为 verdict 投影适配器（13 调用点渐进迁移，本层不动 dispatch 文件）
+  - 立即向上游提 PR（契约层自含、可独立评审）
+- 验证目标：
+  - 裁决器单元测试全分支（active/restorable/expired/none/conflict；pinned branch 优先级高于 reuse_existing；并发锁内裁决）
+  - 现有 heartbeat-workspace-session / workspace-preparation 套件回归绿
+  - 分类测试：构造 `inherited_workspace_reuse_unavailable` → 命中 binding_stale → `rebind_once/L0`（不再是 unknown/L2）
+  - 上游 PR CI 绿
+
+### T3 WBC 行为层（1–2 天，依赖 T1 完成——落 post-merge 结构）
+- 升级任务：
+  - `provisionExecutionWorkspaceForFreshnessDecision`：verdict.action=fresh_with_note/fresh_and_rebind 时 realize 新目录 → 重绑定 issue（execution_workspace_id=新行）→ 系统注释（"前次工作区不可恢复，已从空白继续"）→ warnings 携带降级原因
+  - dispatch 接线迁移：queue.ts / environment-selection.ts / workspace-preparation.ts 调用点切到 verdict（每处 ≤5 行）
+  - 契约层 PR 合入后 rebase/对齐
+- 验证目标：
+  - 回归测试：AMB-154 状态复现（archived 行 + 无配方 + reuse_existing 绑定 + 评论唤醒）→ run 成功于全新目录 + 系统注释 + 重绑定，不再 setup_failed/blocked
+  - e2e：done 任务追加提问 → 自动续跑；冲突分支（pinned branch）→ 保持 block 语义不回退
+  - 恢复阶梯观测：binding_stale 走 L0 自愈，不产生 stranded hold
+  - UI：失败横幅不再出现于该场景；系统注释按 comment 通道渲染（零新增 UI 组件）
+
+### T4 持久化保险与存量归一（半天，依赖 T0 快照）
+- 升级任务：
+  - `.env` 增 `PILIBALA_TASK_DIRECTORY_RETENTION_ENABLED=true`（保持默认 dry-run 观察 ≥1 周）+ `PILIBALA_GIT_RESTORE_POINTS_ENABLED=true`；restart paperclip-dev
+  - 76 行存量归一化：走产品 API 为无配方 archived 行补 `bindingResolution:{state:"none", source:"bulk_cleanup_20261111"}` 元数据；禁止 SQL 直翻
+- 验证目标：
+  - dry-run 日志审计：候选清单与预期一致（终态任务目录），零误删
+  - 归一化后 DB 无"archived + 无配方 + 已绑定"残留（SQL 审计 = 0 行）
+  - 下一次真实归档产生可恢复配方（restore point 对象存在且 hash 校验通过）
+  - AMB-154 在 T3 前可即时缓解：清绑定后 Retry 成功（运维动作，独立于代码）
+
+### T5 文档同步（并行推进，已交付）
+- 升级任务：见 `doc/plans/2026-12-07-fork-content-doc-sync.md`（fork 累计内容盘点 → 文档缺口补齐）
+- 验证目标：四类无文档 fork 机制（acpx session-discard gate / hermes grandfathering / quiet-verbose 输出契约 / recovery 分类规则）有了权威描述文档；上游 PR 引用它们
+
+### T6 机制化收尾（T1–T4 后）
+- 升级任务：同步节奏 ≤2 周机制化（calendar/cron 检查点）；binding_stale 自愈率与降级原因进 observability（结构化事件 + 周报）
+- 验证目标：连续 2 个同步窗口冲突面 < 200；binding_stale 事故零 blocked 化
+
+## 2. 执行顺序与并行
+
+```
+T0 ──→ T1（主成本）──→ T3 ──→ T6
+ │         │
+ │         └── T2 可并行（merge-正交），T3 前完成并上游 PR
+ ├──→ T4（快照后即可）
+ └──→ T5（已交付，随 T2 PR 携带）
+```
+
+## 3. 风险与回滚
+
+- 语义批误判：按 playbook"合并版设计文档为最高仲裁"原则 + TODO(port) 显式记录，不静默
+- 131 迁移不可逆：先副本库演练；正式库应用前再快照一次
+- 与进行中任务撞车：T0 宣告 merge window；engine 层任务在窗口期挂起或直接基于 post-merge 结构
+- 回滚路径：同步分支独立（clip_fork 不动直至收敛门全绿）；DB 回滚 = 快照 restore
+
+## 4. 回执区（执行时追加）
+
+- [ ] T0 快照/分支/窗口宣告
+- [ ] T1 各批冲突数与裁决记录
+- [ ] T2 PR 链接 + CI
+- [ ] T3 回归/e2e 证据
+- [ ] T4 dry-run 审计 + 归一化 SQL 审计 = 0
