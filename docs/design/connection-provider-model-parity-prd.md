@@ -31,6 +31,9 @@
 | D9 | AMB-318 pi-custom 投影 + 兼容矩阵放行 | 未实现（AMB-311 P5 立项） | 未实现 | 非合并回归；维持立项 |
 | D10 | 共享矩阵/路由层 merge 变更 | — | 纯增量：plugin transport、catalog slug、OPENCODE credential env keys | 无回归 ✓ |
 | D11 | hermes 运行时 HERMES_HOME 凭据池（无 managed connection 时） | adapter 读宿主 ~/.hermes provider/key 池，与 board 用户无关 | 服务端 lane 分裂后 adapter 行为保留（playbook hermes-lane 规则） | 存活 ✓（PRD 只需保证编辑表单 D3 不阻碍该路径） |
+| D12 | **agent 配置内嵌绑定（default connection）的双 schema 解析** | `effectiveAiConnectionRaw`（runtimeOverlay ?? runtimeConfig）同时按 `aiConnectionBindingSchema`（modelAiBinding = provider/models 联动绑定，驱动 modelCacheIdentity/accountBoundCatalog/connectionModels 查询/hermes 运行时写入 L1106）与 `aiRuntimeConnectionBindingSchema`（运行时路由）双解析 | 结构一致：`currentAiConnection` 同源双解析（L768/1187/1193/1204），accountBoundCatalog + modelCacheIdentity 存活 | 存活 ✓（回归测试锁定） |
+| D13 | **responsible_user 延迟绑定模式** | 不存在——绑定一律具体（account/grant-exact，a836345e1e） | 上游新增：`binding.mode === "responsible_user"`（不指向具体连接，运行时经 `personalAiDefault` 解析为负责人个人默认账号）+ Connection 下拉 "Responsible user's default" 选项 | 上游增量，**保留**；与 R3 的边界见 §3.5 |
+| D14 | **公司/个人 default connection 管理** | 无（fork 用 grant-exact 具体绑定替代"默认"概念） | `selectDefault` mutation（"must be selected explicitly before a responsible-user binding uses it"）+ AiConnectionDefault 组件 + personalAiDefault 解析链 | 上游增量，**保留**；仅约束：不得改变 R1–R4 的 provider 清理语义 |
 
 ## 3. 目标语义规格（以 merge 前为基准）
 
@@ -52,7 +55,14 @@
 2. 切换到 opencode 时 model 置 DEFAULT_OPENCODE_LOCAL_MODEL。
 3. live model discovery 仅 Local 环境（非 local 环境显示提示并用 curated 列表）。
 
-### 3.4 通用（全部 local adapter）
+### 3.4 default connection / 内嵌绑定语义（用户定义：agent 配置中内置的 provider/models 联动 connection 信息）
+1. 内嵌绑定唯一存放点 = `runtimeConfig.aiConnection`（编辑期 overlay 同字段）；provider/models 联动由 `aiConnectionBindingSchema` 解析（modelAiBinding），运行时路由由 `aiRuntimeConnectionBindingSchema` 解析——双解析结构是 fork 语义，保持不变。
+2. modelAiBinding 驱动：模型目录来源（accountBoundCatalog 时按绑定账号取 catalog）、connectionModels 查询参数、modelCacheIdentity、adapterModels 刷新的 aiConnection 参数、hermes 运行时写入（R3 落地后恢复 L1106 语义）。
+3. 解析顺序（现树，保留）：agent 显式内嵌绑定 → responsible_user 模式经 personalAiDefault 解析负责人个人默认 → 公司级 default（selectDefault 显式设置后才可被 responsible_user 使用）。
+4. 上游 responsible_user 模式为**增量**保留，但边界：hermes_local 编辑表单按 §3.1 呈现（不暴露 connection 概念），responsible_user 模式不得替代 hermes 的原生 provider 路径；其余 local adapter 可用。
+5. R1/R2/R4 的 provider 清理语义对两种绑定模式同样生效（切 harness 清 provider 不因绑定模式而豁免）。
+
+### 3.5 通用（全部 local adapter）
 1. harness 本地→本地切换：`adapterConfig.provider = undefined`（保留 pilibala_runner transition 与 external 分支的现状覆盖顺序）。
 2. harness 切换后上游 compat-effect（移除不兼容 binding）保留，作为第二道防线。
 3. 连接↔模型 mismatch → auto-rebind（以 merge 前 ProviderModelLinkageConnection 语义为准），并在 auto-rebind 中执行 hermes provider 清除。
@@ -65,6 +75,7 @@
 - A3（R3）：无 managed connection 的 hermes agent：显示 provider 下拉（含宿主探测 default）、provider 变更触发 provider-scoped 模型查询（query key 含 provider）；Advanced 折叠项展开后可绑定 managed connection 并隐藏宿主选择器。
 - A4：opencode/pi 现行为零回退（现有绿测试保持绿：task-status/ProviderModelLinkageSelect/AiConnectionField 套件）。
 - A5：AgentConfigForm.render 契约重定位后（AMB-450），上述新用例入新契约文件。
+- A6（default connection/内嵌绑定）：a) 切 harness 后双 schema 解析仍分别产出 modelAiBinding 与运行时绑定且互不串扰；b) responsible_user 绑定经 personalAiDefault 解析出的账号参与 compat 校验（现树 L1214-1215 行为保持）；c) hermes（R3 落地后）内嵌绑定写入即含 provider/models 联动（modelAiBinding 形态），清除绑定/改绑后 provider 字段为 undefined；d) selectDefault 未设置时 responsible_user 模式不生效（上游原语义）。
 
 ## 5. 非目标
 
