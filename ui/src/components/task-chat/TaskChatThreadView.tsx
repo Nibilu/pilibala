@@ -88,6 +88,13 @@ interface TaskChatThreadViewProps {
   tryAgainNoLiveExecutionPathPending?: boolean;
   onRetryFailedRun?: (runId: string) => Promise<void> | void;
   retryFailedRunId?: string | null;
+  /**
+   * A live/queued run exists for this issue. Historical failed-turn markers
+   * lose their Retry affordance while it is set: the runner is already
+   * continuing the task, so a retry prompt on an older turn would read as
+   * "stuck, needs manual action" during execution.
+   */
+  hasLiveExecution?: boolean;
   /** Content appended inside the transcript scroller after the settled thread. */
   tail?: ReactNode;
   /** Optional streaming-aware key when `tail` changes without changing `items`. */
@@ -385,6 +392,7 @@ export function TaskChatThreadView({
   tryAgainNoLiveExecutionPathPending = false,
   onRetryFailedRun,
   retryFailedRunId = null,
+  hasLiveExecution = false,
   tail,
   contentKey,
   className,
@@ -397,7 +405,7 @@ export function TaskChatThreadView({
   const { items: compactedItems, retryMarkers } = useMemo(() => compactAdjacentErrors(items), [items]);
   const visibleItems = useMemo(() => groupImageResources(compactedItems), [compactedItems]);
   const retryableMarkerId =
-    onRetryFailedRun || onTryAgainNoLiveExecutionPath
+    !hasLiveExecution && (onRetryFailedRun || onTryAgainNoLiveExecutionPath)
       ? [...visibleItems]
           .reverse()
           .find(

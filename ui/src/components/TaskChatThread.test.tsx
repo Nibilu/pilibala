@@ -205,6 +205,21 @@ describe.each(["legacy", "native"] as const)("historical %s system status", (run
     ]);
   };
 
+  it("suppresses the historical failed-turn retry affordance while a live run executes", () => {
+    const retry = vi.fn();
+    const base = { comments: [] as never[], onAdd: async () => {}, issueStatus: "in_progress",
+      linkedRuns: [run("new-failure", "failed", 2)], onRetryFailedRun: retry };
+    renderThread({ ...base } as never);
+    expect(container.querySelector('[data-testid="task-chat-run-failed-try-again"]')).not.toBeNull();
+    // While a live run executes, the historical failure loses its retry affordance:
+    // the runner is already continuing the task.
+    const liveRun = { id: "live", status: "running", runtimeMode, agentId: "agent",
+      agentName: "Assistant", adapterType: runtimeMode === "native" ? "pilibala_runner" : "claude_local",
+      createdAt: "2025-01-01T10:05:00Z" } as never;
+    renderThread({ ...base, liveRuns: [liveRun] } as never);
+    expect(container.querySelector('[data-testid="task-chat-run-failed-try-again"]')).toBeNull();
+  });
+
   it.each([true, false].flatMap(streamlined => ["done", "cancelled"].map(issueStatus => ({ streamlined, issueStatus }))))("removes failures, stops, waits and stored notices on $issueStatus tasks (streamlined=$streamlined)", ({ streamlined, issueStatus }) => {
     streamlinedState.enabled = streamlined;
     setTranscript("failed");

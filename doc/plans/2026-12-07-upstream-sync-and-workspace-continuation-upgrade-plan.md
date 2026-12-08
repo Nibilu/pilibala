@@ -213,3 +213,24 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
 - AMB-230 类：项目隐私门要求 **agent 主体本身**在私有项目访问名单（同步带入的新行为）——这是数据授权要求，agent 无授权时 setup 失败属预期；需要产品侧给 agent 加授权或调整隐私模式。
 - 服务器项目模式 tsc（TS7 native）在本机不可靠（OOM 静默 / 项目模式漏报）：验证门改用「单文件 standalone tsc（--ignoreConfig）+ vitest 套件」。
 - 附带清理：server/src 17 个文件的合并残留重复 import 绑定（`setup-token-session.ts`、`issues.ts`、`routes/issues.ts` 等，union 合并双边保留导致），已按"仅真冲突"原则修复。
+
+## T3.1 落地：状态标识前置判断——展示层补齐（2026-12-08，AMB-154 UX 缺口）
+
+### 不变量（需求级）
+**任务无论新开、续传、停止，动作前必须有任务状态标识的前置判断；展示层的可操作 affordance 同样必须以当前状态为准。**
+
+### Runner 侧审计结论（dispatch 层已有此设计，且较完备）
+- **续传（scheduled retry）**：`run-dispatch/domain/policy.ts decideScheduledRetryGate` —— 10+ 前置判断链：预算 → agent 可唤醒 → wake-on-demand → issue 存在 → disposition 指纹超脱（状态已变则拒绝）→ ownership 重指派 → blocked 状态 → 执行/checkout 锁归属 → 终态拒绝 → max-turn 续传要求 in_progress → 执行锁比对。
+- **续传（session continuation）**：`assertFreshExecutionContinuation`（execution-continuation.ts:254）—— 对终态任务拒绝续传（`continuation_task_ownership_changed`，已在 AMB-154 实验中实证生效）。
+- **新开（queued run 消费）**：`decideQueuedRunStaleness` —— issue 不存在/状态不符/交互续传规则，stale 即取消。
+- **手动重试（board Retry）**：`/wakeup` 路由（routes/agents.ts:6647+）—— run 归属、`canRetryStoppedRun`、recovery hold 归属、会话 generation 钉扎、assignee 比对、review 时效、访问决策；消费时再过 staleness 门。
+- **停止**：`setRunStatusFromLive`（run-lifecycle.ts:1245）—— 基于 `fromStatuses` + xmin 行版本的 CAS 条件更新，终态写入者胜出，并发路径保留先到终局；native lease 失效才可写的加锁顺序防竞态。
+- **归档工作区续传**：本次 T3.0 补齐的来源白名单 + `reopenableWorkspaceMode` 任务目录签名。
+
+### 缺口与修复（展示层）
+转写层的历史失败 turn（"Run failed" 标记）**不检查当前是否有 live run**——runner 自续传执行期间，旧 turn 的 Retry 按钮仍然可点（AMB-154 15:17-15:41 期间可见）。这正是"前置判断状态标识"在展示层的缺失。
+修复：`TaskChatThreadView` 新增 `hasLiveExecution` prop；`TaskChatThread` 以 `activeRun || liveRuns.length>0` 传入；有 live 执行时 `retryableMarkerId` 置空——历史失败标记保留为历史，但不再提供可操作 Retry 入口。回归测试：TaskChatThread.test.tsx "suppresses the historical failed-turn retry affordance while a live run executes"（有 live → 按钮消失；无 live → 恢复）。
+
+### 升级/合并 watchlist（追加）
+- 若上游改动 `retryableMarkerId`/`compactAdjacentErrors`/失败标记渲染，须同步保持 `hasLiveExecution` 状态门。
+- 若上游在 dispatch policy 中增删前置判断，按本节清单对照补齐 fork 语义。

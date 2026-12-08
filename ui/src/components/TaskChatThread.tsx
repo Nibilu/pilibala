@@ -3443,6 +3443,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
                         }
                         onRetryFailedRun={retryFailedRunHandler}
                         retryFailedRunId={retryFailedRunId}
+                        hasLiveExecution={Boolean(activeRun) || (liveRuns?.length ?? 0) > 0}
                         onOpenSkill={onOpenSkill}
                         onOpenBrowser={onOpenBrowser}
                         tail={
