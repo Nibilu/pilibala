@@ -33,7 +33,10 @@ it("filters OpenRouter accounts against the chosen OpenCode model", async () => 
     id: "router", grantId: "grant", companyId: "company", provider: "openrouter", method: "api_key",
     name: "Router account", ownership: "shared", status: "connected",
   }] });
-  expect(options.some(option => option.textContent?.includes("Router account"))).toBe(false);
+  // Fork AMB-431: harness-incompatible accounts stay visible but disabled.
+  const routerOption = options.find(option => option.textContent?.includes("Router account"));
+  expect(Boolean(routerOption)).toBe(true);
+  expect(routerOption?.getAttribute("aria-disabled") ?? routerOption?.getAttribute("data-disabled")).toBeTruthy();
   expect(options.some(option => option.textContent?.includes("Responsible user"))).toBe(false);
 });
 
@@ -79,10 +82,16 @@ it("offers Antigravity API keys for Google OpenCode models and rejects Antigravi
   ];
   const googleOptions = await openConnections({ adapterType: "opencode_local", model: "google/gemini-2.5-flash", connections });
   expect(googleOptions.some(option => option.textContent?.includes("Antigravity API key"))).toBe(true);
-  expect(googleOptions.some(option => option.textContent?.includes("Antigravity OAuth"))).toBe(false);
+  // Fork AMB-431: the incompatible Antigravity OAuth stays visible but disabled.
+  const oauthOption = googleOptions.find(option => option.textContent?.includes("Antigravity OAuth"));
+  expect(Boolean(oauthOption)).toBe(true);
+  expect(oauthOption?.getAttribute("aria-disabled") ?? oauthOption?.getAttribute("data-disabled")).toBeTruthy();
 
   const openaiOptions = await openConnections({ adapterType: "opencode_local", model: "openai/gpt-5", connections });
-  expect(openaiOptions.some(option => option.textContent?.includes("Antigravity API key"))).toBe(false);
+  // Fork AMB-431: incompatible accounts remain visible-disabled, never silently hidden.
+  const antigravityKey = openaiOptions.find(option => option.textContent?.includes("Antigravity API key"));
+  expect(Boolean(antigravityKey)).toBe(true);
+  expect(antigravityKey?.getAttribute("aria-disabled") ?? antigravityKey?.getAttribute("data-disabled")).toBeTruthy();
 });
 
 it("uses the actual default account's sign-in method for harness compatibility", async () => {
