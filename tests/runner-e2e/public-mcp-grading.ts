@@ -33,7 +33,7 @@ export function gradeInvitation(value: InvitationEvidence | null) {
 /** Fail closed when the catalog grows: only known read operations count as read-only. */
 export function isReadOnlyMcpCall(call: { name: string; arguments: Record<string, unknown> }): boolean {
   if (call.name === "pilibala_call_api") return isReadOnlyMcpCall({ name: String(call.arguments.operationId), arguments: {} });
-  return ["pilibala_connection", "pilibala_list_agents", "pilibala_list_projects", "pilibala_search_tasks", "pilibala_read_task", "pilibala_read_document", "pilibala_list_deliverables", "pilibala_pending_approvals", "pilibala_list_document_revisions", "pilibala_get_download_url", "pilibala_get_agent", "pilibala_read_agent_instructions", "pilibala_list_agent_instruction_revisions", "pilibala_get_project", "pilibala_list_project_repositories", "pilibala_list_skills", "pilibala_get_skill", "pilibala_read_skill_file", "pilibala_search_api"].includes(call.name);
+  return ["pilibala_connection", "pilibala_list_agents", "pilibala_list_people", "pilibala_list_projects", "pilibala_search_tasks", "pilibala_read_task", "pilibala_read_document", "pilibala_list_deliverables", "pilibala_pending_approvals", "pilibala_list_document_revisions", "pilibala_get_download_url", "pilibala_get_agent", "pilibala_read_agent_instructions", "pilibala_list_agent_instruction_revisions", "pilibala_get_project", "pilibala_list_project_repositories", "pilibala_list_skills", "pilibala_get_skill", "pilibala_read_skill_file", "pilibala_search_api"].includes(call.name);
 }
 
 /** Both public retrieval operations return document bodies. Grade the returned

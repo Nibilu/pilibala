@@ -247,14 +247,20 @@ deletes the ciphertext on expiry and excludes it from long-term backups. Refresh
 and supported revoke operations handle plaintext only in memory for one bounded
 request.
 
-Removing one managed Google profile revokes only the local Pilibala grant.
-Pilibala does not call Google's token revocation endpoint for that action.
-Google treats revocation as client-wide for the user, so a provider-side revoke
-could also invalidate the user's other managed Gmail, Drive, and Calendar
-profiles. A future provider-level disconnect must present that all-profiles
-effect explicitly.
+Removing a managed Google profile asks Pilibala Cloud to revoke the grant.
+Google treats revocation as client-wide for the user, so the broker revokes at
+Google only when no other live binding it knows of could share the grant, and
+otherwise reports that other connections remain. Pilibala commits the local
+removal first and calls the broker only after that; the answer never changes
+the local result. See "Removing a managed Google connection" in
+[GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md).
 
 ### Configure each originating Pilibala instance
+
+These steps apply to Pilibala Cloud workspaces. Pilibala's own Google
+sign-in is not available on a self-hosted Pilibala; a self-hosted instance
+connects Gmail with its own Google OAuth client. See
+[Self-hosted instances: use your own Google client](GOOGLE-WORKSPACE.md#self-hosted-instances-use-your-own-google-client).
 
 Generate the two long-lived instance keys once. PEM-encoded PKCS#8 keys work
 directly with Pilibala:
@@ -285,17 +291,22 @@ HTTP is accepted only for a loopback Pilibala Cloud URL; staging and production
 must use HTTPS.
 
 Cloud-hosted stacks receive these values automatically through the existing
-per-stack secret-reference delivery path. Self-hosted instances normally use
-the Apps enrollment action instead of running the OpenSSL commands manually;
-it generates the keys and writes them to the ignored instance secret directory
-with owner-only permissions.
+per-stack secret-reference delivery path. A self-hosted instance does not use
+these keys for Google. Its Apps enrollment action still serves other
+Pilibala-managed providers, such as GitHub and Asana: it generates the keys
+and writes them to the ignored instance secret directory with owner-only
+permissions.
 
 `PILIBALA_ID_CONNECTOR_*` values are not aliases for this protocol. Pilibala
 ID used different endpoints, signing metadata, envelope purposes, and Google
 client credentials. An instance with only those legacy values fails with
-`CONNECTOR_MIGRATION_REQUIRED`. Enroll it with Pilibala Cloud and reconnect
-each legacy Google grant. Cloud-hosted fleets must deliver the new enrollment
-keys before they deploy a binary that enables the Cloud connector.
+`CONNECTOR_MIGRATION_REQUIRED`. On Pilibala Cloud, deliver the new enrollment
+keys and reconnect each legacy Google grant. On a self-hosted instance, reconnect
+Gmail with your own Google OAuth client. A Google grant that a self-hosted
+instance already holds through Pilibala keeps refreshing until the Pilibala
+Cloud sunset date; after that date, Pilibala asks the user to reconnect with
+their own Google OAuth client. Cloud-hosted fleets must deliver the new
+enrollment keys before they deploy a binary that enables the Cloud connector.
 
 ## Pilibala access defaults
 

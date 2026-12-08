@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants, mkdirSync, readFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, mkdirSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
@@ -13,12 +14,16 @@ import { agentSessionGoalActions, agentTaskSessions } from "@pilibalaai/db";
 import { resolvePilibalaInstanceRoot } from "../../home-paths.js";
 import { failRunnerGoalAction } from "../runner-goals.js";
 import {
+  BUNDLED_REMOTE_RUNNER_IDENTITY_MISMATCH,
+  bundledRemoteRunnerRelease,
   createPilibalaRunnerAuthorizedToolSet,
   defaultCapabilityRunnerdBinary,
+  defaultCapabilityRunnerdBinaryAsync,
   runnerBinaryTarget,
   type PilibalaSemanticToolDefinition,
 } from "../../vendor/pilibala-runner/index.js";
 import { runnerPrpCoordinator } from "./runner-prp-coordinator.js";
+import { binaryTargetFromHeader, cachedFileSha256 } from "./off-loop-file-work.js";
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const RUNNER_VERSION = "pilibala-runner-v1";
@@ -218,6 +223,42 @@ export function resolvePilibalaRunnerBinary(
   );
 }
 
+/** `resolvePilibalaRunnerBinary` without blocking the event loop (run paths). */
+export async function resolvePilibalaRunnerBinaryAsync(
+  configuredPath = controllerPilibalaRunnerBinaryConfiguration(),
+): Promise<string> {
+  assertPilibalaRunnerBinaryConfiguration(configuredPath);
+  if (configuredPath) {
+    try {
+      await access(configuredPath, constants.R_OK | (process.platform === "win32" ? 0 : constants.X_OK));
+      return configuredPath;
+    } catch {
+      // Preserve the existing fallback for an unavailable configured path.
+    }
+  }
+  const candidates = [
+    // The runner owns its compiled/vendored root and verifies the target header.
+    // Never prefer a flat build-host executable over a staged release target.
+    await defaultCapabilityRunnerdBinaryAsync(),
+    resolve(
+      moduleDirectory,
+      "../../../../packages/pilibala-runner/runner/target/release",
+      executableName(),
+    ),
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.R_OK | (process.platform === "win32" ? 0 : constants.X_OK));
+      return candidate;
+    } catch {
+      // Continue through the fixed production and workspace locations.
+    }
+  }
+  throw new Error(
+    "pilibala_runner_binary_missing: build @pilibalaai/pilibala-runner or set PILIBALA_RUNNER_BINARY",
+  );
+}
+
 export async function resolveRemotePilibalaRunnerBinary(input: {
   runner: CommandManagedRuntimeRunner;
   remoteCwd: string;
@@ -236,13 +277,30 @@ export async function resolveRemotePilibalaRunnerBinary(input: {
   const controllerOverride = platform === process.platform && architecture === process.arch
     ? process.env.PILIBALA_RUNNER_BINARY : undefined;
   const binary = configured || (controllerOverride
-    ? resolvePilibalaRunnerBinary(controllerOverride)
-    : defaultCapabilityRunnerdBinary(platform, architecture));
-  let bytes: Buffer;
-  try { bytes = readFileSync(binary); }
+    ? await resolvePilibalaRunnerBinaryAsync(controllerOverride)
+    : await defaultCapabilityRunnerdBinaryAsync(platform, architecture));
+  // The header names the target; reading the whole daemon here blocked the
+  // event loop on every remote run.
+  let target: string | null;
+  try { target = await binaryTargetFromHeader(binary, runnerBinaryTarget); }
   catch (cause) { throw new Error(`runner_remote_artifact_unavailable: install the Pilibala release containing the ${platform}-${architecture} daemon or configure PILIBALA_RUNNER_REMOTE_BINARY_PATH`, { cause }); }
-  if (runnerBinaryTarget(bytes) !== `${platform}-${architecture}`) {
+  if (target !== `${platform}-${architecture}`) {
     throw new Error(`runner_remote_artifact_platform_mismatch: the selected daemon does not match ${platform}-${architecture}; install the matching Pilibala release or configure PILIBALA_RUNNER_REMOTE_BINARY_PATH`);
+  }
+  return binary;
+}
+
+/**
+ * `bundledRemoteRunnerBinary()` without blocking the event loop: the same
+ * release-manifest, target and digest checks and errors, with the digest
+ * streamed once per boot (it is cached while the file is unchanged).
+ */
+export async function verifiedBundledRemoteRunnerBinary(
+  target: "linux-x64" | "linux-arm64" = "linux-x64",
+): Promise<string> {
+  const { binary, sha256 } = bundledRemoteRunnerRelease(undefined, target);
+  if (await binaryTargetFromHeader(binary, runnerBinaryTarget) !== target || await cachedFileSha256(binary) !== sha256) {
+    throw new Error(BUNDLED_REMOTE_RUNNER_IDENTITY_MISMATCH);
   }
   return binary;
 }
@@ -363,8 +421,8 @@ export async function executeNativeCodexRunner(input: {
     startedAt: string;
   }) => Promise<void>;
 }): Promise<AdapterExecutionResult> {
-  const binary = input.runnerBinary ?? resolvePilibalaRunnerBinary();
-  const runnerDigest = `sha256:${createHash("sha256").update(readFileSync(binary)).digest("hex")}`;
+  const binary = input.runnerBinary ?? await resolvePilibalaRunnerBinaryAsync();
+  const runnerDigest = await cachedFileSha256(binary);
   const runtimeRoot = input.runtimeRoot
     ? resolve(input.runtimeRoot)
     : resolve(resolvePilibalaInstanceRoot(), "runtime", "pilibala-runner");

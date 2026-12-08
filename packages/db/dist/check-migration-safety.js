@@ -1,0 +1,811 @@
+import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { basename } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { MIGRATION_SAFETY_BASELINE } from "./migration-safety-baseline.js";
+import { getTableSizeEstimate, isKnownLargeTable, } from "./table-size-estimates.js";
+const migrationsDir = fileURLToPath(new URL("./migrations", import.meta.url));
+const RULE_METADATA = {
+    "loop-mutation-large-table": {
+        severity: "error",
+        message: "DO $$ loop mutates a known-large table without a same-migration support index",
+    },
+    "batched-mutation-large-table-missing-index": {
+        severity: "error",
+        message: "Batched LIMIT mutation over a known-large table lacks a same-migration support index",
+    },
+    "full-table-mutation-large-table": {
+        severity: "error",
+        message: "Known-large table mutation does not have a selective WHERE clause",
+    },
+    "large-create-index-not-concurrently": {
+        severity: "warning",
+        message: "CREATE INDEX on a known-large table is missing CONCURRENTLY",
+    },
+};
+const RESERVED_ALIAS_WORDS = new Set([
+    "add",
+    "alter",
+    "as",
+    "delete",
+    "from",
+    "on",
+    "returning",
+    "set",
+    "using",
+    "where",
+    "with",
+]);
+function normalizeIdentifier(value) {
+    return value
+        .trim()
+        .replace(/^"public"\s*\.\s*/i, "")
+        .replace(/^public\s*\.\s*/i, "")
+        .replace(/^"/, "")
+        .replace(/"$/, "")
+        .replaceAll('""', '"');
+}
+function normalizeSql(value) {
+    return value.replace(/\s+/g, " ").trim();
+}
+function statementExcerpt(statement) {
+    const normalized = normalizeSql(statement);
+    if (normalized.length <= 700)
+        return normalized;
+    return `${normalized.slice(0, 700)}...`;
+}
+function findingId(rule, migration, table, statement) {
+    return createHash("sha256")
+        .update(`${rule}\0${migration}\0${table}\0${normalizeSql(statement)}`)
+        .digest("hex")
+        .slice(0, 16);
+}
+function splitSqlStatements(sql) {
+    const breakpointParts = sql
+        .split(/-->\s*statement-breakpoint/g)
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+    if (breakpointParts.length > 1)
+        return breakpointParts;
+    const statements = [];
+    let start = 0;
+    let singleQuoted = false;
+    let dollarQuoteTag = null;
+    for (let index = 0; index < sql.length; index += 1) {
+        if (dollarQuoteTag) {
+            if (sql.startsWith(dollarQuoteTag, index)) {
+                index += dollarQuoteTag.length - 1;
+                dollarQuoteTag = null;
+            }
+            continue;
+        }
+        const char = sql[index];
+        if (singleQuoted) {
+            if (char === "'" && sql[index + 1] === "'") {
+                index += 1;
+            }
+            else if (char === "'") {
+                singleQuoted = false;
+            }
+            continue;
+        }
+        if (char === "'") {
+            singleQuoted = true;
+            continue;
+        }
+        if (char === "$") {
+            const tag = dollarQuoteTagAt(sql, index);
+            if (tag) {
+                dollarQuoteTag = tag;
+                index += dollarQuoteTag.length - 1;
+            }
+            continue;
+        }
+        if (char === ";") {
+            const statement = sql.slice(start, index + 1).trim();
+            if (statement.length > 0)
+                statements.push(statement);
+            start = index + 1;
+        }
+    }
+    const tail = sql.slice(start).trim();
+    if (tail.length > 0)
+        statements.push(tail);
+    return statements;
+}
+function ignoreRules(statement) {
+    const rules = new Set();
+    const pattern = /--\s*paperclip:migration-safety-ignore\s+([a-z0-9-]+|all)\s*:\s*(\S.*)$/gim;
+    for (const match of statement.matchAll(pattern)) {
+        const rule = match[1];
+        const reason = match[2]?.trim();
+        if (rule && reason)
+            rules.add(rule);
+    }
+    return rules;
+}
+function isIgnored(statement, rule) {
+    const ignored = ignoreRules(statement);
+    return ignored.has(rule) || ignored.has("all");
+}
+function skipSingleQuotedLiteral(statement, startIndex) {
+    let index = startIndex + 1;
+    while (index < statement.length) {
+        if (statement[index] === "'" && statement[index + 1] === "'") {
+            index += 2;
+            continue;
+        }
+        if (statement[index] === "'")
+            return index + 1;
+        index += 1;
+    }
+    return index;
+}
+function skipDoubleQuotedIdentifier(statement, startIndex) {
+    let index = startIndex + 1;
+    while (index < statement.length) {
+        if (statement[index] === '"' && statement[index + 1] === '"') {
+            index += 2;
+            continue;
+        }
+        if (statement[index] === '"')
+            return index + 1;
+        index += 1;
+    }
+    return index;
+}
+function skipLineComment(statement, startIndex) {
+    const newlineIndex = statement.indexOf("\n", startIndex + 2);
+    return newlineIndex === -1 ? statement.length : newlineIndex;
+}
+function skipBlockComment(statement, startIndex) {
+    let depth = 1;
+    let index = startIndex + 2;
+    while (index < statement.length && depth > 0) {
+        if (statement.startsWith("/*", index)) {
+            depth += 1;
+            index += 2;
+            continue;
+        }
+        if (statement.startsWith("*/", index)) {
+            depth -= 1;
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    return index;
+}
+function skipDollarQuotedString(statement, startIndex) {
+    const tag = dollarQuoteTagAt(statement, startIndex);
+    if (!tag)
+        return startIndex;
+    const closeIndex = statement.indexOf(tag, startIndex + tag.length);
+    return closeIndex === -1 ? statement.length : closeIndex + tag.length;
+}
+function stripSqlComments(statement) {
+    let stripped = "";
+    let index = 0;
+    while (index < statement.length) {
+        const char = statement[index];
+        const next = statement[index + 1];
+        if (char === "'") {
+            const literalEnd = skipSingleQuotedLiteral(statement, index);
+            stripped += statement.slice(index, literalEnd);
+            index = literalEnd;
+            continue;
+        }
+        if (char === '"') {
+            const identifierEnd = skipDoubleQuotedIdentifier(statement, index);
+            stripped += statement.slice(index, identifierEnd);
+            index = identifierEnd;
+            continue;
+        }
+        if (char === "$") {
+            const dollarEnd = skipDollarQuotedString(statement, index);
+            if (dollarEnd !== index) {
+                stripped += statement.slice(index, dollarEnd);
+                index = dollarEnd;
+                continue;
+            }
+        }
+        if (char === "-" && next === "-") {
+            stripped += " ";
+            index = skipLineComment(statement, index);
+            continue;
+        }
+        if (char === "/" && next === "*") {
+            stripped += " ";
+            const commentEnd = skipBlockComment(statement, index);
+            for (let commentIndex = index; commentIndex < commentEnd; commentIndex += 1) {
+                if (statement[commentIndex] === "\n")
+                    stripped += "\n";
+            }
+            index = commentEnd;
+            continue;
+        }
+        stripped += char;
+        index += 1;
+    }
+    return stripped;
+}
+function skipSqlTrivia(statement, index) {
+    const char = statement[index];
+    const next = statement[index + 1];
+    if (char === "'")
+        return skipSingleQuotedLiteral(statement, index);
+    if (char === '"')
+        return skipDoubleQuotedIdentifier(statement, index);
+    if (char === "$") {
+        const end = skipDollarQuotedString(statement, index);
+        if (end !== index)
+            return end;
+    }
+    if (char === "-" && next === "-")
+        return skipLineComment(statement, index);
+    if (char === "/" && next === "*")
+        return skipBlockComment(statement, index);
+    return index;
+}
+function identifierList(value) {
+    return [...value.matchAll(/"([^"]+)"|(?:^|[\s,(])([A-Za-z_][A-Za-z0-9_]*)/g)]
+        .map((match) => normalizeIdentifier(match[1] ?? match[2] ?? ""))
+        .filter((identifier) => identifier.length > 0)
+        .filter((identifier) => !RESERVED_ALIAS_WORDS.has(identifier.toLowerCase()));
+}
+function plainIndexColumns(columnSpec) {
+    // Only include simple column references. Skip expression columns such as
+    // (id * 2) or lower(col) — PostgreSQL cannot use those to satisfy ORDER BY
+    // on the plain column, so they must not suppress a missing-index finding.
+    return splitSqlList(columnSpec).flatMap((part) => {
+        const trimmed = part.trim();
+        if (/\(/.test(trimmed))
+            return [];
+        return identifierList(trimmed);
+    });
+}
+function splitSqlList(value) {
+    const parts = [];
+    let start = 0;
+    let depth = 0;
+    let singleQuoted = false;
+    let doubleQuoted = false;
+    for (let index = 0; index < value.length; index += 1) {
+        const char = value[index];
+        if (singleQuoted) {
+            if (char === "'" && value[index + 1] === "'") {
+                index += 1;
+            }
+            else if (char === "'") {
+                singleQuoted = false;
+            }
+            continue;
+        }
+        if (doubleQuoted) {
+            if (char === '"' && value[index + 1] === '"') {
+                index += 1;
+            }
+            else if (char === '"') {
+                doubleQuoted = false;
+            }
+            continue;
+        }
+        if (char === "'") {
+            singleQuoted = true;
+            continue;
+        }
+        if (char === '"') {
+            doubleQuoted = true;
+            continue;
+        }
+        if (char === "(") {
+            depth += 1;
+            continue;
+        }
+        if (char === ")") {
+            depth = Math.max(0, depth - 1);
+            continue;
+        }
+        if (char === "," && depth === 0) {
+            const part = value.slice(start, index).trim();
+            if (part)
+                parts.push(part);
+            start = index + 1;
+        }
+    }
+    const tail = value.slice(start).trim();
+    if (tail)
+        parts.push(tail);
+    return parts;
+}
+function orderByExpressionColumn(value) {
+    const withoutSortModifiers = value
+        .replace(/\bCOLLATE\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)/gi, " ")
+        .replace(/\bNULLS\s+(?:FIRST|LAST)\b/gi, " ")
+        .replace(/\b(?:ASC|DESC)\b/gi, " ");
+    const identifiers = [
+        ...withoutSortModifiers.matchAll(/"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*)/g),
+    ]
+        .map((match) => normalizeIdentifier(match[1] ?? match[2] ?? ""))
+        .filter((identifier) => identifier.length > 0)
+        .filter((identifier) => !RESERVED_ALIAS_WORDS.has(identifier.toLowerCase()));
+    return identifiers[identifiers.length - 1] ?? null;
+}
+function predicateColumns(statement) {
+    const columns = new Set();
+    const sql = stripSqlComments(statement);
+    const predicatePattern = /\b(?:WHERE|ORDER\s+BY|ON)\b([\s\S]*?)(?=\b(?:LIMIT|RETURNING|GROUP\s+BY|ORDER\s+BY|SET|FROM)\b|$)/gi;
+    for (const match of sql.matchAll(predicatePattern)) {
+        for (const identifier of identifierList(match[1] ?? "")) {
+            columns.add(identifier);
+        }
+    }
+    return [...columns];
+}
+function keywordOccurrenceAt(sql, index, pattern) {
+    const previous = sql[index - 1];
+    if (previous && /[A-Za-z0-9_]/.test(previous))
+        return null;
+    return sql.slice(index).match(pattern);
+}
+function keywordOccurrences(sql, pattern) {
+    const occurrences = [];
+    let depth = 0;
+    let index = 0;
+    while (index < sql.length) {
+        const char = sql[index];
+        if (char === "'") {
+            index = skipSingleQuotedLiteral(sql, index);
+            continue;
+        }
+        if (char === '"') {
+            index = skipDoubleQuotedIdentifier(sql, index);
+            continue;
+        }
+        if (char === "(") {
+            depth += 1;
+            index += 1;
+            continue;
+        }
+        if (char === ")") {
+            depth = Math.max(0, depth - 1);
+            index += 1;
+            continue;
+        }
+        const match = keywordOccurrenceAt(sql, index, pattern);
+        if (match) {
+            occurrences.push({ index, depth, length: match[0].length });
+            index += match[0].length;
+            continue;
+        }
+        index += 1;
+    }
+    return occurrences;
+}
+function batchWhereClausesBeforeOrderBy(statement) {
+    const sql = stripSqlComments(statement);
+    const whereOccurrences = keywordOccurrences(sql, /^\bWHERE\b/i);
+    const orderByOccurrences = keywordOccurrences(sql, /^\bORDER\s+BY\b/i);
+    const clauses = [];
+    for (const orderBy of orderByOccurrences) {
+        const where = whereOccurrences
+            .filter((candidate) => candidate.depth === orderBy.depth && candidate.index < orderBy.index)
+            .at(-1);
+        if (!where)
+            continue;
+        const clause = sql.slice(where.index + where.length, orderBy.index).trim();
+        if (clause)
+            clauses.push(clause);
+    }
+    return clauses;
+}
+function hasBalancedOuterParens(value) {
+    if (!value.startsWith("(") || !value.endsWith(")"))
+        return false;
+    let depth = 0;
+    for (let index = 0; index < value.length; index += 1) {
+        const char = value[index];
+        if (char === "'") {
+            index = skipSingleQuotedLiteral(value, index) - 1;
+            continue;
+        }
+        if (char === '"') {
+            index = skipDoubleQuotedIdentifier(value, index) - 1;
+            continue;
+        }
+        if (char === "(")
+            depth += 1;
+        if (char === ")")
+            depth -= 1;
+        if (depth === 0 && index < value.length - 1)
+            return false;
+    }
+    return depth === 0;
+}
+function stripOuterParens(value) {
+    let stripped = normalizeSql(value).replace(/;$/, "").trim();
+    while (hasBalancedOuterParens(stripped)) {
+        stripped = normalizeSql(stripped.slice(1, -1));
+    }
+    return stripped;
+}
+function splitConjunctivePredicate(value) {
+    const terms = [];
+    const sql = stripOuterParens(value);
+    let depth = 0;
+    let start = 0;
+    let index = 0;
+    while (index < sql.length) {
+        const char = sql[index];
+        if (char === "'") {
+            index = skipSingleQuotedLiteral(sql, index);
+            continue;
+        }
+        if (char === '"') {
+            index = skipDoubleQuotedIdentifier(sql, index);
+            continue;
+        }
+        if (char === "(") {
+            depth += 1;
+            index += 1;
+            continue;
+        }
+        if (char === ")") {
+            depth = Math.max(0, depth - 1);
+            index += 1;
+            continue;
+        }
+        const match = depth === 0 ? keywordOccurrenceAt(sql, index, /^\bAND\b/i) : null;
+        if (match) {
+            const term = stripOuterParens(sql.slice(start, index));
+            if (term)
+                terms.push(term);
+            start = index + match[0].length;
+            index = start;
+            continue;
+        }
+        index += 1;
+    }
+    const tail = stripOuterParens(sql.slice(start));
+    if (tail)
+        terms.push(tail);
+    return terms;
+}
+function lowercaseSqlOutsideSingleQuotedLiterals(value) {
+    let lowered = "";
+    let index = 0;
+    while (index < value.length) {
+        if (value[index] === "'") {
+            const end = skipSingleQuotedLiteral(value, index);
+            lowered += value.slice(index, end);
+            index = end;
+            continue;
+        }
+        lowered += value[index]?.toLowerCase() ?? "";
+        index += 1;
+    }
+    return lowered;
+}
+function normalizePredicateTerm(term) {
+    const normalized = stripOuterParens(term)
+        .replace(/(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*("[^"]+"|[A-Za-z_][A-Za-z0-9_]*)/g, "$1")
+        .replace(/"([^"]+)"/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+    return lowercaseSqlOutsideSingleQuotedLiterals(normalized);
+}
+function predicateTerms(value) {
+    return new Set(splitConjunctivePredicate(value).map(normalizePredicateTerm));
+}
+function orderByColumns(statement) {
+    const columns = [];
+    const sql = stripSqlComments(statement);
+    const pattern = /\bORDER\s+BY\b([\s\S]*?)(?=\b(?:LIMIT|RETURNING|GROUP\s+BY|WHERE|SET|FROM|END|LOOP)\b|$)/gi;
+    for (const match of sql.matchAll(pattern)) {
+        for (const expression of splitSqlList(match[1] ?? "")) {
+            const column = orderByExpressionColumn(expression);
+            if (column && !columns.includes(column)) {
+                columns.push(column);
+            }
+        }
+    }
+    return columns;
+}
+function parseCreateIndexes(statement) {
+    const indexes = [];
+    const sql = stripSqlComments(statement);
+    const pattern = /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)\s+ON\s+(?:(?:"public"|public)\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s*(?:USING\s+[A-Za-z_][A-Za-z0-9_]*\s*)?\(([\s\S]*?)\)(?:\s+WHERE\s+([\s\S]*))?/gi;
+    for (const match of sql.matchAll(pattern)) {
+        const table = normalizeIdentifier(match[2] ?? match[3] ?? "");
+        if (!table)
+            continue;
+        const predicate = match[5]?.trim().replace(/;$/, "").trim() ?? "";
+        indexes.push({
+            table,
+            columns: plainIndexColumns(match[4] ?? ""),
+            predicate: predicate.length > 0 ? predicate : null,
+            predicateColumns: predicateColumns(predicate),
+            concurrently: Boolean(match[1]),
+            statement,
+        });
+    }
+    return indexes;
+}
+function parseMutations(statement) {
+    const mutations = [];
+    const sql = stripSqlComments(statement);
+    const updatePattern = /\bUPDATE\s+(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:AS\s+)?(?:"?([A-Za-z_][A-Za-z0-9_]*)"?))?/gi;
+    const deletePattern = /\bDELETE\s+FROM\s+(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:AS\s+)?(?:"?([A-Za-z_][A-Za-z0-9_]*)"?))?/gi;
+    for (const match of sql.matchAll(updatePattern)) {
+        const table = normalizeIdentifier(match[1] ?? match[2] ?? "");
+        if (table) {
+            mutations.push({ table, statementSql: sql, keywordIndex: match.index ?? 0 });
+        }
+    }
+    for (const match of sql.matchAll(deletePattern)) {
+        const table = normalizeIdentifier(match[1] ?? match[2] ?? "");
+        if (table) {
+            mutations.push({ table, statementSql: sql, keywordIndex: match.index ?? 0 });
+        }
+    }
+    return mutations;
+}
+function hasDoLoop(statement) {
+    return /\bDO\s+\$[A-Za-z_]*\$[\s\S]*\bLOOP\b/i.test(statement);
+}
+function hasBatchedLimitMutation(statement) {
+    const hasLimit = /\bLIMIT\s+(?:\d+|[A-Za-z_][A-Za-z0-9_]*|\$[0-9]+)\b/i.test(statement);
+    const hasFetchLimit = /\bFETCH\s+(?:FIRST|NEXT)(?:\s+(?:\d+|[A-Za-z_][A-Za-z0-9_]*|\$[0-9]+))?\s+ROWS?\s+(?:ONLY|WITH\s+TIES)\b/i.test(statement);
+    const hasDml = /\b(?:UPDATE|DELETE)\b/i.test(statement);
+    return (hasLimit || hasFetchLimit) && hasDml;
+}
+function dollarQuoteTagAt(statement, startIndex) {
+    if (statement[startIndex] !== "$")
+        return null;
+    const match = statement.slice(startIndex).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/);
+    return match?.[0] ?? null;
+}
+function topLevelWhereClause(statement, startIndex) {
+    // Walk character-by-character, tracking paren depth.
+    // Only consider WHERE keywords at depth 0 after the target mutation.
+    let depth = 0;
+    let i = startIndex;
+    while (i < statement.length) {
+        const nextIndex = skipSqlTrivia(statement, i);
+        if (nextIndex !== i) {
+            i = nextIndex;
+            continue;
+        }
+        const ch = statement[i];
+        if (ch === "(") {
+            depth++;
+            i++;
+            continue;
+        }
+        if (ch === ")") {
+            depth = Math.max(0, depth - 1);
+            i++;
+            continue;
+        }
+        if (depth === 0) {
+            const rem = statement.slice(i);
+            const m = rem.match(/^\bWHERE\b/i);
+            if (m)
+                return rem.slice(m[0].length);
+        }
+        i++;
+    }
+    return null;
+}
+function hasSelectiveWhere(mutation) {
+    const afterWhere = topLevelWhereClause(mutation.statementSql, mutation.keywordIndex);
+    if (!afterWhere)
+        return false;
+    const whereClause = normalizeSql(afterWhere).replace(/;$/, "");
+    if (/^(?:true|1\s*=\s*1)$/i.test(whereClause))
+        return false;
+    if (!/(?:=|<>|!=|<|>|\bIN\s*\(|\bEXISTS\s*\(|\bLIKE\b|\bIS\s+(?:NOT\s+)?NULL\b)/i.test(whereClause))
+        return false;
+    // A WHERE that only constrains joined tables is not a filter on the target table.
+    // Collect every table-qualified column reference (both "tbl"."col" and alias."col").
+    const qualRefs = [
+        ...whereClause.matchAll(/"([^"]+)"\s*\.\s*(?:"[^"]+"|\w+)/g),
+        ...whereClause.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*\."[^"]+"/g),
+        ...whereClause.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b/g),
+    ].map((m) => normalizeIdentifier(m[1] ?? "")).filter(Boolean);
+    if (qualRefs.length > 0) {
+        // Resolve unquoted aliases from UPDATE/FROM/JOIN clauses to their real table names.
+        const aliasMap = new Map();
+        const aliasPattern = /\b(?:UPDATE|FROM|JOIN)\s+(?:"public"\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s+(?:AS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\b/gi;
+        for (const m of stripSqlComments(mutation.statementSql).matchAll(aliasPattern)) {
+            const tbl = normalizeIdentifier(m[1] ?? m[2] ?? "");
+            const alias = normalizeIdentifier(m[3] ?? m[4] ?? "");
+            if (tbl && alias && !RESERVED_ALIAS_WORDS.has(alias.toLowerCase()))
+                aliasMap.set(alias, tbl);
+        }
+        const refTables = qualRefs.map((r) => aliasMap.get(r) ?? r);
+        if (!refTables.some((t) => t === mutation.table)) {
+            // All refs resolve to other tables. Confirm no bare unqualified identifiers remain.
+            const noQual = whereClause
+                .replace(/"[^"]+"\s*\.\s*(?:"[^"]+"|\w+)/g, " ")
+                .replace(/\b[A-Za-z_][A-Za-z0-9_]*\s*\."[^"]+"/g, " ")
+                .replace(/\b[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*/g, " ")
+                .replace(/'(?:[^']|'')*'/g, " ");
+            const SQL_KW = /\b(?:AND|OR|NOT|IN|EXISTS|LIKE|IS|NULL|TRUE|FALSE|BETWEEN|CASE|WHEN|THEN|END|CAST|AS|ANY|ALL|SOME)\b/gi;
+            if (!/\b[A-Za-z_][A-Za-z0-9_]*\b/.test(noQual.replace(SQL_KW, " ")))
+                return false;
+        }
+    }
+    return true;
+}
+function hasLeadingOrderPrefix(supportIndex, orderColumns, statement) {
+    const indexedColumns = supportIndex.columns;
+    const prefixLength = Math.min(indexedColumns.length, orderColumns.length);
+    if (prefixLength === 0)
+        return false;
+    for (let index = 0; index < prefixLength; index += 1) {
+        if (indexedColumns[index] !== orderColumns[index])
+            return false;
+    }
+    if (!supportIndex.predicate)
+        return true;
+    const indexPredicateTerms = predicateTerms(supportIndex.predicate);
+    if (indexPredicateTerms.size === 0)
+        return false;
+    return batchWhereClausesBeforeOrderBy(statement).some((whereClause) => {
+        const batchTerms = predicateTerms(whereClause);
+        return [...indexPredicateTerms].every((term) => batchTerms.has(term));
+    });
+}
+function hasOrderPrefixCompatibleIndex(supportIndex, orderColumns, statement) {
+    return hasLeadingOrderPrefix(supportIndex, orderColumns, statement);
+}
+function hasMatchingSupportIndex(indexes, mutation, statement) {
+    const matchingIndexes = indexes.filter((index) => index.table === mutation.table);
+    if (matchingIndexes.length === 0)
+        return false;
+    // ORDER BY columns are the batch-progression key. If the statement orders its
+    // batch, the support index must cover the ordered key prefix using index key
+    // columns; predicate-only overlap cannot stand in for an unindexed cursor.
+    const orderCols = orderByColumns(statement);
+    const allPredicateCols = new Set(predicateColumns(statement));
+    if (allPredicateCols.size === 0)
+        return true;
+    if (orderCols.length > 0) {
+        return matchingIndexes.some((index) => hasOrderPrefixCompatibleIndex(index, orderCols, statement));
+    }
+    return matchingIndexes.some((index) => {
+        const indexedColumns = new Set([...index.columns, ...index.predicateColumns]);
+        return [...allPredicateCols].some((col) => indexedColumns.has(col));
+    });
+}
+function estimateSuffix(table, estimates) {
+    const estimate = estimates.get(table) ?? getTableSizeEstimate(table);
+    if (!estimate)
+        return "bucket=large";
+    return `bucket=${estimate.bucket}, localRows=${estimate.localRows}, estimatedRows=${estimate.estimatedRows}`;
+}
+function makeFinding(rule, migration, table, statement, estimates) {
+    const metadata = RULE_METADATA[rule];
+    return {
+        id: findingId(rule, migration, table, statement),
+        rule,
+        severity: metadata.severity,
+        migration,
+        table,
+        statement: statementExcerpt(statement),
+        message: `${metadata.message} (${estimateSuffix(table, estimates)})`,
+    };
+}
+function addFindingOnce(findings, seen, finding) {
+    const key = `${finding.rule}:${finding.migration}:${finding.table}:${finding.id}`;
+    if (seen.has(key))
+        return;
+    seen.add(key);
+    findings.push(finding);
+}
+function estimatesByTable(estimates) {
+    if (!estimates)
+        return new Map();
+    return new Map(estimates.map((estimate) => [estimate.table, estimate]));
+}
+function tableIsLarge(table, estimates) {
+    if (estimates.size > 0)
+        return estimates.get(table)?.bucket === "large";
+    return isKnownLargeTable(table);
+}
+export function analyzeMigrationSafety(migrations, options = {}) {
+    const findings = [];
+    const seen = new Set();
+    const estimates = estimatesByTable(options.estimates);
+    for (const migration of migrations) {
+        const statements = splitSqlStatements(migration.sql);
+        const migrationIndexes = statements.flatMap(parseCreateIndexes);
+        for (const statement of statements) {
+            for (const index of parseCreateIndexes(statement)) {
+                if (tableIsLarge(index.table, estimates) &&
+                    !index.concurrently &&
+                    !isIgnored(statement, "large-create-index-not-concurrently")) {
+                    addFindingOnce(findings, seen, makeFinding("large-create-index-not-concurrently", migration.fileName, index.table, statement, estimates));
+                }
+            }
+            const mutations = parseMutations(statement)
+                .filter((mutation) => tableIsLarge(mutation.table, estimates));
+            for (const mutation of mutations) {
+                const hasSupportIndex = hasMatchingSupportIndex(migrationIndexes, mutation, statement);
+                if (hasDoLoop(statement) &&
+                    !hasSupportIndex &&
+                    !isIgnored(statement, "loop-mutation-large-table")) {
+                    addFindingOnce(findings, seen, makeFinding("loop-mutation-large-table", migration.fileName, mutation.table, statement, estimates));
+                }
+                if (hasBatchedLimitMutation(statement) &&
+                    !hasSupportIndex &&
+                    !isIgnored(statement, "batched-mutation-large-table-missing-index")) {
+                    addFindingOnce(findings, seen, makeFinding("batched-mutation-large-table-missing-index", migration.fileName, mutation.table, statement, estimates));
+                }
+                if (!hasSelectiveWhere(mutation) &&
+                    !isIgnored(statement, "full-table-mutation-large-table")) {
+                    addFindingOnce(findings, seen, makeFinding("full-table-mutation-large-table", migration.fileName, mutation.table, statement, estimates));
+                }
+            }
+        }
+    }
+    const baselineIds = new Set(options.baselineIds ?? MIGRATION_SAFETY_BASELINE.map((entry) => entry.id));
+    const foundIds = new Set(findings.map((finding) => finding.id));
+    const newFindings = findings.filter((finding) => !baselineIds.has(finding.id));
+    const baselineFindings = findings.filter((finding) => baselineIds.has(finding.id));
+    const staleBaselineIds = [...baselineIds].filter((id) => !foundIds.has(id));
+    return {
+        findings,
+        newFindings,
+        baselineFindings,
+        staleBaselineIds,
+    };
+}
+async function readMigrations() {
+    const files = (await readdir(migrationsDir))
+        .filter((entry) => entry.endsWith(".sql"))
+        .sort();
+    return Promise.all(files.map(async (fileName) => ({
+        fileName,
+        sql: await readFile(new URL(`./migrations/${fileName}`, import.meta.url), "utf8"),
+    })));
+}
+function formatFinding(finding) {
+    return [
+        `[${finding.rule}] ${finding.migration} table=${finding.table} severity=${finding.severity} id=${finding.id}`,
+        finding.message,
+        `Statement: ${finding.statement}`,
+    ].join("\n");
+}
+function formatNewFindings(findings) {
+    const rendered = findings.map(formatFinding).join("\n\n");
+    return [
+        `Migration safety check found ${findings.length} new finding(s).`,
+        "Add a same-migration support index, use CONCURRENTLY where applicable, or add",
+        "`-- paperclip:migration-safety-ignore <rule>: <reason>` next to the statement.",
+        "",
+        rendered,
+    ].join("\n");
+}
+async function main() {
+    const result = analyzeMigrationSafety(await readMigrations());
+    if (result.newFindings.length > 0) {
+        throw new Error(formatNewFindings(result.newFindings));
+    }
+    const staleSuffix = result.staleBaselineIds.length > 0
+        ? ` (${result.staleBaselineIds.length} stale baseline id(s) ignored)`
+        : "";
+    console.log(`Migration safety check passed: ${result.baselineFindings.length} historical finding(s) covered by baseline${staleSuffix}.`);
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    try {
+        await main();
+    }
+    catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`${basename(process.argv[1])}: ${detail}`);
+        process.exitCode = 1;
+    }
+}
+//# sourceMappingURL=check-migration-safety.js.map

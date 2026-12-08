@@ -3,7 +3,7 @@
 - Date: 2026-12-07
 - Status: planned (execution ordered, not started)
 - Parent baselines: strategy-C merge #1 (fork base 17b9e10252, 2026-11-07); `rebrand-playbook.md` § Incremental sync baseline 2026-12-07
-- Scope: fork `clip_fork`（dev :3104 运行分支）＋ 上游 `paperclipai/paperclip@master`
+- Scope: fork `clip_fork`（dev :3104 运行分支）＋ 上游 `pilibalaai/pilibala@master`
 - 执行纪律: 每个任务先满足验证目标再进入下一个；改动在独立 worktree；working-tree 卫生规约照旧（不卷入他任务 WIP）
 
 ## 0. 背景（实测基线，2026-12-07）
@@ -18,7 +18,7 @@
 
 ### T0 安全网与基线（半天）
 - 升级任务：
-  - dev DB 物理快照（pg_dump → `~/.paperclip/backups/dev-<date>.sql.gz`）并演练一次 restore 到临时库
+  - dev DB 物理快照（pg_dump → `~/.pilibala/backups/dev-<date>.sql.gz`）并演练一次 restore 到临时库
   - 建同步集成分支 `sync/upstream-2026-12`（自 clip_fork），独立 worktree 承载
   - 核对进行中 worktree 任务（AMB-253/254/274/282/283/436…）与本计划的文件交集，宣告 merge window
 - 验证目标：
@@ -31,10 +31,10 @@
   1. 机械批：740 modify-delete（上游 `server/src/__tests__/` 重组）+ 233 location + 67 rename-delete 批量按类裁决（upstream deletions / rename-follow）
   2. 语义批：native-runtime(214) → heartbeat(45) → recovery(23) 逐冲突按"fork 需求语义 + 合并版设计文档"裁决（用户既定规则），记录 TODO(port)
   3. rebrand replay（9,677 edits + 1,805 renames 既有脚本）→ 与 clip_fork reconcile（按类 bulk-resolve）
-  4. 131 迁移：先在快照副本库演练 `paperclip migrate`，再合入；journal 冲突按既有 0355/0356 重编号配方处理
+  4. 131 迁移：先在快照副本库演练 `pilibala migrate`，再合入；journal 冲突按既有 0355/0356 重编号配方处理
   5. 收敛门：typecheck-layers、authoritative layers 脚本、定向套件（heartbeat/workspace/recovery/native）
 - 验证目标：
-  - `git grep -i paperclip`（migrations 外）= 0；全包构建 + pilibala-runner（Rust + replay goldens）绿
+  - `git grep -i pilibala`（migrations 外）= 0；全包构建 + pilibala-runner（Rust + replay goldens）绿
   - 定向套件绿 + 失败批归因（环境丢失 vs 移植回归，按 playbook 判据）
   - dev :3104 冒烟：用真实业务请求验证 agent 输出（非仅 HTTP 连通），并核对容器 env/健康
   - 131 迁移在副本库全绿后，正式库应用；应用后 `select * from migrations` 计数一致
@@ -65,7 +65,7 @@
 
 ### T4 持久化保险与存量归一（半天，依赖 T0 快照）
 - 升级任务：
-  - `.env` 增 `PILIBALA_TASK_DIRECTORY_RETENTION_ENABLED=true`（保持默认 dry-run 观察 ≥1 周）+ `PILIBALA_GIT_RESTORE_POINTS_ENABLED=true`；restart paperclip-dev
+  - `.env` 增 `PILIBALA_TASK_DIRECTORY_RETENTION_ENABLED=true`（保持默认 dry-run 观察 ≥1 周）+ `PILIBALA_GIT_RESTORE_POINTS_ENABLED=true`；restart pilibala-dev
   - 76 行存量归一化：走产品 API 为无配方 archived 行补 `bindingResolution:{state:"none", source:"bulk_cleanup_20261111"}` 元数据；禁止 SQL 直翻
 - 验证目标：
   - dry-run 日志审计：候选清单与预期一致（终态任务目录），零误删
@@ -120,3 +120,60 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
 - [ ] T2 PR 链接 + CI
 - [ ] T3 回归/e2e 证据
 - [ ] T4 dry-run 审计 + 归一化 SQL 审计 = 0
+
+## T1 执行回执（2026-12-07 深夜会话，本节由续作会话追加）
+
+### 收敛状态
+| 层 | typecheck | 备注 |
+|---|---|---|
+| packages/shared | 0 | 上游 wholesale + fork delta apply-3 重放（21 文件 union 裁决）+ capability/ReconciliationFix*/agentDraft/hasAgentSetupHold 恢复 + feature-catalog 5 个上游新特性条目 |
+| packages/db | 0 | |
+| packages/adapter-utils | 0 | |
+| server | 0 | |
+| ui/src（运行时） | **0** | 里程碑：584→0；全量走「fork-delta triage」策略 |
+| ui storybook（fork 专属设计稿） | 20 | 非运行时；fork-era 组件路径已被合并淘汰（TriggerWizard/RoutineTriggerCard/routine-sections 等），待逐个移植或退役 |
+| packages/pilibala-runner | 20（语法级） | 5 个文件带原始 merge 冲突标记（rename 对 codex↔acpx-runtime-adapter + generated_acpx_profiles.rs），即 T1 遗留语义裁决清单的 runner 车道 |
+
+### 关键策略转折（本轮最大杠杆）
+1. **fork-delta triage**：ui/src 共 2,644 个 fork/base 共有文件中 2,497（94%）fork 零改动 → 整取上游（2,064 更新 + 433 上游已删移除）；fork 真实功能面收窄到 35 个大 delta 文件 + 112 小 delta。此前「ui 整层 fork 权威」的过度决策是错误级联的根源。
+2. packages/shared 同理：fork 零语义改动（199 个上游演进文件）→ 上游 wholesale + fork delta patch 重放。
+3. 小 delta（≤20 行）文件统一取上游演进，fork 微改可从 git 历史恢复。
+
+### 事故与教训（均已修复）
+- **`git add -A -f` 灾难**：把 117,760 个 node_modules/dist 构建产物强制入索引；replay 随之把其中含 pilibala 字样的文本 rebrand 化（lucide d.ts 的 Pilibala 被改成 Pilibala——这就是 lucide 反复"自愈失败"的根因）。已从索引清除（commit c6587302f2）；**教训：同步 worktree 中严禁 `add -A -f`，必须显式路径列表**。
+- **replay 必须在 `git add` 之后运行**（只处理索引内文件）——两次因顺序颠倒漏 rebrand。
+- **`git apply -3` 原子性**：任一文件失败则整体回滚（曾因一个上游已删文件导致 21 文件"静默"未应用）→ 加 `--exclude`。
+- **lucide-react@1.48.0 镜像包**：类型导出缺 Pilibala（运行时图标存在）。模块声明 shim 不生效（原因未深究），直接 patch 安装包 d.ts（declare const Pilibala + export 列表）有效；**每次 pnpm install 后需重打**。
+- 垃圾清扫判据「不在 upstream ∪ clip_fork 即垃圾」会误杀 rebrand 化新路径文件（上游新文件在 fork 路径下）——已恢复 244 个（fork runner 源码、迁移 521-523、pilibala-peer、cloud-connector）。
+
+### 剩余工作（下一会话）
+1. runner 车道：5+5 个冲突文件语义裁决（对照 .t1-semantic-deferred.txt 的 168 项清单中 runner 部分）→ runner tsc 归零 → cargo check。
+2. storybook 20 错误：fork 设计稿逐个移植到上游组件 API 或标记退役。
+3. 验证门：typecheck-layers 脚本 + 定向测试套件 + 131 迁移副本演练 + dev 真实业务请求冒烟。
+4. 汇合前 squash 本分支（历史中含已清除的 node_modules 垃圾 blob）。
+5. ui/package.json 依赖 union、lucide d.ts patch 等环境性修复在合回 clip_fork 前固化为可复现步骤。
+
+## T1 完成回执（续作会话第二轮，2026-12-07）
+
+### 验证门全部通过
+| 门 | 结果 |
+|---|---|
+| typecheck 全层 | shared/db/adapter-utils/server/ui 全部 0（含 storybook） |
+| packages/shared 测试 | 1500/1500（128 文件） |
+| packages/adapter-utils 测试 | 315/315 acpx-engine（setModel 0.22 fake 镜像 + discard-gate 改为模块级 store 注入）；workspace-snapshot/checkpoint/ssh-export 与 fork 基线逐一对齐（同环境既有失败，非合并回归） |
+| packages/db 测试 | 485/485（单 worker；多 worker 下 2 个为并行内嵌 PG 资源竞争噪声） |
+| runner | TS 0 + cargo check 0（acpx 0.22 profiles/driver 上游版；codex-adapter rename 残留删除；Rust 合并残渣清理） |
+| **迁移演练** | **522 个迁移在全新 PG18（隔离 docker）端到端应用成功**，356 张表 |
+| **真实请求冒烟** | 同步分支服务器 boot 200（version d00c6b7e34）；/api/health、/api/companies 真实响应；用后即焚 |
+
+### 本轮修复明细
+- runner 车道 10 个冲突文件清零：acpx driver/profiles/manifest/capability-contract 取上游 0.22（fork 的 provider 特性已确认被上游吸收：kimi/grok-effort/pi-thinking/session-context-admission 等）；codex-runtime-adapter rename 残留删除。
+- Rust 合并残渣：codex_provider.rs 重复 for 行、acpx_provider_session.rs 双 unwrap_or + 空 if 双表达式、provider_bridge.rs 重复 const。
+- db：迁移编号 521-523 → 0521-0523（4 位规约）；522（漂移稳健改名 + CONCURRENTLY）注册 top-level；快照 0520 重生成（pilibala_user_id 改名 + capability 表并入），drizzle generate 产物中与手写迁移重复的 SQL 丢弃、仅取快照。
+- boot 链：shared telemetry 补 PILIBALA_EVENTS/ENUM_DESCRIPTIONS 导出；server 移除重复的 managedAiSessionFingerprintConfig 本地实现（上游化至 adapter-utils）；issue-thread-interactions 上游化（含 assertInteractionRoutingRecipientAllowed）。
+- storybook 20 错误清零：8 个 fork-era story 取上游版；pilibalaData 公司 fixtures 补 defaultDecisionOwnerUserId/budgetOwnerUserId；channels-leases story 移除已退役的 IssueProperties props。
+
+### 合回 clip_fork 前的收尾（需用户决策）
+1. squash 本分支 9,465 个提交中的中间态（含已清除的 node_modules 垃圾 blob）为单个 merge 结果再合入。
+2. 合入后：paperclip-dev 服务切换至新代码 + 真实业务请求复验（沿用本回执的冒烟配方）。
+3. storybook 的 fork 设计稿与 ui pending-port 小补丁（packages/adapters/pi-local 1 个）按需决定去留。

@@ -63,7 +63,7 @@ Two switches, two ORTHOGONAL axes, mirroring the upstream hermes CLI intent
 
 ## Mapping to upstream hermes CLI flags
 
-| Paperclip toggle | upstream flag | upstream meaning | Paperclip translation |
+| Pilibala toggle | upstream flag | upstream meaning | Pilibala translation |
 |---|---|---|---|
 | quiet | `-Q/--quiet` | suppress banner/spinner/tool previews; oneshot prints answer + session_id only | presentation filter in the UI only; `-Q` is NOT passed (the display lives in the UI now, and the run log must stay full) |
 | verbose | `-v/--verbose` | global DEBUG logging to stderr + un-silence agent init prints | passed through on the CLI lane; wired to acpx `verbose` on the ACP lane |
@@ -72,7 +72,7 @@ Notes:
 
 - Upstream "tool_progress: off|new|all|verbose" and `show_reasoning` are
   display-config knobs inside hermes itself and stay independent of `-v`
-  (upstream comment); Paperclip does not surface them as these toggles.
+  (upstream comment); Pilibala does not surface them as these toggles.
 - ACP session mode "One-shot" (fresh session per run vs persistent state) is
   an unrelated axis and out of scope.
 - raw ≠ 100 % of process stdout: the CLI lane's live filter drops the "Query:"

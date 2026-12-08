@@ -1,18 +1,18 @@
 ---
 name: pilibala-dev-release
 description: >
-  Pilibala/Paperclip 自身代码的修改、合并与 dev 服务发布守则。当任务涉及修改
-  pilibala 仓源码、merge 到主分支、dev 服务（paperclip-dev, :3104）热加载/重启、
+  Pilibala/Pilibala 自身代码的修改、合并与 dev 服务发布守则。当任务涉及修改
+  pilibala 仓源码、merge 到主分支、dev 服务（pilibala-dev, :3104）热加载/重启、
   或发布后验证时必须遵循。违背本守则曾导致 AMB-323 式收尾事故。
 ---
 
 # Pilibala Dev 修复与发布守则
 
-适用：任何修改 pilibala/paperclip 仓并需要在 dev 实例生效的任务。
+适用：任何修改 pilibala/pilibala 仓并需要在 dev 实例生效的任务。
 
 ## 硬规则（违反任一条 = 事故）
 
-1. **run 存活期间禁止在主仓 `/home/amber/paperclip` 做 git checkout / merge /
+1. **run 存活期间禁止在主仓 `/home/amber/pilibala` 做 git checkout / merge /
    修改被 server 引用的源文件。**
    dev 服务 = tsx watch 主仓；主仓被监视文件一变 → 立即热重启 → SIGTERM 杀掉
    所有存活 run（包括发起合并的 run 自己）。journal 特征：
@@ -48,7 +48,7 @@ description: >
    是否存在于当前谱系。
 
 5. **重启纪律。**
-   `systemctl --user restart paperclip-dev` 会杀掉所有存活 run。仅当
+   `systemctl --user restart pilibala-dev` 会杀掉所有存活 run。仅当
    heartbeat_runs 中 status='running' 数为 0 时才允许执行；重启后需重新登录
    board 会话。
 

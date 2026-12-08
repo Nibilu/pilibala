@@ -107,7 +107,7 @@ tools, persistent memory, session persistence, skills, and MCP support.
 | engine | select | cli | Execution engine. \`cli\` shells out to \`hermes chat\`; \`acp\` runs Hermes's Agent Client Protocol server (\`hermes-acp\`) through Pilibala's shared ACP engine (session resume, permission handling, and run lifecycle come from the shared engine). |
 | model | string | (Hermes configured default) | Optional explicit model in provider/model format. Leave blank to use Hermes's configured default model. |
 | provider | string | (auto) | API provider: auto, openrouter, nous, openai-codex, zai, kimi-coding, minimax, minimax-cn. Usually not needed — Hermes auto-detects from model name. |
-| timeoutSec | number | 300 | Execution timeout in seconds |
+| timeoutSec | number | 1800 | Execution timeout in seconds |
 | graceSec | number | 10 | Grace period after SIGTERM before SIGKILL |
 
 ## ACP Engine Fields (engine=acp)

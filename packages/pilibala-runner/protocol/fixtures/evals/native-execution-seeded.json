@@ -24,7 +24,7 @@
     "prpVersion": 1,
     "nativeExecutionVersion": 1,
     "catalogVersion": 1,
-    "catalogSha256": "sha256:129858f0f3ead404ef969bc21ec8404ee9350c88fa6b08967cb238145b597c4e",
+    "catalogSha256": "sha256:b036946867cdde7890de28dea40112f892387740e8f505d692b45863914ef033",
     "driverContractVersion": 1,
     "driverKind": "pilibala-deterministic",
     "driverVersion": "1.0.0"

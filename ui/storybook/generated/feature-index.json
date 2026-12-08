@@ -1,0 +1,1591 @@
+{
+  "sections": [
+    {
+      "title": "Getting started and access",
+      "features": [
+        {
+          "id": "onboarding",
+          "title": "Onboarding and first work",
+          "description": "An operator can start an instance, create a company, configure its first agent, and start in chat. Execution work begins after an accepted task proposal or an explicit task-creation request. Instance setup and company onboarding are separate steps.",
+          "capabilities": [
+            {
+              "id": "onboarding/instance",
+              "label": "Instance",
+              "description": "`onboarding/instance` — choose local instance configuration and start the server.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored UI story required for host installation and startup.",
+                "production": "Configure isolated data directory, start instance, confirm printed URL/identity/health, restart with saved configuration.",
+                "sources": "Source: [onboard.ts](../../cli/src/commands/onboard.ts), [onboard-service.ts](../../cli/src/onboard-service.ts). Tests: [onboard.test.ts](../../cli/src/__tests__/onboard.test.ts), [onboard-service.test.ts](../../cli/src/__tests__/onboard-service.test.ts), [test-drive.test.ts](../../cli/src/__tests__/test-drive.test.ts)"
+              }
+            },
+            {
+              "id": "onboarding/company",
+              "label": "Company",
+              "description": "`onboarding/company` — create a company with its identity and initial agent."
+            },
+            {
+              "id": "onboarding/adapter",
+              "label": "Adapter",
+              "description": "`onboarding/adapter` — choose an available harness, model, account, and execution environment."
+            },
+            {
+              "id": "onboarding/first-task",
+              "label": "First task",
+              "description": "`onboarding/first-task` — leave setup in chat, clarify the goal and exit criteria, and accept or explicitly request the first task."
+            },
+            {
+              "id": "onboarding/resume",
+              "label": "Resume",
+              "description": "`onboarding/resume` — return to an incomplete wizard without losing saved state. The [Cloud Product onboarding journey](../../tests/runner-e2e/PRODUCT-JOURNEYS.md) defines portal workspace creation, API-key connection, native Codex creation, and a first downloadable artifact with an independent oracle. Its dependent task-properties journey reuses onboarding state. This is a scripted coverage recipe, not a claim of a completed Cloud run or strict browser-only discovery.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Restored incomplete wizard; invalid or unauthorized saved company; temporarily withheld draft; account switch; storage failure.",
+                "production": "Reload company-prefixed onboarding without duplicating company; restore only authorized account/company draft and retain input after recoverable loading failure.",
+                "sources": "Source: [OnboardingWizard.tsx](../../ui/src/components/OnboardingWizard.tsx), [onboarding-state.ts](../../ui/src/lib/onboarding-state.ts). Tests: [onboarding-state.test.ts](../../ui/src/lib/onboarding-state.test.ts), [onboarding.spec.ts](../../tests/e2e/onboarding.spec.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "access",
+          "title": "Login, invitations, and access",
+          "description": "People and agents enter the correct instance and company with the permissions granted to their identity. Login, membership, resource access, and CLI authorization have separate controls.",
+          "capabilities": [
+            {
+              "id": "access/login",
+              "label": "Login",
+              "description": "`access/login` — sign in or claim the board in the configured deployment mode.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Sign-in form, pending and invalid credentials, deployment-mode claim gate, expired claim.",
+                "production": "Authenticate and reload company deep link; sign out and confirm session enforcement; reject invalid bootstrap claim.",
+                "sources": "Source: [Auth.tsx](../../ui/src/pages/Auth.tsx), [BoardClaim.tsx](../../ui/src/pages/BoardClaim.tsx), [board-claim.ts](../../server/src/board-claim.ts). Tests: [Auth.test.tsx](../../ui/src/pages/Auth.test.tsx), [auth-session-route.test.ts](../../server/src/__tests__/auth-session-route.test.ts), [board-claim.test.ts](../../server/src/__tests__/board-claim.test.ts)"
+              }
+            },
+            {
+              "id": "access/invitations",
+              "label": "Invitations",
+              "description": "`access/invitations` — join through a valid invite and handle expired or already-used links."
+            },
+            {
+              "id": "access/membership",
+              "label": "Membership",
+              "description": "`access/membership` — review join requests and manage company/instance membership and permissions.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Member and join-request lists; editable versus read-only roles; pending change, rejected request, revoked invite.",
+                "production": "Persist role/membership changes; enforce actual actor authority, invite replay/expiry and cross-company denial.",
+                "sources": "Source: [CompanyAccess.tsx](../../ui/src/pages/CompanyAccess.tsx), [authz.ts](../../server/src/routes/authz.ts). Tests: [CompanyAccess.test.tsx](../../ui/src/pages/CompanyAccess.test.tsx), [invite-accept-replay.test.ts](../../server/src/__tests__/invite-accept-replay.test.ts), [multi-user-authenticated.spec.ts](../../tests/e2e/multi-user-authenticated.spec.ts)"
+              }
+            },
+            {
+              "id": "access/resources",
+              "label": "Resources",
+              "description": "`access/resources` — respect company and resource boundaries on deep links and mutations."
+            },
+            {
+              "id": "access/cli-auth",
+              "label": "Cli auth",
+              "description": "`access/cli-auth` — authorize a CLI session and revoke or replace credentials.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "CLI authorization approval, pending, expired/denied and already-authorized states.",
+                "production": "Authorize intended CLI identity/context, make scoped request, revoke current server token and retry same bearer; logout alone is insufficient.",
+                "sources": "Source: [CliAuth.tsx](../../ui/src/pages/CliAuth.tsx). Tests: [cli-auth-routes.test.ts](../../server/src/__tests__/cli-auth-routes.test.ts), [board-auth.test.ts](../../cli/src/__tests__/board-auth.test.ts), [token.test.ts](../../cli/src/__tests__/token.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "companies",
+          "title": "Companies and portability",
+          "description": "An operator can switch between companies, change their identity and settings, archive them, and preview an import or export. Each company remains a separate scope for work and agents.",
+          "capabilities": [
+            {
+              "id": "companies/selection",
+              "label": "Selection",
+              "description": "`companies/selection` — create/select a company and keep navigation in its scope.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Company list/create/switcher; empty, loading, error, unavailable company and switched navigation.",
+                "production": "Switch and reload between companies; verify tasks/agents/cache/routes remain scoped and unauthorized company requests fail.",
+                "sources": "Source: [Companies.tsx](../../ui/src/pages/Companies.tsx), [CompanySwitcher.tsx](../../ui/src/components/CompanySwitcher.tsx), [CompanyContext.tsx](../../ui/src/context/CompanyContext.tsx). Tests: [CompanyContext.test.tsx](../../ui/src/context/CompanyContext.test.tsx), [companies-route-cross-company-authz.test.ts](../../server/src/__tests__/companies-route-cross-company-authz.test.ts)"
+              }
+            },
+            {
+              "id": "companies/identity",
+              "label": "Identity",
+              "description": "`companies/identity` — update company identity and configured settings."
+            },
+            {
+              "id": "companies/decision-models",
+              "label": "Decision models",
+              "description": "`companies/decision-models` — configure and test the company's decision model, then inspect invocation history and recorded usage."
+            },
+            {
+              "id": "companies/prompt-injection-prevention",
+              "label": "Prompt injection prevention",
+              "description": "`companies/prompt-injection-prevention` — opt into a shared OpenRouter classifier for existing tool-result guards, test fixed samples, and recover unavailable selections."
+            },
+            {
+              "id": "companies/fast-responses",
+              "label": "Fast responses",
+              "description": "`companies/fast-responses` — configure and test the experimental fast-response service, then inspect acknowledgement history, failures, and recorded usage."
+            },
+            {
+              "id": "companies/agent-observability",
+              "label": "Agent observability",
+              "description": "`companies/agent-observability` — configure one company OTLP destination for Codex, Claude Code and native OpenCode, test synthetic delivery, and disable export."
+            },
+            {
+              "id": "companies/archive",
+              "label": "Archive",
+              "description": "`companies/archive` — archive and restore through the available controls without confusing archival with deletion.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Archive confirmation, pending/error and departure navigation; archived list entry and Unarchive action.",
+                "production": "Archive eligible agents/runs without deleting history; restoration handles archival-specific pause and navigates to correct company.",
+                "sources": "Source: [CompanySettings.tsx](../../ui/src/pages/CompanySettings.tsx), [Companies.tsx](../../ui/src/pages/Companies.tsx), [companies.ts](../../ui/src/api/companies.ts). Tests: [companies-service.test.ts](../../server/src/__tests__/companies-service.test.ts)"
+              }
+            },
+            {
+              "id": "companies/portability",
+              "label": "Portability",
+              "description": "`companies/portability` — preview a company package and inspect imported agents, projects, skills, and conflicts.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Import/export preview, conflict choice, warnings, async progress/failure/success and restricted managed deployment.",
+                "production": "Apply real small package to disposable target; inspect counts/references/conflicts, source immutability and credential exclusions; imported task requires separate runnable-account proof.",
+                "sources": "Source: [CompanyImport.tsx](../../ui/src/pages/CompanyImport.tsx), [CompanyExport.tsx](../../ui/src/pages/CompanyExport.tsx), [companies.ts](../../ui/src/api/companies.ts). Tests: [company-portability-routes.test.ts](../../server/src/__tests__/company-portability-routes.test.ts), [company-import-export-e2e.test.ts](../../cli/src/__tests__/company-import-export-e2e.test.ts)"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Tasks and conversations",
+      "features": [
+        {
+          "id": "tasks",
+          "title": "Task creation and lifecycle",
+          "description": "People create, assign, organize, discuss, and finish tasks. A task retains its owner, project, priority, history, and outputs as it moves through the work lifecycle.",
+          "capabilities": [
+            {
+              "id": "tasks/create",
+              "label": "Create",
+              "description": "`tasks/create` — capture a title/request with the intended agent, project, and attachments."
+            },
+            {
+              "id": "tasks/organize",
+              "label": "Organize",
+              "description": "`tasks/organize` — filter, sort, group, and navigate tasks without losing the selected context."
+            },
+            {
+              "id": "tasks/properties",
+              "label": "Properties",
+              "description": "`tasks/properties` — change status, priority, assignee, project, and relationships where authorized."
+            },
+            {
+              "id": "tasks/discussion",
+              "label": "Discussion",
+              "description": "`tasks/discussion` — persist comments, references, and files on the task."
+            },
+            {
+              "id": "tasks/completion",
+              "label": "Completion",
+              "description": "`tasks/completion` — distinguish backlog, active work, review, blocked, done, and cancelled outcomes."
+            },
+            {
+              "id": "tasks/privacy",
+              "label": "Privacy",
+              "description": "`tasks/privacy` — create private tasks, share or revoke access, and inspect parent/project inheritance before changing visibility. The [Product task-properties journey](../../tests/runner-e2e/PRODUCT-JOURNEYS.md) checks only assignment to the signed-in user and persistence after reload. Its source is reusable across self-hosted and Cloud; Cloud live qualification is separate. It does not cover other property operations or agent authorization."
+            }
+          ]
+        },
+        {
+          "id": "task-coordination",
+          "title": "Delegation, dependencies, and signoff",
+          "description": "A larger task can coordinate child work, dependencies, reviewers, and execution controls while preserving a clear owner and a traceable completion decision.",
+          "capabilities": [
+            {
+              "id": "task-coordination/delegation",
+              "label": "Delegation",
+              "description": "`task-coordination/delegation` — inspect parent/child tasks and the original request behind delegated work."
+            },
+            {
+              "id": "task-coordination/dependencies",
+              "label": "Dependencies",
+              "description": "`task-coordination/dependencies` — show blocking tasks and wake eligible work when prerequisites resolve."
+            },
+            {
+              "id": "task-coordination/signoff",
+              "label": "Signoff",
+              "description": "`task-coordination/signoff` — apply the configured implementation/review completion policy."
+            },
+            {
+              "id": "task-coordination/tree-control",
+              "label": "Tree control",
+              "description": "`task-coordination/tree-control` — pause or resume a task tree without bypassing its gates."
+            }
+          ]
+        },
+        {
+          "id": "inbox-search",
+          "title": "Inbox, decisions, and search",
+          "description": "People find work that needs their attention, distinguish unread activity from required decisions, archive handled items, and search across the company.",
+          "capabilities": [
+            {
+              "id": "inbox-search/views",
+              "label": "Views",
+              "description": "`inbox-search/views` — use Mine, Recent, Unread, Blocked, and broader task views.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mine/Recent/Unread/Blocked and broader task views; combined versus standalone host; loading/empty/error/filter states.",
+                "production": "Use persisted personal participation/read data; verify scoped counts and list navigation/reload; automatic read cleanup must not create Mine membership.",
+                "sources": "Source: [Inbox.tsx](../../ui/src/pages/Inbox.tsx), [Issues.tsx](../../ui/src/pages/Issues.tsx). Tests: [inbox.test.ts](../../ui/src/lib/inbox.test.ts), [Issues.test.tsx](../../ui/src/pages/Issues.test.tsx), [issues-service.test.ts](../../server/src/__tests__/issues-service.test.ts), [coordinator-inbox-views.spec.ts](../../tests/e2e/coordinator-inbox-views.spec.ts)"
+              }
+            },
+            {
+              "id": "inbox-search/triage",
+              "label": "Triage",
+              "description": "`inbox-search/triage` — read or archive attention items without pretending the underlying task is complete."
+            },
+            {
+              "id": "inbox-search/decisions",
+              "label": "Decisions",
+              "description": "`inbox-search/decisions` — open the source of a decision and act in the right context."
+            },
+            {
+              "id": "inbox-search/search",
+              "label": "Search",
+              "description": "`inbox-search/search` — query company work and follow a result to its original record."
+            },
+            {
+              "id": "inbox-search/toasts",
+              "label": "Toasts",
+              "description": "`inbox-search/toasts` — receive live task notifications only for personal participation or explicit mentions.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Eligible live task toast, explicit mention, quiet unrelated event, own-action/visible-task suppression, dedupe and company/account switch.",
+                "production": "Persisted participation and mentions determine per-viewer socket eligibility; quiet events still refresh caches; reload retains eligibility, unauthorized resources remain denied.",
+                "sources": "Source: [ToastViewport.tsx](../../ui/src/components/ToastViewport.tsx), [ToastContext.tsx](../../ui/src/context/ToastContext.tsx), [LiveUpdatesProvider.tsx](../../ui/src/context/LiveUpdatesProvider.tsx), [task-toast-eligibility.ts](../../server/src/realtime/task-toast-eligibility.ts). Tests: [ToastContext.test.tsx](../../ui/src/context/ToastContext.test.tsx), [ToastViewport.test.tsx](../../ui/src/components/ToastViewport.test.tsx), [LiveUpdatesProvider.hook.test.tsx](../../ui/src/context/LiveUpdatesProvider.hook.test.tsx), [task-toast-eligibility.test.ts](../../server/src/__tests__/task-toast-eligibility.test.ts), [live-events-toast.test.ts](../../server/src/__tests__/live-events-toast.test.ts), [multi-user-authenticated.spec.ts](../../tests/e2e/multi-user-authenticated.spec.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "agent-chat",
+          "title": "Agent conversations and project handoff",
+          "description": "A person can hold a persistent conversation with an agent, return to its history, and hand useful work into a project or task. The gated conference-room chat is a separate conversation surface.",
+          "capabilities": [
+            {
+              "id": "agent-chat/discovery",
+              "label": "Discovery",
+              "description": "`agent-chat/discovery` — find an agent and reopen an accessible recent conversation."
+            },
+            {
+              "id": "agent-chat/history",
+              "label": "History",
+              "description": "`agent-chat/history` — send messages, inspect replies/files, and return to the same conversation."
+            },
+            {
+              "id": "agent-chat/handoff",
+              "label": "Handoff",
+              "description": "`agent-chat/handoff` — create or identify a project/task from chat and follow the resulting work."
+            },
+            {
+              "id": "agent-chat/conference-room",
+              "label": "Conference room",
+              "description": "`agent-chat/conference-room` — use the separately gated board chat without assuming parity with agent chat.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Conference-room flag disabled, empty/history/reply, busy and explicit failure states.",
+                "production": "Exercise separate BoardChat route gate, local-trusted deployment and authenticated Claude CLI; send/reload real conversation with responding agent attribution.",
+                "sources": "Source: [BoardChat.tsx](../../ui/src/pages/BoardChat.tsx), [board-chat.ts](../../server/src/routes/board-chat.ts). Tests: [board-chat-route-feature-flag.test.ts](../../server/src/__tests__/board-chat-route-feature-flag.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "questions-and-approvals",
+          "title": "Questions and approvals",
+          "description": "People answer an agent's questions and decide requests without losing the task's history. A question, plan confirmation, governance approval, and app-tool review can look similar but have different authority and continuation rules. Each decision must stay attached to its original request and survive reload.",
+          "capabilities": [
+            {
+              "id": "questions-and-approvals/questions",
+              "label": "Questions",
+              "description": "`questions-and-approvals/questions` — single-choice, multiple-choice, custom, and free-text answers; paged forms retain answers until submission and show validation failures."
+            },
+            {
+              "id": "questions-and-approvals/dismiss-and-reopen",
+              "label": "Dismiss and reopen",
+              "description": "`questions-and-approvals/dismiss-and-reopen` — questions and composer requests (including completion reviews) remain in the feed after dismissal or a newer message; reopening restores the form without inventing an answer."
+            },
+            {
+              "id": "questions-and-approvals/confirmations",
+              "label": "Confirmations",
+              "description": "`questions-and-approvals/confirmations` — accept, decline, or request changes; stale, expired, resolved, and withdrawn requests cannot be acted on again."
+            },
+            {
+              "id": "questions-and-approvals/plan-review",
+              "label": "Plan review",
+              "description": "`questions-and-approvals/plan-review` — inspect the requested plan revision before accepting or asking for changes. An ordinary planning task can proceed to execution; Agent Chat hands work to linked tasks and remains a conversation."
+            },
+            {
+              "id": "questions-and-approvals/audience",
+              "label": "Audience",
+              "description": "`questions-and-approvals/audience` — the current actor, company, named audience, and review policy govern resolution. A visible request is not necessarily actionable by that viewer."
+            },
+            {
+              "id": "questions-and-approvals/governance",
+              "label": "Governance",
+              "description": "`questions-and-approvals/governance` — pending/history views, approve/reject, revision request, and resubmission for formal board approvals."
+            },
+            {
+              "id": "questions-and-approvals/tool-review",
+              "label": "Tool review",
+              "description": "`questions-and-approvals/tool-review` — inspect the bounded server-redacted arguments and audit hash before approving once, always allowing the displayed scope, or declining; decision status and provider execution outcome remain distinct."
+            },
+            {
+              "id": "questions-and-approvals/continuation",
+              "label": "Continuation",
+              "description": "`questions-and-approvals/continuation` — one recorded response leads to the eligible waiting run or continuation; repeated clicks, reloads, and competing tabs do not repeat work."
+            }
+          ]
+        },
+        {
+          "id": "steering",
+          "title": "Steering and queued messages",
+          "description": "People can send follow-ups while an agent works, manage saved messages that have not been consumed, and choose when to steer or interrupt. Stopping a run and pausing a task are separate controls. The UI must preserve the message, explain why it is waiting, and only claim delivery after an authoritative acknowledgement.",
+          "capabilities": [
+            {
+              "id": "steering/queue",
+              "label": "Queue",
+              "description": "`steering/queue` — a busy task saves follow-ups and shows their order and wait reason."
+            },
+            {
+              "id": "steering/edit-order-discard",
+              "label": "Edit order discard",
+              "description": "`steering/edit-order-discard` — edit full Markdown, reorder, and discard eligible saved messages; ownership, revision conflicts, and already-dispatched states matter."
+            },
+            {
+              "id": "steering/steer",
+              "label": "Steer",
+              "description": "`steering/steer` — explicit user action sends a queued message into a compatible active run; unavailable capabilities and provider rejection remain visible."
+            },
+            {
+              "id": "steering/interrupt",
+              "label": "Interrupt",
+              "description": "`steering/interrupt` — stop the current execution and carry accepted follow-ups into the eligible continuation without delivering them twice."
+            },
+            {
+              "id": "steering/stop-and-pause",
+              "label": "Stop and pause",
+              "description": "`steering/stop-and-pause` — distinguish stop-in-flight, confirmed stop, task/ancestor pause, agent pause, and budget hold. Resume must respect the actual gate."
+            },
+            {
+              "id": "steering/drafts",
+              "label": "Drafts",
+              "description": "`steering/drafts` — switching tasks, reloading, and uncertain submission retain the correct task's draft and attachment receipts.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Task-keyed restored draft and attachment receipts; task switch/reload, failed send and uncertain-save recovery.",
+                "production": "Retain correct task draft across navigation and reload; inspect authoritative saved receipt before claiming delivery; do not clear storage on every harness mount.",
+                "sources": "Source: [TaskChatComposer.tsx](../../ui/src/components/task-chat/TaskChatComposer.tsx), [composer-draft.ts](../../ui/src/lib/composer-draft.ts). Tests: [TaskChatComposer.test.tsx](../../ui/src/components/task-chat/TaskChatComposer.test.tsx), [issue-queued-comments-routes.test.ts](../../server/src/__tests__/issue-queued-comments-routes.test.ts)"
+              }
+            },
+            {
+              "id": "steering/approval-queue",
+              "label": "Approval queue",
+              "description": "`steering/approval-queue` — answered questions and accepted approvals have durable delivery distinct from editable ordinary comments.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Answered question/accepted approval delivery waiting, eligible steer/interrupt, failed delivery and fresh-session-only approval.",
+                "production": "Keep response delivery durable and distinct from editable comments; coalesce once, enforce fresh-session restrictions and deduplicate concurrent/retried continuation.",
+                "sources": "Source: [TaskChatQueuedMessages.tsx](../../ui/src/components/task-chat/TaskChatQueuedMessages.tsx), [question-response-delivery.ts](../../server/src/services/question-response-delivery.ts). Tests: [question-response-delivery.test.ts](../../server/src/__tests__/question-response-delivery.test.ts), [issue-queued-comments-routes.test.ts](../../server/src/__tests__/issue-queued-comments-routes.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "documents-artifacts",
+          "title": "Documents, attachments, and work products",
+          "description": "People read and revise task documents, annotate specific content, open attached files, and inspect the outputs an agent hands back. The artifact library provides another route to the same work.",
+          "capabilities": [
+            {
+              "id": "documents-artifacts/documents",
+              "label": "Documents",
+              "description": "`documents-artifacts/documents` — edit versioned task documents and inspect or restore revisions.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Writable/read-only document, save pending/failure/conflict, revision history/historical preview and restore confirmation.",
+                "production": "Persist edited body and reload; append-only restore creates new revision; reject stale writes and inaccessible company/task.",
+                "sources": "Source: [IssueDocumentsSection.tsx](../../ui/src/components/IssueDocumentsSection.tsx), [TaskDocumentPanel.tsx](../../ui/src/components/task-side-panel/TaskDocumentPanel.tsx), [documents.ts](../../server/src/services/documents.ts). Tests: [document-revisions.test.ts](../../ui/src/lib/document-revisions.test.ts), [documents-service.test.ts](../../server/src/__tests__/documents-service.test.ts), [issue-document-restore-routes.test.ts](../../server/src/__tests__/issue-document-restore-routes.test.ts)"
+              }
+            },
+            {
+              "id": "documents-artifacts/annotations",
+              "label": "Annotations",
+              "description": "`documents-artifacts/annotations` — attach feedback to document content and inspect resolution state."
+            },
+            {
+              "id": "documents-artifacts/attachments",
+              "label": "Attachments",
+              "description": "`documents-artifacts/attachments` — upload, preview, and download allowed files with company access checks."
+            },
+            {
+              "id": "documents-artifacts/work-products",
+              "label": "Work products",
+              "description": "`documents-artifacts/work-products` — link deliverables to their source task, resource, and review context."
+            },
+            {
+              "id": "documents-artifacts/library",
+              "label": "Library",
+              "description": "`documents-artifacts/library` — search, filter, group, and open artifact stacks."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Agents and reusable capabilities",
+      "features": [
+        {
+          "id": "agents",
+          "title": "Hiring, configuration, and organization",
+          "description": "Operators hire agents, configure their identity and instructions, assign reporting relationships, and manage their lifecycle. Built-in agents have their own setup and lifecycle constraints.",
+          "capabilities": [
+            {
+              "id": "agents/hire",
+              "label": "Hire",
+              "description": "`agents/hire` — choose identity, harness, model, and required account settings; edit reporting relationships through the agent configuration afterward."
+            },
+            {
+              "id": "agents/grok-bot",
+              "label": "Grok bot",
+              "description": "`agents/grok-bot` — experimental existing-Bot agent setup through remote OAuth, routine credentials, and an authenticated two-way challenge; current contact, stop and explicit recovery."
+            },
+            {
+              "id": "agents/instructions",
+              "label": "Instructions",
+              "description": "`agents/instructions` — edit agent configuration and instruction files with durable revisions."
+            },
+            {
+              "id": "agents/organization",
+              "label": "Organization",
+              "description": "`agents/organization` — inspect and change reporting relationships through supported controls."
+            },
+            {
+              "id": "agents/primary-agent",
+              "label": "Primary agent",
+              "description": "`agents/primary-agent` — choose a personal primary agent for the company, confirm replacement, and inspect its roster/sidebar and task/chat defaults."
+            },
+            {
+              "id": "agents/lifecycle",
+              "label": "Lifecycle",
+              "description": "`agents/lifecycle` — pause/resume or retire an agent while preserving history."
+            },
+            {
+              "id": "agents/built-in",
+              "label": "Built in",
+              "description": "`agents/built-in` — configure required agents without treating them as ordinary removable hires."
+            },
+            {
+              "id": "agents/api-keys",
+              "label": "Api keys",
+              "description": "`agents/api-keys` — create and inspect named agent credentials, copy a new token once, and revoke it without changing agent identity."
+            },
+            {
+              "id": "agents/managed-agent-setup",
+              "label": "Managed agent setup",
+              "description": "`agents/managed-agent-setup` — probe, create, or adopt a qualified Anthropic managed-agent profile with pinned provider resources and retention acknowledgement."
+            }
+          ]
+        },
+        {
+          "id": "runs-adapters",
+          "title": "Runs, harnesses, and model accounts",
+          "description": "Operators choose an agent harness and model account, inspect execution history and transcripts, and distinguish a working configuration from a successful task result.",
+          "capabilities": [
+            {
+              "id": "runs-adapters/model-accounts",
+              "label": "Model accounts",
+              "description": "`runs-adapters/model-accounts` — configure AI accounts, login attempts, defaults, bindings, usage and pools through delegated connection APIs."
+            },
+            {
+              "id": "runs-adapters/availability",
+              "label": "Availability",
+              "description": "`runs-adapters/availability` — discover installed adapters and available models/accounts."
+            },
+            {
+              "id": "runs-adapters/validation",
+              "label": "Validation",
+              "description": "`runs-adapters/validation` — test an adapter in the selected execution environment and surface authentication failures."
+            },
+            {
+              "id": "runs-adapters/runs",
+              "label": "Runs",
+              "description": "`runs-adapters/runs` — inspect run status, events, output, costs, and the source task."
+            },
+            {
+              "id": "runs-adapters/session",
+              "label": "Session",
+              "description": "`runs-adapters/session` — preserve or reset execution context through supported lifecycle actions."
+            }
+          ]
+        },
+        {
+          "id": "skills",
+          "title": "Skills and Skill Studio",
+          "description": "Operators discover or import skills, author and test them in Skill Studio, manage source versions, and decide which agents may use them.",
+          "capabilities": [
+            {
+              "id": "skills/discovery",
+              "label": "Discovery",
+              "description": "`skills/discovery` — browse installed/discover views and import a skill or source."
+            },
+            {
+              "id": "skills/authoring",
+              "label": "Authoring",
+              "description": "`skills/authoring` — create/edit a writable skill or fork a read-only source."
+            },
+            {
+              "id": "skills/versions",
+              "label": "Versions",
+              "description": "`skills/versions` — inspect revisions, source updates, diffs, and selected releases."
+            },
+            {
+              "id": "skills/policy",
+              "label": "Policy",
+              "description": "`skills/policy` — apply agent enablement and skill usage policy independently from installation."
+            },
+            {
+              "id": "skills/testing",
+              "label": "Testing",
+              "description": "`skills/testing` — run a bounded Studio test and inspect its result and interactions.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Studio test inputs/configuration, running, question/approval, result and failed test states.",
+                "production": "Run bounded test of actual saved version with correct selected account/environment; inspect persisted test detail and eligible interaction response.",
+                "sources": "Source: [SkillStudio.tsx](../../ui/src/pages/SkillStudio.tsx), [companySkills.ts](../../ui/src/api/companySkills.ts). Tests: [company-skill-test-runs-service.test.ts](../../server/src/__tests__/company-skill-test-runs-service.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "teams",
+          "title": "Team packages and installation",
+          "description": "Operators can preview and install a team package with its agents and related resources. Catalog/package installation is available through the CLI/API; the repository also contains catalog UI components that are not a current top-level route.",
+          "capabilities": [
+            {
+              "id": "teams/discovery",
+              "label": "Discovery",
+              "description": "`teams/discovery` — list available team catalog entries and inspect package contents."
+            },
+            {
+              "id": "teams/preview",
+              "label": "Preview",
+              "description": "`teams/preview` — inspect proposed resources and installation options before mutation."
+            },
+            {
+              "id": "teams/install",
+              "label": "Install",
+              "description": "`teams/install` — install into the intended company and inspect resulting agents and resources."
+            },
+            {
+              "id": "teams/configuration",
+              "label": "Configuration",
+              "description": "`teams/configuration` — supply required adapters/accounts and verify installed agents can work."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Projects and execution",
+      "features": [
+        {
+          "id": "projects",
+          "title": "Projects and repositories",
+          "description": "People group tasks into projects, attach goals and repositories, and configure the context and defaults used by project work.",
+          "capabilities": [
+            {
+              "id": "projects/lifecycle",
+              "label": "Lifecycle",
+              "description": "`projects/lifecycle` — create, name, organize, and archive projects."
+            },
+            {
+              "id": "projects/task-context",
+              "label": "Task context",
+              "description": "`projects/task-context` — inspect project tasks and create work in the selected project."
+            },
+            {
+              "id": "projects/repositories",
+              "label": "Repositories",
+              "description": "`projects/repositories` — configure repository/workspace sources and verify usable checkouts."
+            },
+            {
+              "id": "projects/defaults",
+              "label": "Defaults",
+              "description": "`projects/defaults` — maintain project instructions, environment, goal, and budget context where offered."
+            },
+            {
+              "id": "projects/privacy",
+              "label": "Privacy",
+              "description": "`projects/privacy` — create private projects, inspect access members, and manage their audience without publishing protected tasks."
+            }
+          ]
+        },
+        {
+          "id": "goals",
+          "title": "Goals and work alignment",
+          "description": "People define company and lower-level goals and connect projects and tasks to the outcome they serve.",
+          "capabilities": [
+            {
+              "id": "goals/hierarchy",
+              "label": "Hierarchy",
+              "description": "`goals/hierarchy` — create and inspect goal level, parent, owner, and status."
+            },
+            {
+              "id": "goals/alignment",
+              "label": "Alignment",
+              "description": "`goals/alignment` — associate work with a valid goal in the same company.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Project/task goal selection, explicit/inherited context and invalid association error.",
+                "production": "Persist same-company valid association, reject invalid/cross-company reference, verify explicit versus inherited server context after reload.",
+                "sources": "Source: [ProjectProperties.tsx](../../ui/src/components/ProjectProperties.tsx), [GoalDetail.tsx](../../ui/src/pages/GoalDetail.tsx). Tests: [project-goal-validation.test.ts](../../server/src/__tests__/project-goal-validation.test.ts), [issues-goal-context-routes.test.ts](../../server/src/__tests__/issues-goal-context-routes.test.ts), [issue-goal-fallback.test.ts](../../server/src/__tests__/issue-goal-fallback.test.ts), [project-goal.test.ts](../../cli/src/__tests__/project-goal.test.ts)"
+              }
+            },
+            {
+              "id": "goals/navigation",
+              "label": "Navigation",
+              "description": "`goals/navigation` — follow goal/project/task context to understand why work exists.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Parent/child goal and project/task context links, empty/unavailable context and permitted destination.",
+                "production": "Follow actual goal/project/task records and compare explicit versus inherited context; ensure reload and inaccessible destination behavior.",
+                "sources": "Source: [GoalDetail.tsx](../../ui/src/pages/GoalDetail.tsx), [GoalProperties.tsx](../../ui/src/components/GoalProperties.tsx). Tests: [issues-goal-context-routes.test.ts](../../server/src/__tests__/issues-goal-context-routes.test.ts), [issue-goal-fallback.test.ts](../../server/src/__tests__/issue-goal-fallback.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "workspaces",
+          "title": "Workspaces, services, and files",
+          "description": "A project or task can use a managed workspace with inspectable files, Git state, services, and runtime controls. Operators can follow its lifecycle through provisioning, use, and closure.",
+          "capabilities": [
+            {
+              "id": "workspaces/binding",
+              "label": "Binding",
+              "description": "`workspaces/binding` — identify the workspace actually bound to a task/run."
+            },
+            {
+              "id": "workspaces/provisioning",
+              "label": "Provisioning",
+              "description": "`workspaces/provisioning` — observe readiness and failures instead of inferring readiness from a created record."
+            },
+            {
+              "id": "workspaces/services",
+              "label": "Services",
+              "description": "`workspaces/services` — start/stop supported services and inspect logs and exposed endpoints."
+            },
+            {
+              "id": "workspaces/files-git",
+              "label": "Files git",
+              "description": "`workspaces/files-git` — inspect workspace files and repository state used for the deliverable."
+            },
+            {
+              "id": "workspaces/closure",
+              "label": "Closure",
+              "description": "`workspaces/closure` — close/reopen or reconcile through permitted controls without losing work. For a historical failed export whose exact sandbox was destroyed, the task recovery notice offers **Continue from saved sources** to an authorized board operator. Select surviving task attachments, record lost work and external action outcomes, then rebuild through fresh-session admission. The old failed run remains failed. Bounded bootstrap retries retain this decision and recheck their system wake, predecessors, saved files and current execution gates before provider startup. Later cancelled runs require their own confirmed stop and board file repair. Their evidence is preserved with the reconstruction and rechecked before dispatch. Stop retains unfinished native files; startup also repairs missing historical retention without replaying the cancelled turn. Daytona stop-only cleanup confirms retention and accepts an already archived source. Cancelled native file recovery can record a verified no-action outcome. Its confirmation stays optional and resets when the source changes. Retained sandboxes keep their existing export recovery path. Automated coverage: [reconstruction](../../server/src/services/native-runtime/native-workspace-reconstruction.test.ts). Live staging acceptance remains separate from these regression tests.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Close-readiness checks, pending changes/active runs, blocked/pending/error close, retry close and eligible reopening.",
+                "production": "Confirm owned workspace shutdown, preserved files/Git state and permitted lifecycle transition/reopening; Browser Use session closure is unrelated.",
+                "sources": "Source: [ExecutionWorkspaceDetail.tsx](../../ui/src/pages/ExecutionWorkspaceDetail.tsx), [ExecutionWorkspaceCloseDialog.tsx](../../ui/src/components/ExecutionWorkspaceCloseDialog.tsx), [execution-workspaces.ts](../../server/src/routes/execution-workspaces.ts). Tests: [execution-workspaces-routes.test.ts](../../server/src/__tests__/execution-workspaces-routes.test.ts), [execution-workspaces-service.test.ts](../../server/src/__tests__/execution-workspaces-service.test.ts), [execution-workspace-reopen.test.ts](../../server/src/__tests__/execution-workspace-reopen.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "execution-environments",
+          "title": "Execution environments",
+          "description": "Operators configure where agents execute, probe readiness, select an environment for work, and inspect remote provisioning or custom-image state when the installed provider supports it.",
+          "capabilities": [
+            {
+              "id": "execution-environments/configuration",
+              "label": "Configuration",
+              "description": "`execution-environments/configuration` — inspect local environments and configure available SSH/sandbox targets.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Local/SSH/sandbox editors; unavailable providers, missing credentials, save pending/error and restricted operator.",
+                "production": "Persist target configuration and enforce instance-admin/local-operator mutation boundary; target catalog is instance-scoped.",
+                "sources": "Source: [CompanyEnvironments.tsx](../../ui/src/pages/CompanyEnvironments.tsx), [environments.ts](../../server/src/routes/environments.ts). Tests: [environment-service.test.ts](../../server/src/__tests__/environment-service.test.ts)"
+              }
+            },
+            {
+              "id": "execution-environments/capabilities",
+              "label": "Capabilities",
+              "description": "`execution-environments/capabilities` — select only drivers/providers that advertise the required execution capability.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Supported versus unavailable driver/provider controls and interactive-setup/template-capture limitations.",
+                "production": "Verify advertised driver/plugin capabilities match operations; unavailable provider cannot become working target; capability discovery must not allocate sandbox.",
+                "sources": "Source: [CompanyEnvironments.tsx](../../ui/src/pages/CompanyEnvironments.tsx), [environments.ts](../../ui/src/api/environments.ts). Tests: [environment-capability-contract.test.ts](../../server/src/__tests__/environment-capability-contract.test.ts), [environment-execution-target-capabilities.test.ts](../../server/src/__tests__/environment-execution-target-capabilities.test.ts), [plugin-environment-driver-sandbox-capabilities.test.ts](../../server/src/__tests__/plugin-environment-driver-sandbox-capabilities.test.ts)"
+              }
+            },
+            {
+              "id": "execution-environments/probe",
+              "label": "Probe",
+              "description": "`execution-environments/probe` — test reachability and runtime prerequisites in the actual target.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Remote Test pending, success, reachability/auth failure and platform qualification absent/invalidated notice.",
+                "production": "Probe actual owned target; verify selected saved immutable config/image/company qualification plus lease cleanup; local API probe proves host/cwd only and has no UI Test button.",
+                "sources": "Source: [CompanyEnvironments.tsx](../../ui/src/pages/CompanyEnvironments.tsx), [environment-probe.ts](../../server/src/services/environment-probe.ts). Tests: [environment-probe.test.ts](../../server/src/__tests__/environment-probe.test.ts), [environment-live-ssh.test.ts](../../server/src/__tests__/environment-live-ssh.test.ts)"
+              }
+            },
+            {
+              "id": "execution-environments/assignment",
+              "label": "Assignment",
+              "description": "`execution-environments/assignment` — bind the intended agent/project/workspace to its execution target."
+            },
+            {
+              "id": "execution-environments/images",
+              "label": "Images",
+              "description": "`execution-environments/images` — inspect supported sandbox custom-image preparation and terminal workflows.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Custom-image setup/capture/progress, terminal connect/disconnect/failure, unsupported capability and active-image drift.",
+                "production": "Execute owned provider setup/capture/probe/terminal transport with correct saved image identity, authority, cleanup and shutdown; terminal screenshot cannot prove operation.",
+                "sources": "Source: [CompanyEnvironments.tsx](../../ui/src/pages/CompanyEnvironments.tsx), [environment-custom-images.ts](../../server/src/services/environment-custom-images.ts). Tests: [environment-custom-images-service.test.ts](../../server/src/__tests__/environment-custom-images-service.test.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "recovery",
+          "title": "Recovery",
+          "description": "People can see why a task stopped, who owns the next action, and whether a safe continuation is available. Recovery retains task context and ownership, honors pause and budget gates, and distinguishes confirmed failure from an uncertain external outcome. A retry acknowledgement alone is not proof that work resumed.",
+          "capabilities": [
+            {
+              "id": "recovery/diagnosis",
+              "label": "Diagnosis",
+              "description": "`recovery/diagnosis` — a task/run exposes the recorded cause, evidence, owner, attempt progress, and next action without requiring a raw-log interpretation."
+            },
+            {
+              "id": "recovery/bounded-continuation",
+              "label": "Bounded continuation",
+              "description": "`recovery/bounded-continuation` — supported interrupted work continues with preserved conversation context and bounded attempts, without blindly replaying tools. Remote native runners can retain their active turn across main-server replacement using the encrypted Postgres controller journal. See the five-minute contract and qualification recipe in [remote continuity](../../doc/testing-native-remote-continuity.md#replacing-the-main-server). Restart recovery respects live heartbeat preparation before workspace synchronization finishes. PostgreSQL regressions cover unchanged ownership, no duplicate dispatch, and later recovery after preparation leaves the registry."
+            },
+            {
+              "id": "recovery/source-action",
+              "label": "Source action",
+              "description": "`recovery/source-action` — source-scoped recovery actions remain attached to the task; independent repair work may have its own issue and return owner."
+            },
+            {
+              "id": "recovery/exhaustion",
+              "label": "Exhaustion",
+              "description": "`recovery/exhaustion` — a run stopped for a reason only a person can resolve offers ordinary Retry; exhausted infrastructure recovery instead continues in one fresh run from saved work. Internal repair stays system-owned; genuine user decisions retain their specific action.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Exhausted/overdue attempts, operator retry pending/error, blocked authority/gate and specific escalation.",
+                "production": "Inspect durable attempt bounds and actual eligible retry/repair; acknowledgment alone does not prove continued execution.",
+                "sources": "Source: [IssueRecoveryActionCard.tsx](../../ui/src/components/IssueRecoveryActionCard.tsx), [DispositionRecoveryNotice.tsx](../../ui/src/components/DispositionRecoveryNotice.tsx), [issue-recovery-actions.ts](../../server/src/services/issue-recovery-actions.ts). Tests: [IssueRecoveryActionCard.test.tsx](../../ui/src/components/IssueRecoveryActionCard.test.tsx), [issue-recovery-actions.test.ts](../../server/src/__tests__/issue-recovery-actions.test.ts), [recovery.spec.ts](../../tests/e2e/execution-recovery/recovery.spec.ts)"
+              }
+            },
+            {
+              "id": "recovery/workspace",
+              "label": "Workspace",
+              "description": "`recovery/workspace` — workspace divergence/export failures show the applicable repair, reconcile, or isolated reissue action with evidence and authority checks. Retained-file recovery runs in the harness with observed task progress and a ordinary Retry action after exhaustion or during backoff. It preserves newer files, keeps uncertain sources held, and delivers saved human input through ordinary admission. The task does not expose infrastructure-certification forms or a workspace link when the destination is disabled. Local PostgreSQL and real filesystem regressions cover native and legacy recovery and one-time delivery; hosted provider recovery remains separate acceptance. Native finalization deadline failures also retain the exact prepared source for the same stop-and-save workflow before Retry admits another executor. Retry reconstructs missing preservation for historical failures only from an exact prepared source without a live finalization owner."
+            },
+            {
+              "id": "recovery/unknown-outcome",
+              "label": "Unknown outcome",
+              "description": "`recovery/unknown-outcome` — uncertain external side effects require inspection and an explicit decision, not automatic replay.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Uncertain external outcome, required inspection/evidence and explicit permitted operator decision.",
+                "production": "Corroborate provider outcome before authorization; enforce no automatic external side-effect replay and reject stale/unauthorized decisions.",
+                "sources": "Source: [IssueRecoveryActionCard.tsx](../../ui/src/components/IssueRecoveryActionCard.tsx), [issue-recovery-actions.ts](../../server/src/services/issue-recovery-actions.ts). Tests: [IssueRecoveryActionCard.test.tsx](../../ui/src/components/IssueRecoveryActionCard.test.tsx), [issue-recovery-actions.test.ts](../../server/src/__tests__/issue-recovery-actions.test.ts), [recovery.spec.ts](../../tests/e2e/execution-recovery/recovery.spec.ts)"
+              }
+            },
+            {
+              "id": "recovery/user-continuation",
+              "label": "User continuation",
+              "description": "`recovery/user-continuation` — saved user messages after a stop are reconsidered once cleanup proves the old execution is stopped; duplicate wakes are avoided. A user comment that also reassigns the task retains this intent, including existing deferred assignment receipts. The comment's identity and author, current assignment, stop proof and normal execution gates remain required.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Saved follow-up waiting on stop cleanup, pause/budget gate, one eligible continuation and result/failure.",
+                "production": "Confirm previous execution stopped before delivery, preserve message, avoid duplicate wakes and honor actual task/ancestor/budget gate in separate legacy/native paths.",
+                "sources": "Source: [TaskChatQueuedMessages.tsx](../../ui/src/components/task-chat/TaskChatQueuedMessages.tsx), [legacy-continuation.ts](../../server/src/services/recovery/legacy-continuation.ts), [native-restart-recovery.ts](../../server/src/services/native-runtime/native-restart-recovery.ts). Tests: [legacy-continuation.test.ts](../../server/src/services/recovery/legacy-continuation.test.ts), [native-runner-restart-recovery.integration.test.ts](../../server/src/services/native-runtime/native-runner-restart-recovery.integration.test.ts), [issue-queued-comments-routes.test.ts](../../server/src/__tests__/issue-queued-comments-routes.test.ts)"
+              }
+            },
+            {
+              "id": "recovery/reconnect",
+              "label": "Reconnect",
+              "description": "`recovery/reconnect` — browser stream recovery refreshes persisted state without claiming the agent itself restarted or that a failed run succeeded."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Apps, channels, and extensions",
+      "features": [
+        {
+          "id": "connection-setup",
+          "title": "Connection setup",
+          "description": "People connect an app or account, choose who may use it, and recover incomplete setup from either Apps or a task that needs access. A saved draft, a completed provider login, a usable connection, and a resumed task are separate checkpoints. Chat channels additionally require an endpoint and linked sender identity.",
+          "capabilities": [
+            {
+              "id": "connection-setup/catalog",
+              "label": "Catalog",
+              "description": "`connection-setup/catalog` — find a provider, inspect its available methods, and open setup; unavailable methods explain their prerequisite rather than silently switching."
+            },
+            {
+              "id": "connection-setup/identity-and-access",
+              "label": "Identity and access",
+              "description": "`connection-setup/identity-and-access` — select personal/shared identity and eligible agents; an empty explicit selection and company-wide access must not be confused."
+            },
+            {
+              "id": "connection-setup/credentials",
+              "label": "Credentials",
+              "description": "`connection-setup/credentials` — provider sign-in, key, or generic MCP URL follows its supported setup method; credentials are not retained in browser draft storage."
+            },
+            {
+              "id": "connection-setup/handoff",
+              "label": "Handoff",
+              "description": "`connection-setup/handoff` — provider sign-in opens in a separate tab/window; its callback returns to the correct setup host with the original task intent and identity choice intact."
+            },
+            {
+              "id": "connection-setup/draft-recovery",
+              "label": "Draft recovery",
+              "description": "`connection-setup/draft-recovery` — cancel, Back, Save & exit, reload, Finish setup, and reconnect preserve the exact draft rather than creating duplicate connections."
+            },
+            {
+              "id": "connection-setup/task-request",
+              "label": "Task request",
+              "description": "`connection-setup/task-request` — only the addressed person resolves the requested connection; usable access releases the pending task request through normal continuation."
+            },
+            {
+              "id": "connection-setup/channel-setup",
+              "label": "Channel setup",
+              "description": "`connection-setup/channel-setup` — provider endpoint, represented agent, linked sender, and communication instructions are configured before an external message is used."
+            },
+            {
+              "id": "connection-setup/failure",
+              "label": "Failure",
+              "description": "`connection-setup/failure` — denied login, unreachable/private URL, expired credentials, and permission errors leave an actionable state rather than a false success."
+            }
+          ]
+        },
+        {
+          "id": "assistant-connections",
+          "title": "Assistant connections (MCP)",
+          "description": "A person connects an external assistant to one Pilibala company, approves its requested access, uses company-scoped tools, and can revoke the personal connection. Browser consent, device login, and client execution have separate evidence requirements.",
+          "capabilities": [
+            {
+              "id": "assistant-connections/setup",
+              "label": "Setup",
+              "description": "`assistant-connections/setup` — find the configured MCP connection instructions and copy an invitation for the intended company."
+            },
+            {
+              "id": "assistant-connections/consent",
+              "label": "Consent",
+              "description": "`assistant-connections/consent` — approve or decline requested assistant access as the intended person, with explicit company and scope selection."
+            },
+            {
+              "id": "assistant-connections/device-login",
+              "label": "Device login",
+              "description": "`assistant-connections/device-login` — authorize a waiting client through a browser device code and save credentials only for the approved company/resource."
+            },
+            {
+              "id": "assistant-connections/client-use",
+              "label": "Client use",
+              "description": "`assistant-connections/client-use` — use the approved company’s MCP tools with current human permissions and exact granted scopes."
+            },
+            {
+              "id": "assistant-connections/revocation",
+              "label": "Revocation",
+              "description": "`assistant-connections/revocation` — list personal assistant grants and revoke one without changing another person’s connection or already-delegated work."
+            }
+          ]
+        },
+        {
+          "id": "app-permissions",
+          "title": "App access and action permissions",
+          "description": "After connecting an app, an operator or authorized agent decides which agents may use it and whether each action is off, requires approval, or is allowed. Activity and action tests help verify the resulting access.",
+          "capabilities": [
+            {
+              "id": "app-permissions/agent-access",
+              "label": "Agent access",
+              "description": "`app-permissions/agent-access` — grant the connection to all or selected eligible agents."
+            },
+            {
+              "id": "app-permissions/action-policy",
+              "label": "Action policy",
+              "description": "`app-permissions/action-policy` — set off/ask/allowed independently for available actions."
+            },
+            {
+              "id": "app-permissions/catalog-change",
+              "label": "Catalog change",
+              "description": "`app-permissions/catalog-change` — review newly discovered/quarantined actions before enabling them.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount PermissionsPanel/AppDetail with quarantined actions, selection/review, refresh pending, empty and failed discovery states. Existing auto-allowed NewToolsAllowed examples are not quarantine review.",
+                "production": "Exercise catalog refresh and new-tool review with permitted/denied actors; unreviewed actions stay quarantined, prior Off/Ask choices survive refresh, and approved review persists.",
+                "sources": "Source: [PermissionsPanel.tsx](../../ui/src/pages/apps/app-detail/PermissionsPanel.tsx), [AppDetail.tsx](../../ui/src/pages/apps/AppDetail.tsx), [tool-access.ts](../../server/src/routes/tool-access.ts). Tests: [tool-access-service.test.ts](../../server/src/__tests__/tool-access-service.test.ts), [tool-access-policy-service.test.ts](../../server/src/__tests__/tool-access-policy-service.test.ts)"
+              }
+            },
+            {
+              "id": "app-permissions/test-action",
+              "label": "Test action",
+              "description": "`app-permissions/test-action` — choose an actor and inputs and inspect a real action result."
+            },
+            {
+              "id": "app-permissions/account-maintenance",
+              "label": "Account maintenance",
+              "description": "`app-permissions/account-maintenance` — inspect accounts, reconnect/revoke, and review connection activity. Declining an Ask first action declines that invocation. It does not change the connection's policy. A later, distinct request from the same responsible person can open a new review for the same action and arguments. The agent must obtain that new approval before execution. Retries of the declined intent and its rejection continuation remain declined. Missing or untrusted human provenance does not open another review."
+            }
+          ]
+        },
+        {
+          "id": "chat-channels",
+          "title": "External chat and email",
+          "description": "People can talk to an assigned agent through configured external channels, bind their identity, exchange files, and inspect delivery state. Each provider has a different identity, threading, and attachment contract.",
+          "capabilities": [
+            {
+              "id": "chat-channels/providers",
+              "label": "Providers",
+              "description": "`chat-channels/providers` — configure the available Slack, Discord, Microsoft Teams, Telegram, GitHub, AgentMail, and experimental iMessage Photon and Speko paths; availability still depends on gates and provider support."
+            },
+            {
+              "id": "chat-channels/identity",
+              "label": "Identity",
+              "description": "`chat-channels/identity` — link the external sender to the intended authorized Pilibala identity."
+            },
+            {
+              "id": "chat-channels/conversation",
+              "label": "Conversation",
+              "description": "`chat-channels/conversation` — route inbound messages to the selected agent and send replies to the correct thread."
+            },
+            {
+              "id": "chat-channels/attachments",
+              "label": "Attachments",
+              "description": "`chat-channels/attachments` — transfer supported files with inspectable delivery and failure states.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount TaskChatBubble attachments and ChatEndpointDetail provider-specific consent/upload/delivery failure and unknown-outcome states. Local email attachment dialog remains a prototype.",
+                "production": "Transfer a disposable supported file through each affected provider; verify recipient delivery, read scope, duplicate/replay handling and failure/unknown state without treating notification as file-upload proof.",
+                "sources": "Source: [TaskChatBubble.tsx](../../ui/src/components/task-chat/TaskChatBubble.tsx), [ChatEndpointDetail.tsx](../../ui/src/pages/apps/chat/ChatEndpointDetail.tsx), [chatEndpoints.ts](../../ui/src/api/chatEndpoints.ts), [chat-channels.ts](../../server/src/routes/chat-channels.ts). Tests: [task-chat-attachments.test.ts](../../ui/src/components/task-chat/task-chat-attachments.test.ts), [slack-interactions-and-files.integration.test.ts](../../server/src/__tests__/chat-channels/slack-interactions-and-files.integration.test.ts), [teams-authority-and-transfer.integration.test.ts](../../server/src/__tests__/chat-channels/teams-authority-and-transfer.integration.test.ts), [telegram-media-and-recovery.integration.test.ts](../../server/src/__tests__/chat-channels/telegram-media-and-recovery.integration.test.ts), [issue-attachment-routes.test.ts](../../server/src/__tests__/issue-attachment-routes.test.ts)"
+              }
+            },
+            {
+              "id": "chat-channels/lifecycle",
+              "label": "Lifecycle",
+              "description": "`chat-channels/lifecycle` — inspect endpoint activity, repair auth, and disable delivery when required."
+            },
+            {
+              "id": "chat-channels/outbound-email",
+              "label": "Outbound email",
+              "description": "`chat-channels/outbound-email` — start a task-bound AgentMail conversation, reply to its exact message, and inspect deduplicated publication and provider delivery."
+            }
+          ]
+        },
+        {
+          "id": "gateways-profiles",
+          "title": "Tool gateways and access profiles",
+          "description": "Administrators expose selected tools through gateways and reusable access profiles, connect clients, manage tokens, and inspect gateway activity.",
+          "capabilities": [
+            {
+              "id": "gateways-profiles/gateway",
+              "label": "Gateway",
+              "description": "`gateways-profiles/gateway` — create/edit an endpoint backed by a tool access profile."
+            },
+            {
+              "id": "gateways-profiles/profiles",
+              "label": "Profiles",
+              "description": "`gateways-profiles/profiles` — define reusable tool access configuration and inspect draft/detail state."
+            },
+            {
+              "id": "gateways-profiles/client-connect",
+              "label": "Client connect",
+              "description": "`gateways-profiles/client-connect` — copy the intended endpoint/configuration to an authorized test client."
+            },
+            {
+              "id": "gateways-profiles/tokens",
+              "label": "Tokens",
+              "description": "`gateways-profiles/tokens` — create/revoke client credentials and verify their scope.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount current TokensPanel with issue controls, once-only token reveal, expiry/actions, revocation confirmation and failures. Old GatewaysTab fixtures and assistant OAuth revocation are insufficient.",
+                "production": "Issue bounded token via POST /tool-gateway/gateways/{id}/tokens; call allowed and excluded tools; revoke via /tool-gateway/gateway-tokens/{id}/revoke and verify denial using same client.",
+                "sources": "Source: [TokensPanel.tsx](../../ui/src/pages/apps/gateways/panels/TokensPanel.tsx), [tool-gateway.ts](../../server/src/routes/tool-gateway.ts), [tools.ts](../../ui/src/api/tools.ts). Tests: [TokensPanel.test.tsx](../../ui/src/pages/apps/gateways/panels/TokensPanel.test.tsx), [tool-gateway-service.test.ts](../../server/src/__tests__/tool-gateway-service.test.ts), [tool-gateway.test.ts](../../server/src/__tests__/tool-gateway.test.ts)"
+              }
+            },
+            {
+              "id": "gateways-profiles/activity",
+              "label": "Activity",
+              "description": "`gateways-profiles/activity` — inspect tool discovery/calls and explicit errors."
+            }
+          ]
+        },
+        {
+          "id": "secrets",
+          "title": "Secrets and proposals",
+          "description": "Operators manage company secret references, users supply their own credentials where required, and reviewers decide proposed secret changes without exposing secret values in ordinary UI evidence.",
+          "capabilities": [
+            {
+              "id": "secrets/company-secrets",
+              "label": "Company secrets",
+              "description": "`secrets/company-secrets` — create/update secret references and control their bindings."
+            },
+            {
+              "id": "secrets/user-secrets",
+              "label": "User secrets",
+              "description": "`secrets/user-secrets` — define required user credentials and set a value for the current user."
+            },
+            {
+              "id": "secrets/proposals",
+              "label": "Proposals",
+              "description": "`secrets/proposals` — review proposed changes with the appropriate authority.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount ProposalsTab pending secret/binding proposals, blocked authority, expired/resolved proposal, approval/rejection pending/error, and redacted metadata.",
+                "production": "GET /companies/{id}/secret-proposals and POST approve/reject must enforce company/admin/target authority, durable resolution and redaction; verified run-bound agent proposal creation is separate.",
+                "sources": "Source: [ProposalsTab.tsx](../../ui/src/pages/secrets/ProposalsTab.tsx), [secrets.ts](../../server/src/routes/secrets.ts), [secret-proposal-authorization.ts](../../server/src/services/secret-proposal-authorization.ts). Tests: [secret-proposals-routes.test.ts](../../server/src/__tests__/secret-proposals-routes.test.ts)"
+              }
+            },
+            {
+              "id": "secrets/vault-import",
+              "label": "Vault import",
+              "description": "`secrets/vault-import` — import eligible external-vault references through the offered flow."
+            },
+            {
+              "id": "secrets/runtime-delivery",
+              "label": "Runtime delivery",
+              "description": "`secrets/runtime-delivery` — deliver only the secret references authorized for the run/actor. Agent-owned instance secrets stay in the trusted server runtime and are never delivered to an agent."
+            }
+          ]
+        },
+        {
+          "id": "plugins",
+          "title": "Plugins",
+          "description": "Operators install and configure plugins, inspect their status and errors, and use their contributed pages, tools, and managed resources within the plugin’s granted capabilities.",
+          "capabilities": [
+            {
+              "id": "plugins/installation",
+              "label": "Installation",
+              "description": "`plugins/installation` — install a trusted test package or local development plugin through supported controls.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount PluginManager trusted package and bundled-local choices, pending install, validation/recoverable error and installed status.",
+                "production": "POST /plugins/install on a disposable package; enforce instance install authority, trusted path/package validation and correct version. Package and local install are distinct.",
+                "sources": "Source: [PluginManager.tsx](../../ui/src/pages/PluginManager.tsx), [plugins.ts](../../server/src/routes/plugins.ts), [plugin-install-guard.ts](../../server/src/services/plugin-install-guard.ts). Tests: [plugin-install-route-security.test.ts](../../server/src/__tests__/plugin-install-route-security.test.ts), [plugin-routes-authz.test.ts](../../server/src/__tests__/plugin-routes-authz.test.ts)"
+              }
+            },
+            {
+              "id": "plugins/configuration",
+              "label": "Configuration",
+              "description": "`plugins/configuration` — save validated configuration and inspect activation/failure state.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount PluginSettings valid/invalid schema inputs, saved configuration, pending/failure and unavailable plugin.",
+                "production": "GET/POST /plugins/{id}/config and POST config/test must preserve validation/company scope and deliver saved config to real plugin worker/startup.",
+                "sources": "Source: [PluginSettings.tsx](../../ui/src/pages/PluginSettings.tsx), [plugins.ts](../../server/src/routes/plugins.ts), [plugin-config-validator.ts](../../server/src/services/plugin-config-validator.ts). Tests: [plugin-config-startup-delivery.test.ts](../../server/src/__tests__/plugin-config-startup-delivery.test.ts), [plugin-routes-authz.test.ts](../../server/src/__tests__/plugin-routes-authz.test.ts)"
+              }
+            },
+            {
+              "id": "plugins/contributions",
+              "label": "Contributions",
+              "description": "`plugins/contributions` — open plugin routes, settings, tools, and contributed resource tabs.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount PluginPage and CompanySettingsPluginPage contributed routes/tabs, loading, missing/unavailable plugin and action failures with a known fixture plugin.",
+                "production": "Serve real static plugin UI; enforce bridge data/action host capabilities and company boundaries; exercise a harmless action and cold deep link.",
+                "sources": "Source: [PluginPage.tsx](../../ui/src/pages/PluginPage.tsx), [CompanySettingsPluginPage.tsx](../../ui/src/pages/CompanySettingsPluginPage.tsx), [plugins.ts](../../server/src/routes/plugins.ts), [plugin-ui-static.ts](../../server/src/routes/plugin-ui-static.ts). Tests: [plugin-ui-static.test.ts](../../server/src/__tests__/plugin-ui-static.test.ts), [plugin-tenant-isolation.test.ts](../../server/src/__tests__/plugin-tenant-isolation.test.ts)"
+              }
+            },
+            {
+              "id": "plugins/lifecycle",
+              "label": "Lifecycle",
+              "description": "`plugins/lifecycle` — disable/remove or reload a disposable plugin and observe cleanup.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount PluginManager active/disabled/uninstall/upgrade pending and failures; distinguish operator controls from developer watcher reload.",
+                "production": "POST enable/disable and DELETE /plugins/{id} must stop worker/tool/managed-resource activity and clean owned resources; verify disposable restart/uninstall and developer watcher separately.",
+                "sources": "Source: [PluginManager.tsx](../../ui/src/pages/PluginManager.tsx), [plugins.ts](../../server/src/routes/plugins.ts), [plugin-lifecycle.ts](../../server/src/services/plugin-lifecycle.ts), [plugin-dev-watcher.ts](../../server/src/services/plugin-dev-watcher.ts). Tests: [plugin-lifecycle-restart.test.ts](../../server/src/__tests__/plugin-lifecycle-restart.test.ts), [plugin-routes-authz.test.ts](../../server/src/__tests__/plugin-routes-authz.test.ts), [plugin-dev-watcher.test.ts](../../server/src/__tests__/plugin-dev-watcher.test.ts)"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Automation and structured work",
+      "features": [
+        {
+          "id": "routines",
+          "title": "Routines, schedules, and triggers",
+          "description": "Operators define repeatable work, configure its inputs and triggers, run it on demand or automatically, and inspect the execution history and resulting tasks.",
+          "capabilities": [
+            {
+              "id": "routines/definition",
+              "label": "Definition",
+              "description": "`routines/definition` — save the request, agent, project, variables, and execution context."
+            },
+            {
+              "id": "routines/triggers",
+              "label": "Triggers",
+              "description": "`routines/triggers` — configure supported schedules/webhooks or other offered triggers."
+            },
+            {
+              "id": "routines/run-now",
+              "label": "Run now",
+              "description": "`routines/run-now` — supply inputs and create an observable routine execution.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount RoutineRunVariablesDialog through actual RoutineDetail with required/default inputs, project/workspace overrides, pending, blocked and failed submission. RunButton-only no-op examples do not supply/run inputs.",
+                "production": "POST /routines/{id}/run must validate variables, create one attributed execution/task and obey pause/access/budget gates; inspect actual task outcome separately.",
+                "sources": "Source: [RoutineRunVariablesDialog.tsx](../../ui/src/components/RoutineRunVariablesDialog.tsx), [RoutineDetail.tsx](../../ui/src/pages/RoutineDetail.tsx), [routines.ts](../../server/src/routes/routines.ts). Tests: [routines-service.test.ts](../../server/src/__tests__/routines-service.test.ts), [routines-e2e.test.ts](../../server/src/__tests__/routines-e2e.test.ts)"
+              }
+            },
+            {
+              "id": "routines/history",
+              "label": "History",
+              "description": "`routines/history` — inspect resulting tasks and past outcomes."
+            },
+            {
+              "id": "routines/management",
+              "label": "Management",
+              "description": "`routines/management` — organize, pause/disable, archive, and distinguish plugin-managed routines."
+            }
+          ]
+        },
+        {
+          "id": "cases",
+          "title": "Cases",
+          "description": "First-task kickoff may supply `initialDocuments`; these are ordinary task documents, saved before the assignee wakes. The read-only case page surfaces authorized primary/linked task documents and their revisions with their task origin. Historical case-owned documents remain readable; no document copies or editing controls are introduced. Native `create_case` requires kickoff and creates the first task before dispatch; missing kickoff creates nothing. Either `workflowId` or `workflow_document_text` becomes the task's ordinary Markdown `workflow` document. Agents read it on demand; its reference is prioritized in bounded context. Authoring guidance recommends both a Mermaid `stateDiagram-v2` map and prose explaining each transition's conditions, evidence, agent and wait/retry rules, without server transition parsing.",
+          "capabilities": [
+            {
+              "id": "cases/browse",
+              "label": "Browse",
+              "description": "`cases/browse` — search, choose visible columns, filter by status/type/project, sort/group, and navigate read-only case records.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount the production Cases page in its real shell: Columns/Filter/Sort/Group header controls, URL view state, search/status/type/project filters, No project, result paging, list-to-detail return, keyboard navigation and empty/loading/error recovery. The ListControls story changes columns, title sorting and type grouping using fixture query responses.",
+                "production": "GET /companies/{id}/cases and /cases/types scope/filter behavior and ordering before pagination require production evidence; rendered fixtures establish presentation only. Mutation/permission scenarios need real API checks separately.",
+                "sources": "Source: [Cases.tsx](../../ui/src/pages/Cases.tsx), [cases.ts](../../server/src/routes/cases.ts). Tests: [cases-routes.test.ts](../../server/src/__tests__/cases-routes.test.ts), [cases-read-only.spec.ts](../../tests/e2e/cases-read-only.spec.ts)"
+              }
+            },
+            {
+              "id": "cases/structure",
+              "label": "Structure",
+              "description": "`cases/structure` — read saved fields, documents, attachments, and parent/child relationships.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount read-only CaseDetail and CaseFieldsTable with nested objects, singleton/multiple object arrays and scalar reference links in a compact monospace key/value table, alongside documents, attachments, parent/children and unavailable references. Dotted leaf paths omit the index for a singleton object array and retain it for multiple entries. CaseDetail shows Work above Details in one column. The older CaseFieldsPanel arbitrary/empty examples retain their generic component scope. Do not invent a general field editor or typed field validation.",
+                "production": "GET /cases/{id} and the parent-filtered case list must return permitted company records and correct relationships; changes/persistence require route tests separately.",
+                "sources": "Source: [CaseDetail.tsx](../../ui/src/pages/CaseDetail.tsx), [CaseFieldsPanel.tsx](../../ui/src/components/CaseFieldsPanel.tsx), [Cases.tsx](../../ui/src/pages/Cases.tsx), [cases.ts](../../server/src/routes/cases.ts). Tests: [cases-routes.test.ts](../../server/src/__tests__/cases-routes.test.ts), [cases-read-only.spec.ts](../../tests/e2e/cases-read-only.spec.ts)"
+              }
+            },
+            {
+              "id": "cases/history",
+              "label": "History",
+              "description": "`cases/history` — inspect document revisions and case changes in the shared Audit view, with actor avatars and case/action filters.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount CaseDetail's View in Audit link with the case UUID query scope, and document revisions. Preserve the historical ActivityHistory export/ID for its Audit-navigation example. The destination Audit feed is a separate production surface, not reproduced in the case fixture shell.",
+                "production": "The case-scoped Audit query must include retained historical case events, enforce the same case access boundary, and deduplicate events also recorded in the activity log. Case/Case action filters and configured agent avatars need real Audit/browser checks. GET /cases/{id}/events and /cases/{id}/documents/{key}/revisions still require company/access filtering; fixtures do not establish durable creation, privacy or restoration.",
+                "sources": "Source: [CaseDetail.tsx](../../ui/src/pages/CaseDetail.tsx), [cases.ts](../../server/src/routes/cases.ts). Tests: [cases-routes.test.ts](../../server/src/__tests__/cases-routes.test.ts), [cases-read-only.spec.ts](../../tests/e2e/cases-read-only.spec.ts)"
+              }
+            },
+            {
+              "id": "cases/task-links",
+              "label": "Task links",
+              "description": "`cases/task-links` — follow work associated with a case in both directions.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount CaseDetail and IssueCasesPanel related-task/case links in both directions, missing links and unavailable targets.",
+                "production": "GET /issues/{id}/cases and /cases/{id}/issue-links must enforce permitted task/case relationships; production browser cold links verify destination and company context.",
+                "sources": "Source: [CaseDetail.tsx](../../ui/src/pages/CaseDetail.tsx), [IssueCasesPanel.tsx](../../ui/src/components/IssueCasesPanel.tsx), [cases.ts](../../server/src/routes/cases.ts). Tests: [cases-routes.test.ts](../../server/src/__tests__/cases-routes.test.ts)"
+              }
+            },
+            {
+              "id": "cases/handoffs",
+              "label": "Handoffs",
+              "description": "`cases/handoffs` — move the same primary task between agents and inspect its phase and handoff history.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Read-only pages and CaseWorkSummary mount production task/phase/history with waiting and paused-recipient API fixtures. No handoff mutation controls are exposed on these pages.",
+                "production": "POST /companies/{id}/case-handoffs and GET /cases/{id}/handoffs require company/task authorization, retained-source privacy, observed revisions, and durable admission. Retry/cancel retain task-control authority. Native and legacy provider/workspace settlement require runtime evidence.",
+                "sources": "Source: [CaseWorkSummary.tsx](../../ui/src/components/cases/CaseWorkSummary.tsx), [case-handoffs.ts](../../server/src/services/case-handoffs.ts), [case-handoff-delivery.ts](../../server/src/services/case-handoff-delivery.ts)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "status-cards",
+          "title": "Status cards",
+          "description": "The status-card experiment turns a saved prompt/query into an inspectable summary of watched work, with refresh history, configuration, and archive/restore controls.",
+          "capabilities": [
+            {
+              "id": "status-cards/authoring",
+              "label": "Authoring",
+              "description": "`status-cards/authoring` — create a card and configure its prompt, refresh behavior, and summarizer.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount CreateStatusCardDialog and StatusCardSettingsForm prompt, summarizer, refresh options, required/invalid inputs and save errors.",
+                "production": "POST /companies/{id}/status-cards and PATCH /status-cards/{id} must enforce gate/author authority, save configuration and start expected compile task when prompt changes.",
+                "sources": "Source: [CreateStatusCardDialog.tsx](../../ui/src/pages/StatusCards/CreateStatusCardDialog.tsx), [StatusCardSettingsForm.tsx](../../ui/src/pages/StatusCards/StatusCardSettingsForm.tsx), [status-cards.ts](../../server/src/routes/status-cards.ts). Tests: [status-cards.test.ts](../../server/src/__tests__/status-cards.test.ts)"
+              }
+            },
+            {
+              "id": "status-cards/generation",
+              "label": "Generation",
+              "description": "`status-cards/generation` — observe compilation/refresh tasks and their successful or failed output.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount card tile/drawer compiling, refreshing, failed, stale existing summary and successful new-summary states with linked task.",
+                "production": "POST /status-cards/{id}/recompile and /refresh plus update/finalization engine must persist actual new output/history; compare saved summary with source tasks, not merely successful task status.",
+                "sources": "Source: [StatusCardTile.tsx](../../ui/src/pages/StatusCards/StatusCardTile.tsx), [StatusCardDetailDrawer.tsx](../../ui/src/pages/StatusCards/StatusCardDetailDrawer.tsx), [status-cards.ts](../../server/src/routes/status-cards.ts), [status-card-update-engine.ts](../../server/src/services/status-card-update-engine.ts). Tests: [status-cards.test.ts](../../server/src/__tests__/status-cards.test.ts), [status-card-update-engine.test.ts](../../server/src/__tests__/status-card-update-engine.test.ts)"
+              }
+            },
+            {
+              "id": "status-cards/inspection",
+              "label": "Inspection",
+              "description": "`status-cards/inspection` — read the summary, watched work, history, and available query debugging.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount StatusCardDetailDrawer summary, watched work, update/revision history, query debug, empty/loading/error and stale summary disclosure.",
+                "production": "GET /status-cards/{id}, /updates, /summary-revisions and /dry-run must filter accessible card/source records; fixtures cannot establish summary truth or query authorization.",
+                "sources": "Source: [StatusCardDetailDrawer.tsx](../../ui/src/pages/StatusCards/StatusCardDetailDrawer.tsx), [status-cards.ts](../../server/src/routes/status-cards.ts). Tests: [status-cards.test.ts](../../server/src/__tests__/status-cards.test.ts)"
+              }
+            },
+            {
+              "id": "status-cards/archive",
+              "label": "Archive",
+              "description": "`status-cards/archive` — archive and restore without confusing a stale summary with a current result.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount StatusCards and ArchivedStatusCardRow active/archived list, restore pending/failure and old-summary state. Archive differs from deletion.",
+                "production": "PATCH /status-cards/{id} archived true/false must persist and authorize change; restore may enqueue refresh, whose new outcome must be inspected rather than treating old summary as current.",
+                "sources": "Source: [index.tsx](../../ui/src/pages/StatusCards/index.tsx), [ArchivedStatusCardRow.tsx](../../ui/src/pages/StatusCards/ArchivedStatusCardRow.tsx), [status-cards.ts](../../server/src/routes/status-cards.ts). Tests: [status-cards.test.ts](../../server/src/__tests__/status-cards.test.ts), [status-card-update-engine.test.ts](../../server/src/__tests__/status-card-update-engine.test.ts)"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Oversight and operation",
+      "features": [
+        {
+          "id": "budgets-costs",
+          "title": "Costs and budgets",
+          "description": "Operators inspect recorded spend and configure budget controls for the company, projects, and agents. Hard stops pause or prevent eligible work until the governing incident is resolved.",
+          "capabilities": [
+            {
+              "id": "budgets-costs/cost-reporting",
+              "label": "Cost reporting",
+              "description": "`budgets-costs/cost-reporting` — inspect spend by the offered time range and resource dimensions."
+            },
+            {
+              "id": "budgets-costs/budgets",
+              "label": "Budgets",
+              "description": "`budgets-costs/budgets` — configure supported company/project/agent limits and inspect usage."
+            },
+            {
+              "id": "budgets-costs/incidents",
+              "label": "Incidents",
+              "description": "`budgets-costs/incidents` — distinguish warnings, hard stops, and manual pauses."
+            },
+            {
+              "id": "budgets-costs/resolution",
+              "label": "Resolution",
+              "description": "`budgets-costs/resolution` — raise or resolve a budget incident through authorized controls and verify resumption.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount BudgetIncidentCard with entered raised limit, invalid limit, keep-paused, applying, authorized/blocked and error states wired through actual host. Existing matrix handlers are no-ops.",
+                "production": "POST /companies/{id}/budget-incidents/{id}/resolve must authorize scope-specific raise, persist resolution and resume eligible work while retaining overlapping budget/manual holds.",
+                "sources": "Source: [BudgetIncidentCard.tsx](../../ui/src/components/BudgetIncidentCard.tsx), [Costs.tsx](../../ui/src/pages/Costs.tsx), [budgets.ts](../../ui/src/api/budgets.ts), [costs.ts](../../server/src/routes/costs.ts), [budgets.ts](../../server/src/services/budgets.ts). Tests: [budgets-service.test.ts](../../server/src/__tests__/budgets-service.test.ts)"
+              }
+            },
+            {
+              "id": "budgets-costs/subscriptions",
+              "label": "Subscriptions",
+              "description": "`budgets-costs/subscriptions` — inspect subscription fees separately from API usage, edit owned prices, link duplicate accounts, and end or exclude tracking."
+            },
+            {
+              "id": "budgets-costs/accounting-recovery",
+              "label": "Accounting recovery",
+              "description": "`budgets-costs/accounting-recovery` — inspect missing or unresolved run costs and retry saved cost recording without rerunning the agent."
+            }
+          ]
+        },
+        {
+          "id": "activity",
+          "title": "Dashboards and audit trails",
+          "description": "People inspect company health, recent activity, run history, and routine activity, then follow evidence back to the task or agent responsible.",
+          "capabilities": [
+            {
+              "id": "activity/overview",
+              "label": "Overview",
+              "description": "`activity/overview` — inspect the company dashboard and live-work summary."
+            },
+            {
+              "id": "activity/activity",
+              "label": "Activity",
+              "description": "`activity/activity` — filter and page through recorded actor/resource events."
+            },
+            {
+              "id": "activity/runs",
+              "label": "Runs",
+              "description": "`activity/runs` — find executions and follow their task/agent context.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount AuditRuns selected status/agent/routine, linked task/agent, empty/loading/error/retry and 200-entry limit. Do not invent pagination.",
+                "production": "GET /companies/{id}/heartbeat-runs and /routines/{id}/runs require company/read/privacy checks; real browser follows context links and confirms the referenced execution.",
+                "sources": "Source: [AuditRuns.tsx](../../ui/src/pages/audit/AuditRuns.tsx), [heartbeats.ts](../../ui/src/api/heartbeats.ts), [routines.ts](../../ui/src/api/routines.ts). Tests: [heartbeat-run-privacy-routes.test.ts](../../server/src/__tests__/heartbeat-run-privacy-routes.test.ts), [routines-service.test.ts](../../server/src/__tests__/routines-service.test.ts)"
+              }
+            },
+            {
+              "id": "activity/routine-audit",
+              "label": "Routine audit",
+              "description": "`activity/routine-audit` — inspect routine execution activity separately from its definition."
+            },
+            {
+              "id": "activity/timeline",
+              "label": "Timeline",
+              "description": "`activity/timeline` — use the available timeline view to understand work over time."
+            },
+            {
+              "id": "activity/agent-commentary",
+              "label": "Agent commentary",
+              "description": "`activity/agent-commentary` — browse attributed agent suggestions and complaints."
+            }
+          ]
+        },
+        {
+          "id": "navigation-preferences",
+          "title": "Navigation, profile, and announcements",
+          "description": "People organize their sidebar, move between company resources, maintain their profile, and dismiss product announcements with the correct persistence and identity scope.",
+          "capabilities": [
+            {
+              "id": "navigation-preferences/navigation",
+              "label": "Navigation",
+              "description": "`navigation-preferences/navigation` — use current sidebar links, favorites, recents, and available layout controls."
+            },
+            {
+              "id": "navigation-preferences/preferences",
+              "label": "Preferences",
+              "description": "`navigation-preferences/preferences` — persist supported ordering/collapse choices for the intended user/company, and the personal experimental workspace choice.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount Sidebar using real preference boundary with stars/order/collapse/recents state. Clearly distinguish in-memory section collapse, browser-local recents and server-saved stars/order.",
+                "production": "GET/PUT /sidebar-preferences/me and /companies/{id}/sidebar-preferences/me plus stars must retain intended user/company isolation across reload and switch. Section collapse reopens after reload; global collapse is disabled.",
+                "sources": "Source: [Sidebar.tsx](../../ui/src/components/Sidebar.tsx), [sidebar-preferences.ts](../../server/src/routes/sidebar-preferences.ts), [sidebar-preferences.ts](../../server/src/services/sidebar-preferences.ts). Tests: [sidebar-preferences-routes.test.ts](../../server/src/__tests__/sidebar-preferences-routes.test.ts)"
+              }
+            },
+            {
+              "id": "navigation-preferences/profile",
+              "label": "Profile",
+              "description": "`navigation-preferences/profile` — edit personal identity and inspect public profile links."
+            },
+            {
+              "id": "navigation-preferences/announcements",
+              "label": "Announcements",
+              "description": "`navigation-preferences/announcements` — inspect and dismiss an announcement with its intended instance-wide user scope."
+            },
+            {
+              "id": "navigation-preferences/fallbacks",
+              "label": "Fallbacks",
+              "description": "`navigation-preferences/fallbacks` — handle missing resources and old deep links without presenting another resource as the target.",
+              "verification": {
+                "scope": "browser",
+                "storybook": "A NotFound rendering story can help polish, but missing-resource/legacy-deep-link capability principally needs real App/router/browser scenarios preserving company and query intent.",
+                "production": "Cold-open invalid company/resource and retired URL; verify explicit fallback or correct canonical redirect without silently targeting a different resource/company.",
+                "sources": "Source: [NotFound.tsx](../../ui/src/pages/NotFound.tsx), [App.tsx](../../ui/src/App.tsx), [company-routes.ts](../../ui/src/lib/company-routes.ts). Tests: [App.test.tsx](../../ui/src/App.test.tsx), [company-routes.test.ts](../../ui/src/lib/company-routes.test.ts)"
+              }
+            },
+            {
+              "id": "navigation-preferences/command-palette",
+              "label": "Command palette",
+              "description": "`navigation-preferences/command-palette` — open quick search and creation actions with keyboard shortcuts, then carry query/filter intent into full search."
+            }
+          ]
+        },
+        {
+          "id": "instance-operations",
+          "title": "Instance operations",
+          "description": "An operator can install and run Pilibala, diagnose the instance, configure supported deployment settings, manage its service, and produce a recoverable database backup.",
+          "capabilities": [
+            {
+              "id": "instance-operations/install-update",
+              "label": "Install update",
+              "description": "`instance-operations/install-update` — inspect install channel/version and apply supported update or rollback operations.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for install, channel selection, update or rollback command execution.",
+                "production": "Use an owned managed installation: check/dry-run, installed version, retained payload rollback and failure. Source-checkout guidance is a separate case; rollback does not undo database migrations.",
+                "sources": "Source: [index.ts](../../cli/src/index.ts), [install.ts](../../cli/src/commands/install.ts), [update.ts](../../cli/src/commands/update.ts). Tests: [install-command.test.ts](../../cli/src/__tests__/install-command.test.ts), [update-command.test.ts](../../cli/src/__tests__/update-command.test.ts)"
+              }
+            },
+            {
+              "id": "instance-operations/server-service",
+              "label": "Server service",
+              "description": "`instance-operations/server-service` — start/stop the intended instance and inspect its service health."
+            },
+            {
+              "id": "instance-operations/configuration",
+              "label": "Configuration",
+              "description": "`instance-operations/configuration` — configure database, server binding, storage, secrets, and available experimental settings."
+            },
+            {
+              "id": "instance-operations/diagnostics",
+              "label": "Diagnostics",
+              "description": "`instance-operations/diagnostics` — use doctor/health output to distinguish readiness from a listening port.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for doctor/health command results.",
+                "production": "Run doctor against an owned data directory; check readiness and nonzero failures. A listening port alone does not prove readiness; repair requires observing the repaired result.",
+                "sources": "Source: [doctor.ts](../../cli/src/commands/doctor.ts). Tests: [doctor.test.ts](../../cli/src/__tests__/doctor.test.ts)"
+              }
+            },
+            {
+              "id": "instance-operations/backup",
+              "label": "Backup",
+              "description": "`instance-operations/backup` — create and inspect backups and verify restore only into a separate disposable target.",
+              "verification": {
+                "scope": "ui",
+                "storybook": "Mount shipped InstanceGeneralSettings in CompanySettings with daily/weekly/monthly retention presets, selected values, saving/error/loading and cloud-hidden controls. Backup creation and restore remain separate CLI/operator checks.",
+                "production": "PATCH /api/instance/settings/general must enforce instance settings authority and managed hidden fields, persist retention and survive reload. Separately inspect a real backup and restore a known record into a second disposable target; a successful write does not prove restoration.",
+                "sources": "Source: [InstanceGeneralSettings.tsx](../../ui/src/pages/InstanceGeneralSettings.tsx), [CompanySettings.tsx](../../ui/src/pages/CompanySettings.tsx), [instance-settings.ts](../../server/src/routes/instance-settings.ts), [db-backup.ts](../../cli/src/commands/db-backup.ts). Tests: [instance-settings-routes.test.ts](../../server/src/__tests__/instance-settings-routes.test.ts), [instance-settings-managed-overlay.test.ts](../../server/src/__tests__/instance-settings-managed-overlay.test.ts), [instance-database-backups-routes.test.ts](../../server/src/__tests__/instance-database-backups-routes.test.ts)"
+              }
+            },
+            {
+              "id": "instance-operations/runtime-setup",
+              "label": "Runtime setup",
+              "description": "`instance-operations/runtime-setup` — install verified Pi/Cursor runtime assets, stage pending Antigravity assets on macOS ARM64, or import a release-matched Linux Pi companion into an owned published installation."
+            }
+          ]
+        },
+        {
+          "id": "cli-operations",
+          "title": "CLI/API and local worktrees",
+          "description": "Operators and agents can work through explicit CLI/API context, manage domain resources, inspect runs, and create isolated local worktree instances for development.",
+          "capabilities": [
+            {
+              "id": "cli-operations/context",
+              "label": "Context",
+              "description": "`cli-operations/context` — choose instance/API base, profile, identity, and company explicitly.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for CLI profile/context selection.",
+                "production": "Verify selected API origin, identity and company, JSON output and invalid-token/wrong-company failures. A persona label is not authentication.",
+                "sources": "Source: [context.ts](../../cli/src/commands/client/context.ts). Tests: [context.test.ts](../../cli/src/__tests__/context.test.ts), [http.test.ts](../../cli/src/__tests__/http.test.ts)"
+              }
+            },
+            {
+              "id": "cli-operations/domain-commands",
+              "label": "Domain commands",
+              "description": "`cli-operations/domain-commands` — read/write tasks, agents, projects, goals, approvals, routines, and other registered resources.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for command parsing and domain API execution; corresponding product UI keeps its own story needs.",
+                "production": "Discover registered help, use a disposable company, assert persisted mutations and denied operations with the actual actor. Command parity is not every endpoint passing live.",
+                "sources": "Source: [index.ts](../../cli/src/index.ts), [issue.ts](../../cli/src/commands/client/issue.ts). Tests: [operations-parity.test.ts](../../cli/src/__tests__/operations-parity.test.ts)"
+              }
+            },
+            {
+              "id": "cli-operations/outputs",
+              "label": "Outputs",
+              "description": "`cli-operations/outputs` — work with documents/assets/skills and inspect machine-readable results.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for CLI document/asset/skill IO or machine-readable output.",
+                "production": "Assert payload/schema, exit code, written contents, authorization and file integrity. Open the resulting document/asset in the product for cross-surface acceptance.",
+                "sources": "Source: [issue.ts](../../cli/src/commands/client/issue.ts), [asset.ts](../../cli/src/commands/client/asset.ts), [skill.ts](../../cli/src/commands/client/skill.ts). Tests: [issue-subresources.test.ts](../../cli/src/__tests__/issue-subresources.test.ts), [admin-asset-skill-parity.test.ts](../../cli/src/__tests__/admin-asset-skill-parity.test.ts)"
+              }
+            },
+            {
+              "id": "cli-operations/run-controls",
+              "label": "Run controls",
+              "description": "`cli-operations/run-controls` — invoke/inspect supported runs and observe actual outcomes.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for invoke/list/get/cancel/events/log command execution.",
+                "production": "Assert the real run ID, event/log output and resulting state, eligible actor and cancellation denial. Printed success does not prove provider completion.",
+                "sources": "Source: [run.ts](../../cli/src/commands/client/run.ts), [heartbeat-run.ts](../../cli/src/commands/heartbeat-run.ts). Tests: [operations-parity.test.ts](../../cli/src/__tests__/operations-parity.test.ts)"
+              }
+            },
+            {
+              "id": "cli-operations/worktree-instances",
+              "label": "Worktree instances",
+              "description": "`cli-operations/worktree-instances` — initialize, seed, diagnose, and clean up only an owned development instance.",
+              "verification": {
+                "scope": "cli",
+                "storybook": "No authored story required for worktree initialize/seed/repair/cleanup commands.",
+                "production": "Use only an owned isolated checkout/instance; verify paths, ports, health, login and seed provenance, then cleanup ownership. Capture evidence before teardown.",
+                "sources": "Source: [worktree.ts](../../cli/src/commands/worktree.ts), [test-drive.ts](../../cli/src/commands/test-drive.ts). Tests: [worktree.test.ts](../../cli/src/__tests__/worktree.test.ts), [test-drive.test.ts](../../cli/src/__tests__/test-drive.test.ts)"
+              }
+            },
+            {
+              "id": "cli-operations/feedback-export",
+              "label": "Feedback export",
+              "description": "`cli-operations/feedback-export` — inspect feedback votes and traces, then export a local report bundle without changing remote sharing state."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Contributor surfaces",
+      "features": [
+        {
+          "id": "developer-labs",
+          "title": "Developer previews and diagnostic labs",
+          "description": "Contributors can inspect design examples, interaction labs, and performance fixtures. These are development surfaces and do not count as production feature verification.",
+          "capabilities": [
+            {
+              "id": "developer-labs/design",
+              "label": "Design",
+              "description": "`developer-labs/design` — inspect shared components and layout examples in the design guide or Storybook."
+            },
+            {
+              "id": "developer-labs/interaction-labs",
+              "label": "Interaction labs",
+              "description": "`developer-labs/interaction-labs` — exercise synthetic bootstrap, task-chat, denial, and collaboration states."
+            },
+            {
+              "id": "developer-labs/performance",
+              "label": "Performance",
+              "description": "`developer-labs/performance` — measure the provided long-thread fixture with known data and environment.",
+              "verification": {
+                "scope": "browser",
+                "storybook": "A screenshot/story is optional context, not the required performance evidence.",
+                "production": "Use existing browser performance harnesses. Record build/browser/data size, timing/trace and scrolling. Long-thread fixture has a disabled composer; task-chat HTML harness uses a plain textarea and simulated updates.",
+                "sources": "Source: [IssueChatLongThreadPerf.tsx](../../ui/src/pages/IssueChatLongThreadPerf.tsx), [README.md](../../tests/perf/task-chat/README.md), [README.md](../../tests/perf/issue-detail/README.md). Tests: [scrollback.spec.ts](../../tests/perf/task-chat/scrollback.spec.ts), [issue-detail.perf.spec.ts](../../tests/perf/issue-detail/issue-detail.perf.spec.ts)"
+              }
+            },
+            {
+              "id": "developer-labs/route-gates",
+              "label": "Route gates",
+              "description": "`developer-labs/route-gates` — distinguish dev-only, experimental, historical, and fallback surfaces.",
+              "verification": {
+                "scope": "browser",
+                "storybook": "No isolated story required to prove actual route registration, redirects or gates; isolated gated-control examples remain useful.",
+                "production": "Drive real routes under their actual development, experimental, production and fallback settings. Do not assume every lab is dev-only: global long-thread/lab/design routes also exist in production registration.",
+                "sources": "Source: [App.tsx](../../ui/src/App.tsx). Tests: No dedicated test asserted; use the feature recipe."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

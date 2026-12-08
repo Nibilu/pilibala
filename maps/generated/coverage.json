@@ -1,0 +1,1083 @@
+{
+  "pages": [
+    {
+      "file": "ui/src/pages/AdapterManager.tsx",
+      "features": [
+        "runs-adapters"
+      ]
+    },
+    {
+      "file": "ui/src/pages/agent-detail/AgentAllowedConnectors.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-detail/AgentConfigSaveBar.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-detail/AgentDirectReports.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-detail/AgentHistoryDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-detail/AgentReportingManager.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-detail/InstructionsBundleSettings.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-skills/AgentSkillReleasePicker.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-skills/AgentSkillRow.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/agent-skills/AgentSkillsTab.tsx",
+      "features": [
+        "skills"
+      ]
+    },
+    {
+      "file": "ui/src/pages/AgentAdvancedTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/AgentAuditTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/AgentBudgetsPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/AgentChat.tsx",
+      "features": [
+        "agent-chat"
+      ]
+    },
+    {
+      "file": "ui/src/pages/AgentChats.tsx",
+      "features": [
+        "agent-chat"
+      ]
+    },
+    {
+      "file": "ui/src/pages/AgentCostsPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/AgentDetail.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/AgentDetail.tsx",
+      "features": [
+        "agents",
+        "runs-adapters"
+      ]
+    },
+    {
+      "file": "ui/src/pages/AgentDetailPage.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Agents.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Agents.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/AgentToolsTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/ApprovalDetail.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Approvals.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AggregatorAppManager.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AggregatorConnectDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/AccessRetryBanner.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/ActionTestDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/ActivityPanel.tsx",
+      "features": [
+        "app-permissions"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/AdvancedPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/AgentConnectionAccess.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/AppReadError.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/BrowserUseSettingsPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/ConnectedAggregatorApps.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/DraftAndErrorCards.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/IdentitiesSection.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/PermissionsPanel.tsx",
+      "features": [
+        "app-permissions"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/RailwayAccessPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/ReviewPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/SetupPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/app-detail/StoredContentDeletion.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AppDetail.tsx",
+      "features": [
+        "app-permissions"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/AppLogo.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AppNotConnected.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AppsConnect.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AppsReview.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ArcadeDiscoverySetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/AssistantConnection.tsx",
+      "features": [
+        "assistant-connections"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/Browse.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/CatalogSourceFilters.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/ChatCommunicationInstructions.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/ChatConversationList.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/ChatEndpointDetail.tsx",
+      "features": [
+        "chat-channels"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/chat/ChatEndpointSetup.tsx",
+      "features": [
+        "chat-channels"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/chat/ChatExecutionDefaults.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/ChatIdentityConfirm.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/EmailEndpointSetup.tsx",
+      "features": [
+        "chat-channels"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubAppIdentity.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubBotConfiguration.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubBotManagement.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubChatSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubConnectionComplete.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubConnectionRecovery.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubSettingsDisclosure.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubSetupPrompt.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubSponsorSelect.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/GitHubVerifyStatus.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/PhotonConnectStep.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SetupPrompt.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/slack/ManagedSlackSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/slack/OwnSlackAppSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/slack/SlackSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackAppDetails.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackAutomaticSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackAvatarStep.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackIdentityStep.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackSetupPrompt.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackTestMessageButton.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/chat/SlackToolSettings.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ComposioAppManager.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ComposioAppSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/connection-owner.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ConnectionProvenanceChip.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/Connections.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ConnectorsToolbar.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ExecutorManagementSetup.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/ConnectClientDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/CopyableGatewayUrl.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/EditGatewayDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/GatewayDetail.tsx",
+      "features": [
+        "gateways-profiles"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/GatewaysList.tsx",
+      "features": [
+        "gateways-profiles"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/NewGatewayDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/panels/AppsToolsPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/panels/GatewayActivityPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/panels/GatewayAdvancedPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/panels/OverviewPanel.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/gateways/panels/TokensPanel.tsx",
+      "features": [
+        "gateways-profiles"
+      ]
+    },
+    {
+      "file": "ui/src/pages/apps/PilibalaCloudOAuthHandoff.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/PluginMarketplace.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/PluginPageSections.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/PluginPermissions.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/PluginsHeader.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/PluginSkills.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/RequestPluginDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/ReviewQueueCard.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/TailscaleConnector.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/TailscaleDeviceSignIn.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/apps/UnverifiedServerBadge.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Artifacts.tsx",
+      "features": [
+        "documents-artifacts"
+      ]
+    },
+    {
+      "file": "ui/src/pages/audit/AgentCommentary.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/audit/AuditFeed.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/audit/AuditFeed.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/audit/AuditHub.tsx",
+      "features": [
+        "activity",
+        "budgets-costs"
+      ]
+    },
+    {
+      "file": "ui/src/pages/audit/AuditRuns.tsx",
+      "features": [
+        "activity"
+      ]
+    },
+    {
+      "file": "ui/src/pages/audit/CompanyActivity.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/audit/CompanyActivity.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/audit/RoutineAuditActivity.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Auth.tsx",
+      "features": [
+        "access"
+      ]
+    },
+    {
+      "file": "ui/src/pages/BoardChat.tsx",
+      "features": [
+        "agent-chat"
+      ]
+    },
+    {
+      "file": "ui/src/pages/BoardClaim.tsx",
+      "features": [
+        "access"
+      ]
+    },
+    {
+      "file": "ui/src/pages/BootstrapSetupUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/CaseDetail.tsx",
+      "features": [
+        "cases"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Cases.tsx",
+      "features": [
+        "cases"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CliAuth.tsx",
+      "features": [
+        "access"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Companies.tsx",
+      "features": [
+        "companies"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanyAccess.tsx",
+      "features": [
+        "access"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanyConnections.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/CompanyEnvironments.tsx",
+      "features": [
+        "execution-environments"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanyExport.tsx",
+      "features": [
+        "companies"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanyImport.tsx",
+      "features": [
+        "companies"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanySettings.tsx",
+      "features": [
+        "companies",
+        "instance-operations"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanySettingsPluginPage.tsx",
+      "features": [
+        "plugins"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CompanySkills.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/CompanySkills.tsx",
+      "features": [
+        "skills"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CoordinatorTasks.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/CoordinatorTaskViews.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Costs.tsx",
+      "features": [
+        "budgets-costs"
+      ]
+    },
+    {
+      "file": "ui/src/pages/CrossIssueCollaborationUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Dashboard.tsx",
+      "features": [
+        "activity"
+      ]
+    },
+    {
+      "file": "ui/src/pages/DashboardLive.tsx",
+      "features": [
+        "activity"
+      ]
+    },
+    {
+      "file": "ui/src/pages/DecisionQueuePage.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/DesignGuide.tsx",
+      "features": [
+        "developer-labs"
+      ]
+    },
+    {
+      "file": "ui/src/pages/DesignSandboxTasks.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/ExecutionWorkspaceDetail.tsx",
+      "features": [
+        "workspaces"
+      ]
+    },
+    {
+      "file": "ui/src/pages/GoalDetail.tsx",
+      "features": [
+        "goals"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Goals.tsx",
+      "features": [
+        "goals"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Inbox.tsx",
+      "features": [
+        "inbox-search"
+      ]
+    },
+    {
+      "file": "ui/src/pages/InstanceAccess.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/InstanceExperimentalSettings.tsx",
+      "features": [
+        "instance-operations"
+      ]
+    },
+    {
+      "file": "ui/src/pages/InstanceGeneralSettings.tsx",
+      "features": [
+        "instance-operations"
+      ]
+    },
+    {
+      "file": "ui/src/pages/InviteLanding.tsx",
+      "features": [
+        "access"
+      ]
+    },
+    {
+      "file": "ui/src/pages/InviteUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/IssueChatLongThreadPerf.tsx",
+      "features": [
+        "developer-labs"
+      ]
+    },
+    {
+      "file": "ui/src/pages/IssueChatUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/IssueDetail.tsx",
+      "features": [
+        "task-coordination",
+        "tasks"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Issues.tsx",
+      "features": [
+        "inbox-search",
+        "tasks"
+      ]
+    },
+    {
+      "file": "ui/src/pages/JoinRequestQueue.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/LegacyInbox.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/McpConnect.tsx",
+      "features": [
+        "assistant-connections"
+      ]
+    },
+    {
+      "file": "ui/src/pages/MyIssues.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/NewAgent.test-support.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/NewAgent.tsx",
+      "features": [
+        "agents"
+      ]
+    },
+    {
+      "file": "ui/src/pages/NotFound.tsx",
+      "features": [
+        "navigation-preferences"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Org.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/OrgChart.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/OrgChart.tsx",
+      "features": [
+        "agents"
+      ]
+    },
+    {
+      "file": "ui/src/pages/PluginManager.tsx",
+      "features": [
+        "plugins"
+      ]
+    },
+    {
+      "file": "ui/src/pages/PluginPage.tsx",
+      "features": [
+        "plugins"
+      ]
+    },
+    {
+      "file": "ui/src/pages/PluginSettings.tsx",
+      "features": [
+        "plugins"
+      ]
+    },
+    {
+      "file": "ui/src/pages/ProfileSettings.tsx",
+      "features": [
+        "navigation-preferences"
+      ]
+    },
+    {
+      "file": "ui/src/pages/ProjectDetail.tsx",
+      "features": [
+        "projects"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Projects.tsx",
+      "features": [
+        "projects"
+      ]
+    },
+    {
+      "file": "ui/src/pages/ProjectWorkspaceDetail.tsx",
+      "features": [
+        "workspaces"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Responsibilities.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/ResponsibilityDetail.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/ResponsibleUserDenialUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/RoutineDetail.tsx",
+      "features": [
+        "routines"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Routines.production.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Routines.tsx",
+      "features": [
+        "routines"
+      ]
+    },
+    {
+      "file": "ui/src/pages/RunTranscriptUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/Search.tsx",
+      "features": [
+        "inbox-search"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Secrets.tsx",
+      "features": [
+        "secrets"
+      ]
+    },
+    {
+      "file": "ui/src/pages/secrets/ImportFromVaultDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/MissingUserSecretsBanner.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/MyUserSecretsTab.tsx",
+      "features": [
+        "secrets"
+      ]
+    },
+    {
+      "file": "ui/src/pages/secrets/proposal-review.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/ProposalsTab.tsx",
+      "features": [
+        "secrets"
+      ]
+    },
+    {
+      "file": "ui/src/pages/secrets/secret-list-parts.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/SecretPathName.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/SetMyUserSecretDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/user-secret-presentation.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/secrets/UserSecretDefinitionsTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/skills/ImportSkillsFromProjectDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/skills/SkillImportProgress.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/skills/SkillImportWarnings.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/skills/SkillPackagePreview.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/skills/SkillSourceTree.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/SkillSources.tsx",
+      "features": [
+        "skills"
+      ]
+    },
+    {
+      "file": "ui/src/pages/SkillStudio.tsx",
+      "features": [
+        "skills"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/ArchivedStatusCardRow.tsx",
+      "features": [
+        "status-cards"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/CreateStatusCardDialog.tsx",
+      "features": [
+        "status-cards"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/index.tsx",
+      "features": [
+        "status-cards"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/StatusCardDetailDrawer.tsx",
+      "features": [
+        "status-cards"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/StatusCardSettingsForm.tsx",
+      "features": [
+        "status-cards"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/StatusCardTile.tsx",
+      "features": [
+        "status-cards"
+      ]
+    },
+    {
+      "file": "ui/src/pages/StatusCards/SummarizerAgentSelect.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/SystemNoticeUxLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/TaskChatLab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/TeamCatalog.tsx",
+      "features": [
+        "teams"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Timeline.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/AdvancedToolsRoute.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/AuditTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/connection-dialogs.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/GatewaysTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/McpConfigHelpDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/PasteConfigTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ProfileActionDialog.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ProfileDetail.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ProfileDetailRoute.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ProfilesIndex.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ProfileWizard.tsx",
+      "features": [
+        "gateways-profiles"
+      ]
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ProfileWizardRoute.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/ToolsAdminGate.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/profiles/WizardToolsStep.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/ProfilesTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/shared.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/SmokeLabTab.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/tools/ToolsAccess.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/UserProfile.tsx",
+      "features": []
+    },
+    {
+      "file": "ui/src/pages/WhatNeedsMe.tsx",
+      "features": [
+        "inbox-search"
+      ]
+    },
+    {
+      "file": "ui/src/pages/Workspaces.tsx",
+      "features": [
+        "workspaces"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"rustc":12019306335353385202,"features":"[]","declared_features":"[\"arbitrary\", \"db\"]","target":15839317715723132186,"profile":13092032657690974843,"path":11419185448279815477,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"debug/.fingerprint/const-oid-ec669b69b0c0a883/dep-lib-const_oid","checksum":false}}],"rustflags":[],"config":9396254390672932401,"compile_kind":0}

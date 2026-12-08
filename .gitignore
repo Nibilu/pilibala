@@ -94,6 +94,8 @@ test-results/
 # Copilot assets are generated from pinned platform packages during installation.
 /packages/pilibala-runner/provider-assets/
 /server/provider-assets/
+/docker/remote-runtimes/*.json
+/docker/remote-runtimes/*.tar.gz
 
 # Local native Runner test/session state
 .pilibala-runner-prp/
@@ -106,3 +108,4 @@ packages/adapter-utils/.claude/
 # Content-addressed CI task results
 .turbo/
 graphify-out/
+scripts/scale-ramp/results/

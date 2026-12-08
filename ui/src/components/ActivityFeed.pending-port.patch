@@ -1,0 +1,44 @@
+diff --git a/ui/src/components/ActivityFeed.tsx b/ui/src/components/ActivityFeed.tsx
+index 9c061f64c9..af8f6df3df 100644
+--- a/ui/src/components/ActivityFeed.tsx
++++ b/ui/src/components/ActivityFeed.tsx
+@@ -369,8 +369,8 @@ export function ActivityFeed({ className }: ActivityFeedProps) {
+ 
+   // Fetch issues for name resolution
+   const { data: issues } = useQuery({
+-    queryKey: queryKeys.issues.list(selectedCompanyId ?? ""),
+-    queryFn: () => issuesApi.list(selectedCompanyId!),
++    queryKey: queryKeys.issues.listIndex(selectedCompanyId ?? ""),
++    queryFn: ({ signal }) => issuesApi.listCompact(selectedCompanyId!, { projection: "index" }, { signal }),
+     enabled: !!selectedCompanyId,
+   });
+ 
+@@ -393,12 +393,6 @@ export function ActivityFeed({ className }: ActivityFeedProps) {
+     return map;
+   }, [issues]);
+ 
+-  const entityStatusMap = useMemo(() => {
+-    const map = new Map<string, string>();
+-    for (const i of issues ?? []) map.set(`issue:${i.id}`, i.status);
+-    return map;
+-  }, [issues]);
+-
+   // Filter, tier, sort events
+   const processedItems = useMemo(() => {
+     const events = (activity ?? [])
+@@ -526,7 +520,6 @@ export function ActivityFeed({ className }: ActivityFeedProps) {
+               agentMap={agentMap}
+               entityNameMap={entityNameMap}
+               entityTitleMap={entityTitleMap}
+-              entityStatusMap={entityStatusMap}
+               isActive={isActiveHeartbeat}
+             />
+           </div>
+@@ -544,7 +537,6 @@ export function ActivityFeed({ className }: ActivityFeedProps) {
+             agentMap={agentMap}
+             entityNameMap={entityNameMap}
+             entityTitleMap={entityTitleMap}
+-            entityStatusMap={entityStatusMap}
+             isActive={isActiveHeartbeat}
+             isMuted
+           />

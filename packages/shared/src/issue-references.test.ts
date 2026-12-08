@@ -21,6 +21,7 @@ describe("issue references", () => {
       identifier: "PAP-789",
     });
     expect(parseIssueReferenceHref("https://pilibala.in/projects/PAP-789")).toBeNull();
+
   });
 
   it("builds canonical issue hrefs", () => {

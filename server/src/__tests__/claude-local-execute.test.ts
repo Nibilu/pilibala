@@ -1427,6 +1427,117 @@ describe("claude execute", () => {
     }
   });
 
+  it("mounts skill sources read-only in the workspace sandbox so bundle links resolve", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-claude-execute-sandbox-skills-"));
+    const workspace = path.join(root, "workspace");
+    const commandPath = path.join(root, "claude");
+    const bwrapPath = path.join(root, "bwrap");
+    const capturePath = path.join(root, "capture.json");
+    const bwrapCapturePath = path.join(root, "bwrap.json");
+    await fs.mkdir(workspace, { recursive: true });
+    await writeFakeClaudeCommand(commandPath);
+    // Records the bwrap argv, then runs the confined command without confinement.
+    await fs.writeFile(bwrapPath, `#!/usr/bin/env node
+const fs = require("node:fs");
+const argv = process.argv.slice(2);
+fs.writeFileSync(process.env.PILIBALA_TEST_BWRAP_CAPTURE, JSON.stringify(argv));
+const sep = argv.indexOf("--");
+const r = require("node:child_process").spawnSync(argv[sep + 1], argv.slice(sep + 2), { stdio: "inherit" });
+process.exit(r.status ?? 1);
+`, "utf8");
+    await fs.chmod(bwrapPath, 0o755);
+
+    const previousHome = process.env.HOME;
+    const previousPilibalaHome = process.env.PILIBALA_HOME;
+    process.env.HOME = root;
+    process.env.PILIBALA_HOME = path.join(root, "pilibala-home");
+
+    try {
+      await execute({
+        runId: "run-sandbox-skills",
+        agent: { id: "agent-1", companyId: "company-1", name: "Claude Coder", adapterType: "claude_local", adapterConfig: {} },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: {
+          engine: "cli",
+          command: commandPath,
+          cwd: workspace,
+          filesystemScope: "workspace",
+          filesystemSandboxCommand: bwrapPath,
+          env: { PILIBALA_TEST_CAPTURE_PATH: capturePath, PILIBALA_TEST_BWRAP_CAPTURE: bwrapCapturePath },
+          promptTemplate: "Follow the pilibala heartbeat.",
+          pilibalaSkillSync: { desiredSkills: ["pilibala"] },
+        },
+        context: {},
+        authToken: "run-jwt-token",
+        onLog: async () => {},
+      });
+
+      const capture = JSON.parse(await fs.readFile(capturePath, "utf8")) as { addDir: string };
+      const bwrapArgs = JSON.parse(await fs.readFile(bwrapCapturePath, "utf8")) as string[];
+      const link = path.join(capture.addDir, ".claude", "skills", "pilibala");
+      const source = path.resolve(path.dirname(link), await fs.readlink(link));
+      const bind = bwrapArgs.findIndex((arg, i) => arg === "--ro-bind" && bwrapArgs[i + 1] === source);
+      expect(bind).toBeGreaterThanOrEqual(0);
+      expect(bwrapArgs[bind + 2]).toBe(source);
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousPilibalaHome === undefined) delete process.env.PILIBALA_HOME;
+      else process.env.PILIBALA_HOME = previousPilibalaHome;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(Boolean(process.env.PILIBALA_TEST_BWRAP))("keeps bundle skill links readable inside a real bwrap sandbox", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-claude-execute-real-bwrap-"));
+    const workspace = path.join(root, "workspace");
+    // Own directory: the sandbox mounts the command's directory, which must not expose the test root.
+    const commandPath = path.join(root, "bin", "claude");
+    const seenPath = path.join(workspace, "seen.txt");
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.mkdir(path.dirname(commandPath), { recursive: true });
+    // Plain sh so the fake runs inside the confined root without a node mount.
+    await fs.writeFile(commandPath, `#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = "--add-dir" ] && dir="$2"; shift; done
+[ -n "$dir" ] && cat "$dir/.claude/skills/pilibala/SKILL.md" > ${JSON.stringify(seenPath)} 2>&1
+exit 0
+`, "utf8");
+    await fs.chmod(commandPath, 0o755);
+
+    const previousHome = process.env.HOME;
+    const previousPilibalaHome = process.env.PILIBALA_HOME;
+    process.env.HOME = root;
+    process.env.PILIBALA_HOME = path.join(root, "pilibala-home");
+
+    try {
+      await execute({
+        runId: "run-real-bwrap-skills",
+        agent: { id: "agent-1", companyId: "company-1", name: "Claude Coder", adapterType: "claude_local", adapterConfig: {} },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: {
+          engine: "cli",
+          command: commandPath,
+          cwd: workspace,
+          filesystemScope: "workspace",
+          filesystemSandboxCommand: process.env.PILIBALA_TEST_BWRAP,
+          promptTemplate: "Follow the pilibala heartbeat.",
+          pilibalaSkillSync: { desiredSkills: ["pilibala"] },
+        },
+        context: {},
+        authToken: "run-jwt-token",
+        onLog: async () => {},
+      });
+
+      expect(await fs.readFile(seenPath, "utf8")).toMatch(/^---\n/);
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousPilibalaHome === undefined) delete process.env.PILIBALA_HOME;
+      else process.env.PILIBALA_HOME = previousPilibalaHome;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("resumes across per-run instruction copies and refreshes their location", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-claude-working-copy-"));
     const workspace = path.join(root, "workspace");
@@ -1727,6 +1838,65 @@ describe("claude execute", () => {
       expect(result.errorMessage).toBeNull();
       expect(result.errorCode).toBeNull();
       expect(result.summary).toBe("Implemented the requested change.");
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails a hook-blocked prompt instead of returning the echoed prompt as the reply", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-claude-execute-prompt-blocked-"));
+    const workspace = path.join(root, "workspace");
+    const commandPath = path.join(root, "claude");
+    await fs.mkdir(workspace, { recursive: true });
+    const reason = "The prompt was rejected by a project policy hook.";
+    const echoed = `UserPromptSubmit operation blocked by hook:\n${reason}\n\nOriginal prompt: ## Pilibala Wake Payload`;
+    await writeTextFailingClaudeCommand(commandPath, {
+      exitCode: 0,
+      stdout: [
+        { type: "system", subtype: "init", session_id: "11111111-1111-4111-8111-111111111111", model: "claude-test" },
+        { type: "system", subtype: "informational", content: echoed, level: "warning", prevent_continuation: true,
+          prompt_submit_outcome: { kind: "blocked_by_hook", prompt_kept: false, reason } },
+        { type: "result", subtype: "success", is_error: false, num_turns: 0, result: echoed,
+          session_id: "11111111-1111-4111-8111-111111111111", usage: { input_tokens: 0, output_tokens: 0 } },
+      ].map((event) => JSON.stringify(event)).join("\n") + "\n",
+    });
+
+    const previousHome = process.env.HOME;
+    process.env.HOME = root;
+
+    try {
+      const result = await execute({
+        runId: "run-claude-prompt-blocked",
+        agent: {
+          id: "agent-1",
+          companyId: "company-1",
+          name: "Claude Coder",
+          adapterType: "claude_local",
+          adapterConfig: { engine: "cli" },
+        },
+        runtime: {
+          sessionId: null,
+          sessionParams: null,
+          sessionDisplayId: null,
+          taskKey: null,
+        },
+        config: {
+          engine: "cli",
+          command: commandPath,
+          cwd: workspace,
+          promptTemplate: "Follow the pilibala heartbeat.",
+        },
+        context: {},
+        authToken: "run-jwt-token",
+        onLog: async () => {},
+      });
+
+      expect(result.errorCode).toBe("claude_prompt_blocked_by_hook");
+      expect(result.errorMessage).toContain(reason);
+      expect(result.summary).toBe("");
+      expect(JSON.stringify(result.resultJson)).not.toContain("Pilibala Wake Payload");
     } finally {
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;

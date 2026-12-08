@@ -115,8 +115,85 @@ describe("BreadcrumbContext", () => {
     ).toBe("PAP-3515 • Issues • Anachronist Wiki • Pilibala");
   });
 
+  it("includes a task identifier before its name without changing breadcrumb order", () => {
+    expect(
+      buildDocumentTitle(
+        [{ label: "Issues" }, { label: "First task prompt", identifier: "PAP-1204" }],
+        "Anachronist Wiki",
+      ),
+    ).toBe("PAP-1204 — First task prompt • Issues • Anachronist Wiki • Pilibala");
+    expect(buildDocumentTitle([{ label: "First task prompt", identifier: "  PAP-1204  " }])).toBe(
+      "PAP-1204 — First task prompt • Pilibala",
+    );
+  });
+
+  it("keeps titles unchanged when identifiers are missing or blank", () => {
+    expect(buildDocumentTitle([{ label: "First task prompt" }], "Anachronist Wiki")).toBe(
+      "First task prompt • Anachronist Wiki • Pilibala",
+    );
+    expect(buildDocumentTitle([{ label: "First task prompt", identifier: "   " }])).toBe(
+      "First task prompt • Pilibala",
+    );
+  });
+
+  it("does not repeat an identifier that is already the label", () => {
+    expect(buildDocumentTitle([{ label: "PAP-1204", identifier: "PAP-1204" }])).toBe(
+      "PAP-1204 • Pilibala",
+    );
+    expect(buildDocumentTitle([{ label: "PAP-1204", identifier: "  PAP-1204  " }])).toBe(
+      "PAP-1204 • Pilibala",
+    );
+  });
+
   it("omits blank company names from page titles", () => {
     expect(buildDocumentTitle([{ label: "Inbox" }], "  ")).toBe("Inbox • Pilibala");
     expect(buildDocumentTitle([], null)).toBe("Pilibala");
+  });
+
+  it("updates the document title when tasks and identifiers change", () => {
+    let updateBreadcrumbs: ReturnType<typeof useBreadcrumbs>["setBreadcrumbs"] | null = null;
+
+    function TestConsumer() {
+      updateBreadcrumbs = useBreadcrumbs().setBreadcrumbs;
+      return null;
+    }
+
+    act(() => {
+      root.render(
+        <BreadcrumbProvider companyName="Anachronist Wiki">
+          <TestConsumer />
+        </BreadcrumbProvider>,
+      );
+    });
+    expect(document.title).toBe("Anachronist Wiki • Pilibala");
+
+    act(() => {
+      updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1204" }]);
+    });
+    expect(document.title).toBe("PAP-1204 — First task prompt • Anachronist Wiki • Pilibala");
+
+    act(() => {
+      updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1205" }]);
+    });
+    expect(document.title).toBe("PAP-1205 — First task prompt • Anachronist Wiki • Pilibala");
+
+    act(() => {
+      updateBreadcrumbs?.([{ label: "Second task prompt", identifier: "PAP-1206" }]);
+    });
+    expect(document.title).toBe("PAP-1206 — Second task prompt • Anachronist Wiki • Pilibala");
+
+    act(() => {
+      root.render(
+        <BreadcrumbProvider companyName="Another Company">
+          <TestConsumer />
+        </BreadcrumbProvider>,
+      );
+    });
+    expect(document.title).toBe("PAP-1206 — Second task prompt • Another Company • Pilibala");
+
+    act(() => {
+      updateBreadcrumbs?.([]);
+    });
+    expect(document.title).toBe("Another Company • Pilibala");
   });
 });

@@ -255,6 +255,7 @@ describe("resolveExecutionRunAdapterConfig", () => {
           PILIBALA_API_KEY: { type: "secret_ref", secretId: "secret-api-key", version: "latest" },
           PILIBALA_CLOUD_PROVIDER_TOKEN_AGENT: "agent-cloud",
           PILIBALA_RUNNER_PREPARED_HARNESS_HOME: "/agent/claude",
+          PILIBALA_ACPX_AUTH_JSON_FILE: "/agent/auth.json",
           AGENT_ONLY: "agent-only",
         },
       },

@@ -1,5 +1,5 @@
-// Generated from acpx-profiles.json and cursor-distributions.json. Do not edit.
-pub(crate) const QUALIFIED_ACPX_VERSION: &str = "0.13.1";
+// Generated from acpx-profiles.json, cursor-distributions.json and antigravity-distributions.json. Do not edit.
+pub(crate) const QUALIFIED_ACPX_VERSION: &str = "0.22.0";
 pub(crate) const ACPX_DRIVER_KIND: &str = "acpx_runtime";
 
 #[derive(Debug)]
@@ -25,17 +25,38 @@ pub(crate) fn kimi_native_closure(platform: &str, architecture: &str) -> Option<
     }
 }
 
+pub(crate) fn antigravity_native_closure(
+    platform: &str,
+    architecture: &str,
+) -> Option<&'static str> {
+    match (platform, architecture) {
+        ("darwin", "arm64") => {
+            Some("83d5143264b2f6e944eae9dda9dbdb489e2a7805b2c5246990bf4756e0f6502c")
+        }
+        ("darwin", "x64") => {
+            Some("4d9bca68a74eefbea4aa2545eb50b36afbd5c5b81d9f1278388611f89ec0a0ca")
+        }
+        ("linux", "x64") => {
+            Some("8af424d013ce999900951e707888199ad63f4681ef8c5a5cd4ccae43ba60bfe6")
+        }
+        ("linux", "arm64") => {
+            Some("abbc84893dde911e12878bb611f9e068796686259efcaf9a2bd2e312a4626c8e")
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
     Some(match agent {
         "antigravity" => AcpxReleaseProfile {
-            agent_server_package: "native:antigravity-acp",
-            agent_server_version: "1.4.3",
-            agent_runtime_package: Some("native:antigravity-localharness"),
-            agent_runtime_version: Some("1.4.3"),
+            agent_server_package: "native:antigravity-cli",
+            agent_server_version: "1.5.19",
+            agent_runtime_package: None,
+            agent_runtime_version: None,
             command_digest:
-                "sha256:988eaf3acfe8d2bee5a5442a1c3e008c0c06d4712526e55f0ac89913c22104eb",
+                "sha256:7dd51fb0646187701141c5e1a2ddd6296518e5799117e59b5ad2227e64e8394d",
             requires_provider_policy: true,
-            qualification_pending: true,
+            qualification_pending: false,
         },
         "grok" => AcpxReleaseProfile {
             agent_server_package: "builtin:grok-acp",
@@ -43,7 +64,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: Some("native:grok"),
             agent_runtime_version: Some("1.0.13"),
             command_digest:
-                "sha256:55d8b55cd4959933ef3f8c2ad227c1c3ebaabda4a8f2fd921e687046fd015a6f",
+                "sha256:f0b698395a3704ed2ffaf84ea19bdb20c36c8a0a70b7c629c7b6ffe144e59e55",
             requires_provider_policy: false,
             qualification_pending: false,
         },
@@ -51,9 +72,9 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_server_package: "pi-acp",
             agent_server_version: "0.0.33",
             agent_runtime_package: Some("@earendil-works/pi-coding-agent"),
-            agent_runtime_version: Some("1.0.0"),
+            agent_runtime_version: Some("1.7.0"),
             command_digest:
-                "sha256:789d035dee19302a494e4d3ad36f59c4691d004a255e9ac99fb4bca7e9e2789b",
+                "sha256:7ae4ee8a0428c609c529c731aff30ca51c77d4ec2f4f02629a4dfb14ee77aaab",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -63,7 +84,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:f4fd9aa154e07af07c389b41da0a42797ad3c3b19ccd0b14492a33b57a993cfc",
+                "sha256:c2e39f931fdb89eb226ddee17bdcd16ad14c80fe4d311a41df89f2947d72103d",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -73,7 +94,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:6d342295a740b5955185ab9c1f0fff5e8d7d3fffe78ae301e31b9b5f9bbff5f6",
+                "sha256:4ec9c9d399e0f97d3addd9ac3333a69588a8103d5e534e206c02604432d89f9b",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -81,7 +102,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_server_package: "@agentclientprotocol/claude-agent-acp",
             agent_server_version: "0.73.0",
             agent_runtime_package: Some("@anthropic-ai/claude-agent-sdk"),
-            agent_runtime_version: Some("0.3.286"),
+            agent_runtime_version: Some("0.3.328"),
             command_digest:
                 "sha256:9d73d1f0f121fb96cc8badb28c22d5bff02d8582eb2e40360a81c189e1b9422a",
             requires_provider_policy: false,
@@ -91,7 +112,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_server_package: "@agentclientprotocol/codex-acp",
             agent_server_version: "1.6.2",
             agent_runtime_package: Some("@openai/codex"),
-            agent_runtime_version: Some("0.160.0"),
+            agent_runtime_version: Some("0.170.0"),
             command_digest:
                 "sha256:443491f4e814501a5dc47347e4510e84faeec9c9382e2d4e53bfe69386d5aabc",
             requires_provider_policy: false,
@@ -103,7 +124,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:3989972460350ceefea24ab99fc7e3d4defde041f3fdd4c78b904a2f98d1f215",
+                "sha256:6ee5fb7ac18c1361ac63effe9117d08ed129add8349756a140e73e0c86ba5da7",
             requires_provider_policy: true,
             qualification_pending: false,
         },

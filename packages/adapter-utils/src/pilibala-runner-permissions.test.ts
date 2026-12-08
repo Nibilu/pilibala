@@ -12,9 +12,11 @@ import {
 } from "./pilibala-runner-permissions.js";
 
 describe("Pilibala Runner permission defaults", () => {
-  it("exposes qualified Kimi Code with an explicit runtime credential", () => {
+  it("exposes qualified Kimi Code and Google Antigravity with explicit runtime credentials", () => {
     expect(PILIBALA_RUNNER_ACPX_PROFILES.find(profile => profile.value === "kimi"))
       .toMatchObject({ qualified: true, credentialEnvironment: ["KIMI_API_KEY"] });
+    expect(PILIBALA_RUNNER_ACPX_PROFILES.find(profile => profile.value === "antigravity"))
+      .toMatchObject({ qualified: true, credentialEnvironment: ["GEMINI_API_KEY"] });
   });
   it("marks Pi and Copilot qualified with their provider credential bindings", () => {
     expect(PILIBALA_RUNNER_ACPX_PROFILES.find(profile => profile.value === "pi"))

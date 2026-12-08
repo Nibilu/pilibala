@@ -1821,47 +1821,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pilibala-process-table"
-version = "0.0.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "pilibala-runner-core"
-version = "0.0.0"
-dependencies = [
- "aes-gcm",
- "aws-config",
- "aws-sdk-bedrockagentcore",
- "aws-sdk-s3",
- "aws-sdk-sts",
- "aws-smithy-types",
- "aws-types",
- "base64",
- "getrandom 0.3.4",
- "hmac 0.12.1",
- "jsonschema",
- "notify",
- "num-bigint",
- "num-traits",
- "pilibala-process-table",
- "reqwest",
- "rustix",
- "rustls",
- "rustls-native-certs",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "tokio",
- "toml_edit",
- "tungstenite",
- "uuid",
-]
-
-[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1898,6 +1857,48 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "pilibala-process-table"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "pilibala-runner-core"
+version = "0.0.0"
+dependencies = [
+ "aes-gcm",
+ "aws-config",
+ "aws-sdk-bedrockagentcore",
+ "aws-sdk-s3",
+ "aws-sdk-sts",
+ "aws-smithy-types",
+ "aws-types",
+ "base64",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "jsonschema",
+ "notify",
+ "num-bigint",
+ "num-traits",
+ "pilibala-process-table",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "time",
+ "tokio",
+ "toml_edit",
+ "tungstenite",
+ "uuid",
+]
 
 [[package]]
 name = "pin-project-lite"

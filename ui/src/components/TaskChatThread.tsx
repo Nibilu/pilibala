@@ -1,4 +1,4 @@
-import { imagePreparationReceiptIds } from "./task-chat/image-resources";
+import { preparationReceiptIds } from "./task-chat/image-resources";
 import type { ScrollingHistory } from "@/components/task-chat/TaskMessageScroller";
 import { TaskChatShimmerScope } from "@/components/task-chat/TaskChatShimmer";
 import { useRunnerSubmission } from "@/hooks/useRunnerSubmission";
@@ -482,14 +482,15 @@ function durableInputLabel(
   if (interaction.kind === "connection_intent")
     return interaction.title ?? "Connect service";
   if (
+    "target" in interaction.payload &&
     interaction.payload.target?.type === "issue_document" &&
     interaction.payload.target.key === "plan"
   ) {
     return interaction.title ?? "Review plan";
   }
-  if (interaction.payload.toolAction)
+  if ("toolAction" in interaction.payload && interaction.payload.toolAction)
     return interaction.title ?? "Approve tool action";
-  if (interaction.payload.secretProposal)
+  if ("secretProposal" in interaction.payload && interaction.payload.secretProposal)
     return interaction.title ?? "Review secret proposal";
   return interaction.title ?? "Confirmation";
 }
@@ -922,7 +923,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
   // prefers the accepted semantic result so runs such as DOT-20 recover their
   // real upstream response without a data migration.
   const imageReceipts = useMemo(
-    () => imagePreparationReceiptIds(comments, attachments, workProducts),
+    () => preparationReceiptIds(comments, attachments, workProducts),
     [comments, attachments, workProducts],
   );
   const projectedComments = useMemo(
@@ -2008,6 +2009,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
           turnMergeMetaById.set(turnId, {
             agentKey: meta?.agentId ?? "",
             agentName: meta?.agentName,
+            anchorCommentId: null,
             parts: [{ entries, durationMs, failed }],
           });
           settledTurns.push({
@@ -2224,6 +2226,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
         turnMergeMetaById.set(turnId, {
           agentKey: meta?.agentId ?? "",
           agentName: meta?.agentName,
+          anchorCommentId: null,
           parts: [
             { entries: segment.entries, durationMs: segmentDurationMs, failed },
           ],
@@ -2316,6 +2319,7 @@ export function TaskChatThread(props: TaskChatThreadProps) {
           turnMergeMetaById.set(turnId, {
             agentKey: liveRun.agentId ?? "",
             agentName: liveRun.agentName,
+            anchorCommentId: null,
             parts: [
               {
                 entries: segment.entries,

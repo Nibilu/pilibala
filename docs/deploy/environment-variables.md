@@ -19,15 +19,17 @@ All environment variables that Pilibala uses for server configuration.
 | `PILIBALA_DEPLOYMENT_MODE` | `local_trusted` | Runtime mode override |
 | `PILIBALA_DEPLOYMENT_EXPOSURE` | `private` | Exposure policy when deployment mode is `authenticated` |
 | `PILIBALA_API_URL` | (auto-derived) | Pilibala API base URL. When set externally (e.g., via Kubernetes ConfigMap, load balancer, or reverse proxy), the server preserves the value instead of deriving it from the listen host and port. Useful for deployments where the public-facing URL differs from the local bind address. |
-| `PILIBALA_CHAT_WEBHOOK_PUBLIC_URL` | (board public origin) | Optional HTTPS origin for native chat provider webhooks when ingress and the board use different hosts. Must have no credentials, path, query, or fragment; invalid configuration refuses startup. Used only for provider callback URLs, not board links, authentication, trusted hosts, or identity confirmation. |
+| `PILIBALA_CHAT_WEBHOOK_PUBLIC_URL` | (board public origin) | Optional HTTPS origin for native chat provider webhooks when ingress and the board use different hosts. Must have no credentials, path, query, or fragment; invalid configuration refuses startup. Used only for provider callback URLs, not board links, authentication, trusted hosts, or identity confirmation. In `authenticated` mode with `private` exposure, also add the ingress hostname to `PILIBALA_ALLOWED_HOSTNAMES`. Otherwise the private-hostname guard rejects provider callbacks with 403 before they reach the webhook route. The guard reads `X-Forwarded-Host` before `Host`, so a reverse proxy that rewrites `Host` but forwards the original `X-Forwarded-Host` still gets 403. |
 | `PILIBALA_RUNNER_PUBLIC_URL` | (unset) | Explicit `wss://` base URL used only when a remote `pilibala_runner` target dials Pilibala directly. Pilibala appends `/api/runner/v1/connect/<runId>`; the reverse proxy must forward WebSocket upgrades for that route. This value is never inferred from request headers. Daytona ignores it and uses provider ingress. |
 | `PILIBALA_RUNNER_CA_BUNDLE_PATH` | (unset) | Optional PEM CA bundle for direct runner WSS. Platform roots remain enabled. There is no insecure TLS bypass. |
-| `PILIBALA_RUNNER_REMOTE_BINARY_PATH` | (host build) | Host-local path to a `pilibala-runnerd` artifact built for the remote target OS and architecture. Required when Pilibala and the remote sandbox do not share a compatible platform; build metadata and the required transport mode are verified before launch. |
+| `PILIBALA_RUNNER_REMOTE_BINARY_PATH` | (host build) | Host-local path to a `pilibala-runnerd` artifact built for the remote target OS and architecture. Required when Pilibala and the remote sandbox do not share a compatible platform; build metadata and the required transport mode are verified before launch. When the sandbox image already has a `pilibala-runnerd` with the same SHA-256, Pilibala uses that copy and does not upload this file. |
 | `PILIBALA_RUNNER_REMOTE_CODEX_PATH` | (unset) | Optional host-local path to a Codex executable built for the remote target OS and architecture. For remote Codex-backed runners, Pilibala stages and verifies this executable beside `pilibala-runnerd`. |
-| `PILIBALA_RUNNER_REMOTE_CODEX_NPM_SPEC` | (unset) | Optional pinned npm package spec (for example, `@openai/codex@0.160.0`) installed inside each fresh remote lease when its Codex harness is not baked into the sandbox image. Mutually exclusive with `PILIBALA_RUNNER_REMOTE_CODEX_PATH`; Pilibala verifies the installed executable before starting `runnerd`. |
+| `PILIBALA_RUNNER_REMOTE_CODEX_NPM_SPEC` | (unset) | Optional pinned npm package spec (for example, `@openai/codex@0.170.0`) installed inside each fresh remote lease when its Codex harness is not baked into the sandbox image. Mutually exclusive with `PILIBALA_RUNNER_REMOTE_CODEX_PATH`; Pilibala verifies the installed executable before starting `runnerd`. |
 | `PILIBALA_RUNNER_REMOTE_PROVIDER_PACK_PATH` | `/opt/pilibala-runner/provider-pack` in Docker; otherwise unset | Host-local path to the immutable provider pack built by `pnpm --filter @pilibalaai/pilibala-runner build:provider-pack`. Stamped standard Docker images include the pack; downstream compositions and the `cloud` target inherit it. Unstamped local Docker builds skip pack generation. The pack includes its target-built Node 24.11+ runtime, locked production dependencies, OpenCode proxy/executable, and ACPX sidecar. Remote OpenCode and ACPX fail closed without it. A preinstalled pack is accepted only when its complete digested manifest matches this build-owned pack; otherwise Pilibala stages this pack into the sandbox. |
 | `PILIBALA_HIDDEN_SETTINGS` | (unset) | Comma-separated settings surfaces to hide from the UI and floor at the API, for operators hosting Pilibala for others (managed cloud, internal shared server). See [Hiding settings surfaces](#hiding-settings-surfaces). |
 | `PILIBALA_SETTING_DEFAULTS` | (unset) | JSON object replacing the schema default of selected instance settings, for hosting operators. See [Operator setting defaults](#operator-setting-defaults). |
+| `PILIBALA_DEBUG_WORK_SIGNALS` | (unset) | Diagnostic only. Comma-separated allowlist of work-signal topics, each optionally followed by `:N` (for example `stranded-assignments:10,run-dispatch`). For each listed topic the server writes JSON lines to stderr: every work signal (topic and hint), with the caller stack on one signal in N (default 20); remote and reconnect notifications; direct settled publishes; and the recovery queues' loads, checks and direct wakes (direct wakes always carry the caller stack). Logged values are internal ids only (company, issue, run), never secrets or user identifiers. Stack frames keep their raw file and line positions, so bundled builds map them offline with that build's source map. Each topic and event pair is capped at 10 lines per second; a `suppressed` line names the dropped event and its count. The value is read once at startup, so enabling or changing it requires a restart. Unset or empty disables it completely. |
+| `PILIBALA_MANAGED_CONFIG` | (unset) | Trusted deployment configuration for managed features, plugins and environments. See [Managed sandbox reconciliation](#managed-sandbox-reconciliation). |
 
 Daytona connectivity for `pilibala_runner` uses authenticated provider
 WebSocket ingress and follows the instance experimental setting
@@ -178,6 +180,78 @@ also hides the control and floors value-changing writes.
 Unknown field names are logged and ignored (mixed-version fleet safe).
 Malformed JSON or an invalid value for a known field refuses startup — policy
 configuration fails closed.
+
+### Managed sandbox reconciliation
+
+Managed-config sandbox declarations reconcile the instance's Pilibala-marked
+environment after its provider plugin becomes ready. Platform-owned stock can
+advance before the first company exists; company-scoped stock bindings are
+initialized when companies appear. This includes legacy marked rows that have
+no stock baseline. Ordinary self-hosted reconciliation continues to preserve
+operator modifications.
+
+The internal `platformFullyManaged` assertion is reserved for deployment callers
+that prevent operator edits. Other callers of `ensureManagedSandboxEnvironment`
+leave it unset. Platform reconciliation requires the row's existing
+`managedByPilibala` ownership marker even when company bindings exist: a
+tracking binding recorded for a skipped tenant-created row never authorizes
+adopting it. Archived rows require a matching stock binding that records both
+the archive status and Pilibala's archive token before automatic reactivation.
+A token on the environment row alone is insufficient. An operator save removes
+that token when reaffirming an archive. An archived row without a corroborating
+binding stays preserved for individual operator review, including when it was
+archived before the first company existed. Later tracking-only bindings do not
+authorize its reactivation.
+
+Re-running reconciliation with the desired declaration repairs stale managed
+stock in place and is idempotent. It preserves environment identity, tenant
+environment variables and unrelated metadata, and does not replace running
+provider leases. Existing workspaces can therefore receive a separately
+scheduled reconciliation rather than deleting their environments or leases.
+An unmarked environment holding the declared name remains untouched. A
+deliberately archived row remains archived; only Pilibala's own availability
+archive can reactivate automatically.
+
+Inspect the reconciliation's `action`, `stockStatus` and `updateAvailable`
+outcomes when verifying an update. Writing the desired configuration or seeing
+healthy HTTP responses alone does not prove that a database environment row
+converged. Entry failures and skipped stock updates are logged while startup
+continues degraded. Validate repeated empty-instance boots and the actual row
+in deployment qualification; do not turn a performance check into a startup gate.
+
+### Qualify a sandbox runtime before deployment
+
+The image includes `/app/server/dist/qualify-sandbox-runtime.js`. Deployment
+systems can run it without a database, network access or provider credentials:
+
+```sh
+node /app/server/dist/qualify-sandbox-runtime.js \
+  --manifest /opt/pilibala-runner/provider-pack/provider-pack.json \
+  --runner /app/packages/pilibala-runner/dist/bin/pilibala-runnerd < installed.json
+```
+
+The input has `installed` (`manifest`, hexadecimal `runnerSha256`, and `immutable`)
+and an optional nonempty `providers` list (`{ "kind": "opencode" }` or
+`{ "kind": "acpx", "agent": "claude" }`, for example). The deployment system
+chooses its provider list. Omit the list to check OpenCode and every packaged
+provider profile. The report records `allPackProviders: true` for that scope.
+Core contains no hosting-provider policy.
+
+The caller must collect the installed manifest and runner hash from the exact
+sandbox snapshot under qualification, verify its files against that manifest,
+and establish that the installation is protected against runtime writes before
+asserting `immutable: true`. This command does not make those remote observations
+itself. Its result is deployment evidence, not a signed grant or a replacement
+for file-integrity verification.
+
+The command uses the same compatibility check as task startup. Different pack
+hashes remain compatible when their interface contract and selected provider
+profiles agree. A different daemon binary, missing protected installation,
+changed contract, or changed provider profile refuses qualification. Exit code
+0 means compatible, 2 means incompatible, and 1 means invalid input or an
+unavailable qualification. The JSON result records the manifests, daemon hash
+and provider scope. Qualify the candidate before publishing or deploying it;
+a refusal should leave the current deployment serving.
 
 ## Secrets
 

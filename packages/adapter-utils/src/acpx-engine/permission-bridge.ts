@@ -70,7 +70,8 @@ function readOptions(request: AcpPermissionRequest): Array<{ kind: string }> {
 function mapChoiceToOutcome(choice: string, kinds: Set<string>): AcpPermissionDecision | null {
   // Only an outcome the provider actually offered may be selected; ACPX
   // resolves by kind, so an unoffered kind would mis-correlate the response.
-  if (kinds.has(choice)) return { outcome: choice as AcpPermissionDecision["outcome"] };
+  if (kinds.has(choice) && choice !== "selected")
+    return { outcome: choice as "allow_once" | "allow_always" | "reject_once" | "reject_always" | "cancel" };
   if (choice === "cancel") return { outcome: "cancel" };
   // Adapter-neutral board vocabulary fallback (gateway-lane parity), only
   // when the corresponding kind was offered.

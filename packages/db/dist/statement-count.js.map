@@ -1,0 +1,1 @@
+{"version":3,"file":"statement-count.js","sourceRoot":"","sources":["../src/statement-count.ts"],"names":[],"mappings":"AAEA,IAAI,UAAU,GAAG,CAAC,CAAC;AAEnB,MAAM,CAAC,MAAM,uBAAuB,GAAW;IAC7C,QAAQ;QACN,UAAU,IAAI,CAAC,CAAC;IAClB,CAAC;CACF,CAAC;AAEF,MAAM,UAAU,sBAAsB;IACpC,OAAO,UAAU,CAAC;AACpB,CAAC"}

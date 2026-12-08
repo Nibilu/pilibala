@@ -9,6 +9,7 @@ export {
   HERMES_CAPABILITY_REVISION_UNVERSIONED,
   type HermesCapabilityDiscoveryResult,
 } from "./capabilities.js";
+export { hasHermesGatewayTerminalStopProof } from "./terminal-failure.js";
 export { testEnvironment } from "./test.js";
 export { getConfigSchema } from "./config-schema.js";
 

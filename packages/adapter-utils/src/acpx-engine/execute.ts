@@ -1,3 +1,5 @@
+import { managedAiSessionFingerprintConfig } from "../managed-ai-runtime-env.js";
+import { createWorkspaceRestoreTeardown } from "../workspace-restore-teardown.js";
 import { isOpenRouterUrl, openRouterClaudeHeaders } from "@pilibalaai/shared/openrouter-attribution";
 import { prepareAcpxCodexObservabilityHome } from "../codex-observability-home.js";
 import { codexShellEnvironmentKeys } from "../codex-shell-environment.js";
@@ -22,12 +24,14 @@ import type {
   UsageSummary,
 } from "@pilibalaai/adapter-utils";
 import {
+  managedRemoteHomeEnvironment,
   adapterExecutionTargetSessionIdentity,
   describeAdapterExecutionTarget,
   adapterExecutionTargetDuplexObservabilityRecorder,
   adapterExecutionTargetEnablesSandboxDuplexBridge,
   formatAdapterExecutionTimeoutErrorMessage,
   formatAdapterExecutionTimeoutStartLogLine,
+  ensureAdapterExecutionTargetLocalWorkspace,
   prepareAdapterExecutionTargetRuntime,
   readAdapterExecutionTarget,
   resolveAdapterExecutionTargetTimeout,
@@ -53,9 +57,12 @@ import {
   formatSessionResumeRefusalFailure,
   formatTerminalSessionFailure,
   sanitizeTerminalSessionFailure,
+  typedSessionFailureClientCapabilities,
+  typedTerminalTurnResult,
   type AcpxTerminalSessionFailure,
   type AcpxTerminalSessionFailureDiagnostic,
 } from "./terminal-session-failure.js";
+import { assertNoHostAcpxAuthEnvironment, splitWindowsAgentCommand, stockAcpRuntimeOptions, type AcpxAgentSpawnHooks } from "./stock-runtime-options.js";
 export type { AcpxTerminalSessionFailure } from "./terminal-session-failure.js";
 import type { WorkspaceRestoreFailureCode, WorkspaceRestoreOutcome } from "../workspace-restore-merge.js";
 import type { WorkspaceRestoreDiagnostic } from "../workspace-restore-diagnostics.js";
@@ -71,7 +78,6 @@ import {
   asString,
   buildInvocationEnvForLogs,
   buildPilibalaEnv,
-  ensureAbsoluteDirectory,
   ensurePathInEnv,
   ensurePilibalaSkillSymlink,
   isForbiddenConfigEnvKey,
@@ -109,6 +115,7 @@ import {
   type AcpRuntimeStatus,
   type AcpRuntimeTurn,
   type AcpRuntimeTurnResult,
+  type AcpRuntimeTurnResultError,
   type AcpRuntimeUsageBreakdown,
   type AcpRuntimeUsageCost,
   type AcpSessionRecord,
@@ -166,7 +173,7 @@ import {
   type ChildStderrState,
   type RuntimeCacheEntry,
 } from "./run-site-host.js";
-import { createSandboxRunSite, type SandboxRunSite } from "./run-site-sandbox.js";
+import { createSandboxRunSite, type SandboxRunSite, type ManagedHomeRunRebind } from "./run-site-sandbox.js";
 import {
   createRuntimeSpanRunner,
   emitRunPhaseTiming,
@@ -216,12 +223,12 @@ function flushChildStderr(state: ChildStderrState) {
   state.pendingLiveLine = "";
 }
 
-type PilibalaAcpRuntimeOptions = AcpRuntimeOptions & {
+type PilibalaAcpRuntimeOptions = AcpRuntimeOptions & AcpxAgentSpawnHooks & {
   onAgentSpawn?: (meta: AcpxAgentProcessIdentity) => Promise<void>;
   // Return the current-run parent-context token. It is the `task.run` token
   // during startup and after the turn, and the `agent.turn` token during the
   // turn. A detached exec reads this getter to parent to the live run span. The
-  // real `createAcpRuntime` ignores this optional field.
+  // real runtime factory drops this field before creating the ACPX runtime.
   getRuntimeParentContext?: () => StartupSpanContext | undefined;
 };
 
@@ -242,6 +249,7 @@ type AcpxRuntimeFactory = (options: PilibalaAcpRuntimeOptions) => AcpRuntime;
  * in-sandbox staged workspace + home, which this cache reuses.
  */
 export interface StagedRuntimeCacheEntry {
+  rebindRun?: ManagedHomeRunRebind;
   observabilityCompatibilityKey?: string;
   stagedRuntime: PreparedAdapterExecutionTargetRuntime;
   /**
@@ -284,6 +292,7 @@ export interface AcpxEngineBillingIdentity {
   provider?: string | null;
   biller?: string | null;
   billingType?: AdapterBillingType | null;
+  preferRequestedModel?: boolean;
 }
 
 /**
@@ -354,6 +363,8 @@ export interface AcpxRemoteManagedHomeContext {
 }
 
 export interface AcpxRemoteManagedHomeResult {
+  /** Rebind a retained home's copyback destination before a compatible follow-up. */
+  rebindRun?: ManagedHomeRunRebind;
   stagedRuntime: PreparedAdapterExecutionTargetRuntime;
   /**
    * Per-run copy-back, invoked once on every teardown/exit path (mirrors the CLI
@@ -400,6 +411,9 @@ export interface AcpxEngineExecutorOptions {
     failure: AcpxTerminalSessionFailure,
     now: Date,
   ) => AcpxTerminalFailureClassification | null;
+  classifyOutputSafetyNotice?: (
+    event: Pick<Extract<AcpRuntimeEvent, { type: "text_delta" }>, "tag" | "text" | "messageId">,
+  ) => { eventType: string; title: string } | null;
   /**
    * The bound on how long the fail-fast seam waits for a cooperative
    * `turn.cancel()` after a latched terminal sandbox duplex-channel loss,
@@ -510,6 +524,7 @@ interface AcpxPreparedRuntime {
   // keeps the runtime warm. Null for local runs, the runner-less fallback, and
   // adapters with no disposable temp.
   remoteStagingDispose: (() => Promise<void>) | null;
+  remoteStagingOwner?: Pick<StagedRuntimeCacheEntry, "teardown" | "dispose" | "rebindRun">;
   // PR 3: for the remote runner-backed lane, the env keys the managed-home seam
   // mutated on this run (or the reused delta on a compatible resume), so the
   // executor can cache/refresh the staged-runtime entry after a clean turn.
@@ -580,12 +595,18 @@ export function buildSessionFingerprint(identity: SessionFingerprintIdentity): s
   return shortHash(sessionIdentity);
 }
 
+const SESSION_FILE_NAME_MAX_BYTES = 143;
+const LONGEST_SESSION_FILE_SUFFIX = ".stream.1024.ndjson";
+export const SESSION_KEY_MAX_ENCODED_LENGTH = SESSION_FILE_NAME_MAX_BYTES - LONGEST_SESSION_FILE_SUFFIX.length;
+
 /**
  * Build the session key from the fingerprint and the outer-key identity. The key
  * form is `pilibala:companyId:agentId:taskKey:fingerprint`.
  */
 export function buildSessionKey(identity: SessionKeyIdentity, fingerprint: string): string {
-  return `pilibala:${identity.companyId}:${identity.agentId}:${identity.taskKey}:${fingerprint}`;
+  const key = `pilibala:${identity.companyId}:${identity.agentId}:${identity.taskKey}:${fingerprint}`;
+  if (encodeURIComponent(key).length <= SESSION_KEY_MAX_ENCODED_LENGTH) return key;
+  return `pilibala:sha256:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 }
 
 // ACPX runs inside the long-lived Pilibala server process. A local child needs
@@ -1667,11 +1688,12 @@ function uniqueSorted(values: Array<string | null | undefined>): string[] {
 // denies every non-allowlisted tool and never reaches `canUseTool`), and we
 // widen the SDK's Read sandbox to include the Pilibala state dirs the agent
 // needs to talk to its own control plane.
-async function writePilibalaClaudeSettings(input: {
+async function preparePilibalaClaudeSettings(input: {
   cwd: string;
   stateDir: string;
   agentHome: string;
   companyId: string;
+  persist: boolean;
 }): Promise<PilibalaClaudeSettingsResult> {
   const filePath = path.join(input.cwd, ".claude", "settings.local.json");
   const instanceRoot = defaultPilibalaInstanceDir();
@@ -1727,7 +1749,7 @@ async function writePilibalaClaudeSettings(input: {
     defaultMode,
   };
   const next: Record<string, unknown> = { ...existing, permissions: nextPermissions };
-  await writeFileAtomically({
+  if (input.persist) await writeFileAtomically({
     target: filePath,
     contents: `${JSON.stringify(next, null, 2)}\n`,
     mode: 0o600,
@@ -1755,6 +1777,8 @@ async function writePilibalaClaudeSettings(input: {
 async function stageAcpRemoteRuntime(input: {
   runId: string;
   target: AdapterExecutionTarget;
+  privateRuntime?: boolean;
+  syncWorkspace?: boolean;
   adapterKey: string;
   workspaceLocalDir: string;
   // Pin the in-sandbox workspace dir so it provably equals the deterministic
@@ -1777,9 +1801,12 @@ async function stageAcpRemoteRuntime(input: {
 }): Promise<PreparedAdapterExecutionTargetRuntime> {
   await input.onLog(
     "stdout",
-    `[pilibala] Syncing workspace to ${describeAdapterExecutionTarget(input.target)}.\n`,
+    `[pilibala] Syncing ${input.syncWorkspace === false ? "runtime assets" : "workspace"} to ${describeAdapterExecutionTarget(input.target)}.\n`,
   );
   return await prepareAdapterExecutionTargetRuntime({
+    privateRuntime: input.privateRuntime,
+    retainRuntime: input.privateRuntime,
+    syncWorkspace: input.syncWorkspace,
     runId: input.runId,
     target: input.target,
     adapterKey: input.adapterKey,
@@ -1969,6 +1996,8 @@ async function buildRuntime(input: {
     executionTarget: input.ctx.executionTarget,
     legacyRemoteExecution: input.ctx.executionTransport?.remoteExecution,
   });
+  const sshWorkspaceInPlace = executionTarget?.kind === "remote" &&
+    executionTarget.transport === "ssh" && executionTarget.workspaceRealization?.mode === "in_place";
   const remoteExecutionIdentity = adapterExecutionTargetSessionIdentity(executionTarget);
   const effectiveExecutionCwd =
     remoteExecutionIdentity && typeof remoteExecutionIdentity.remoteCwd === "string"
@@ -1998,7 +2027,7 @@ async function buildRuntime(input: {
   // Step 1 — workspace.resolve: the workspace resolution/fallback chain closes
   // here on the awaited directory materialization.
   await measureStartupStep(input.ctx, nowMs, "workspace.resolve", () =>
-    ensureAbsoluteDirectory(cwd, { createIfMissing: true }),
+    ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd),
     stepMetrics,
   );
 
@@ -2034,6 +2063,7 @@ async function buildRuntime(input: {
   const timeoutSec = timeoutResolution.timeoutSec;
   const stateDir = path.resolve(asString(config.stateDir, "") || defaultStateDir(agent.companyId, agent.id));
   await fs.mkdir(stateDir, { recursive: true });
+  const hostSpawnCwd = sshWorkspaceInPlace ? stateDir : cwd;
 
   const envConfig = parseObject(config.env);
   const env: Record<string, string> = { ...buildPilibalaEnv(agent, input.ctx.agentIdentity), PILIBALA_RUN_ID: runId };
@@ -2234,7 +2264,7 @@ async function buildRuntime(input: {
     skillsIdentity = preparedSkills.identity;
     skillCommandNotes.push(...preparedSkills.commandNotes);
     claudeSkillsBundleDir = preparedSkills.bundleDir;
-    pilibalaClaudeSettings = await writePilibalaClaudeSettings({
+    pilibalaClaudeSettings = await preparePilibalaClaudeSettings({
       cwd,
       stateDir,
       // A run's writable AGENT_HOME moves, but the existing permission root
@@ -2243,8 +2273,9 @@ async function buildRuntime(input: {
       // still receives this run's actual AGENT_HOME.
       agentHome: asString(workspaceContext.agentHomeForPermissions, agentHome),
       companyId: agent.companyId,
+      persist: !sshWorkspaceInPlace,
     });
-    skillCommandNotes.push(
+    if (!sshWorkspaceInPlace) skillCommandNotes.push(
       `Wrote Pilibala-managed Claude settings to ${pilibalaClaudeSettings.filePath} (defaultMode=${pilibalaClaudeSettings.defaultMode}${
         pilibalaClaudeSettings.overrodeDontAsk ? "; overrode user dontAsk" : ""
       }, +${pilibalaClaudeSettings.additionalDirectories.length} read root(s), +${pilibalaClaudeSettings.allow.length} allow rule(s)).`,
@@ -2305,13 +2336,9 @@ async function buildRuntime(input: {
   });
   let agentCommand = configuredCommand || builtInCommand?.command || null;
   let agentCommandShell = configuredCommand || builtInCommand?.shellCommand || "";
-  // A runner-backed remote sandbox is the only lane that crosses the staging
-  // and serialized-launch-env seam. Runner-less ACP→CLI fallback, SSH, and
-  // local runs keep their historical host-provider compatibility behavior.
   const useRemoteProcessSession =
     executionTarget?.kind === "remote" &&
-    executionTarget.transport === "sandbox" &&
-    Boolean(executionTarget.runner) &&
+    (executionTarget.transport === "sandbox" ? Boolean(executionTarget.runner) : executionTarget.spec.useHostAuth === false && Boolean(config.managedAiConnection)) &&
     Boolean(agentCommandShell);
   if (acpxAgent === "gemini" && agentCommandShell) {
     const normalized = await normalizeGeminiAcpCommandShell(
@@ -2355,7 +2382,7 @@ async function buildRuntime(input: {
   // workspace / re-seeding the managed home. The stage call below pins its
   // `workspaceRemoteDir` to this same value, so the staged cwd can never
   // diverge from the cwd that fed the fingerprint.
-  const sessionCwd =
+  let sessionCwd =
     useRemoteProcessSession && executionTarget?.kind === "remote"
       ? executionTarget.remoteCwd
       : acpxAgent === "gemini" && !executionTargetIsRemote
@@ -2372,7 +2399,7 @@ async function buildRuntime(input: {
   // session — the same contract that keeps the run token out of the hash.
   // `applySessionConfigOptions` still delivers the current model on every
   // launch, fresh or resumed.
-  const fingerprintIdentity: SessionFingerprintIdentity = {
+  let fingerprintIdentity: SessionFingerprintIdentity = {
     ...(input.ctx.agentIdentity ? { agentIdentityKeyId: input.ctx.agentIdentity.keyId } : {}),
     acpxAgent,
     agentCommand: agentCommand ?? acpxAgent,
@@ -2408,7 +2435,6 @@ async function buildRuntime(input: {
     // that sources the latest env. secretManifestHash alone misses plain-value
     // edits and same-version secret rotations. Per-wake runtime vars never enter
     // resolvedAdapterEnv, so they don't churn the fingerprint every heartbeat.
-    adapterEnvHash: shortHash(resolvedAdapterEnv),
     // PILIBALA_API_KEY is a run-scoped credential injected by the harness, not
     // adapter configuration. It must NOT enter the session fingerprint: the
     // token rotates every run, so hashing it would orphan the resumable session
@@ -2418,11 +2444,36 @@ async function buildRuntime(input: {
     // host warm-handle save while a run-scoped key is live, so every run gets a
     // freshly spawned agent process carrying only its own token, while the
     // session record (conversation) resumes via acpx. Never put the credential
-    // itself in the fingerprint or logs.
+    // itself in the fingerprint or logs. (The managed-SSH branch below keeps
+    // the account's stable session identity; credential homes stay launch-env
+    // only — upstream managedAiSessionFingerprintConfig, fork API_KEY rule.)
+    adapterEnvHash: shortHash(
+      useRemoteProcessSession && executionTarget?.kind === "remote" && executionTarget.transport === "ssh"
+        ? managedAiSessionFingerprintConfig(
+          { env: resolvedAdapterEnv, managedAiConnection: config.managedAiConnection },
+          asString(resolvedAdapterEnv.HOME, "") || undefined,
+        )
+        : resolvedAdapterEnv,
+    ),
     ...(process.env.PILIBALA_PROBE_FALLBACK ? {} : {}),
   };
-  const fingerprint = buildSessionFingerprint(fingerprintIdentity);
+  if (useRemoteProcessSession && executionTarget?.kind === "remote" && executionTarget.transport === "ssh" && config.managedAiConnection && env.HOME) {
+    const managedHome = path.resolve(env.HOME);
+    const skills = Object.fromEntries(Object.entries(skillsIdentity).map(([key, value]) => [key,
+      typeof value === "string" && path.isAbsolute(value) && (value === managedHome || value.startsWith(managedHome + path.sep))
+        ? path.join("<managed-ai-home>", path.relative(managedHome, value)) : value,
+    ]));
+    fingerprintIdentity = { ...fingerprintIdentity, skillsIdentity: skills };
+  }
   const taskKey = asString(input.ctx.runtime.taskKey, "") || wakeTaskId || workspaceId || "default";
+  const sshWorkspaceRunId = useRemoteProcessSession && executionTarget?.kind === "remote" && executionTarget.transport === "ssh"
+    ? shortHash({ companyId: agent.companyId, agentId: agent.id, taskKey, fingerprintIdentity })
+    : null;
+  if (sshWorkspaceRunId && executionTarget?.kind === "remote" && executionTarget.workspaceRealization?.mode !== "in_place") {
+    sessionCwd = path.posix.join(executionTarget.remoteCwd, ".pilibala-runtime", "runs", sshWorkspaceRunId, "workspace");
+    fingerprintIdentity = { ...fingerprintIdentity, cwd: sessionCwd };
+  }
+  const fingerprint = buildSessionFingerprint(fingerprintIdentity);
   // Company, agent, and task identity for the outer session key. These parts
   // stay out of the fingerprint hash.
   const keyIdentity: SessionKeyIdentity = {
@@ -2480,6 +2531,7 @@ async function buildRuntime(input: {
   let stagedRuntime: PreparedAdapterExecutionTargetRuntime | null = null;
   let remoteManagedHomeTeardown: (() => Promise<WorkspaceRestoreOutcome>) | null = null;
   let remoteStagingDispose: (() => Promise<void>) | null = null;
+  let remoteStagingOwner: Pick<StagedRuntimeCacheEntry, "teardown" | "dispose" | "rebindRun"> | undefined;
   let remoteStagingEnvDelta: Record<string, string> | null = null;
   let sessionStagingLeaseRelease: (() => void) | null = null;
   // The sandbox run site owns the sandbox lane's staging, the per-session
@@ -2498,28 +2550,34 @@ async function buildRuntime(input: {
       now: nowMs,
       idleMs: input.stagedIdleMs,
       sessionCwd,
-      spawnCwd: cwd,
+      spawnCwd: hostSpawnCwd,
       target: remoteTarget,
       env,
+      managedHomeRunBinding: { env: { ...env }, onLog: input.ctx.onLog },
       isCompatibleResume,
       observabilityCompatibilityKey: input.ctx.observability?.compatibilityKey,
-      stage: (assets) =>
-        stageAcpRemoteRuntime({
-          runId,
+      stage: async (assets) => {
+        const staged = await stageAcpRemoteRuntime({
+          runId: sshWorkspaceRunId ?? runId,
+          privateRuntime: remoteTarget.transport === "ssh",
+          syncWorkspace: remoteTarget.transport === "ssh" ? remoteTarget.workspaceRealization?.mode !== "in_place" : undefined,
           target: remoteTarget,
           adapterKey: input.engine.adapterType,
           workspaceLocalDir: cwd,
-          workspaceRemoteDir: sessionCwd,
+          workspaceRemoteDir: remoteTarget.transport === "ssh" ? remoteTarget.remoteCwd : sessionCwd,
           timeoutSec,
           assets,
           additionalSources,
           onLog: input.ctx.onLog,
           onRuntimeProgress: input.ctx.onRuntimeProgress,
           runtimeSpan: input.stageRuntimeSpan,
-        }),
-      seedManagedHome: input.deps.prepareRemoteManagedHome
+        });
+        if (remoteTarget.transport === "ssh" && config.managedAiConnection && staged.runtimeRootDir) Object.assign(env, managedRemoteHomeEnvironment(staged.runtimeRootDir));
+        return staged;
+      },
+      seedManagedHome: input.deps.prepareRemoteManagedHome || remoteTarget.transport === "ssh"
         ? async (stage) => {
-            const seeded = await input.deps.prepareRemoteManagedHome!({
+            const seeded: AcpxRemoteManagedHomeResult = input.deps.prepareRemoteManagedHome ? await input.deps.prepareRemoteManagedHome({
               acpxAgent,
               companyId: agent.companyId,
               runId,
@@ -2532,11 +2590,19 @@ async function buildRuntime(input: {
               onRuntimeProgress: input.ctx.onRuntimeProgress,
               skillsBundleDir: claudeSkillsBundleDir,
               stage,
-            });
+            }) : { stagedRuntime: await stage([]) };
             return {
               stagedRuntime: seeded.stagedRuntime,
-              teardown: seeded.teardown ?? null,
-              dispose: seeded.disposeStaged ?? null,
+              rebindRun: seeded.rebindRun,
+              teardown: seeded.teardown ?? (remoteTarget.transport === "ssh" ? createWorkspaceRestoreTeardown({
+                stagedRuntime: seeded.stagedRuntime, onLog: input.ctx.onLog,
+                startMessage: "[pilibala] Restoring SSH workspace and managed credentials.\n",
+                failurePrefix: "[pilibala] SSH workspace restore failed",
+              }) : null),
+              dispose: remoteTarget.transport === "ssh" ? async () => {
+                try { await seeded.disposeStaged?.(); }
+                finally { await seeded.stagedRuntime.disposeRuntime?.(); }
+              } : seeded.disposeStaged ?? null,
             };
           }
         : undefined,
@@ -2571,7 +2637,7 @@ async function buildRuntime(input: {
       startPilibalaBridge: (runtimeRootDir) =>
         startAdapterExecutionTargetPilibalaBridge({
           runId,
-          target: { ...remoteTarget, streamRunLogs: false },
+          target: remoteTarget.transport === "sandbox" ? { ...remoteTarget, streamRunLogs: false } : remoteTarget,
           runtimeRootDir,
           adapterKey: input.engine.adapterType,
           timeoutSec,
@@ -2589,7 +2655,7 @@ async function buildRuntime(input: {
           runtimeRootDir,
           adapterKey: input.engine.adapterType,
           command: "sh",
-          args: ["-lc", `exec ${agentCommandShell}`],
+          args: [remoteTarget.transport === "ssh" ? "-c" : "-lc", `exec ${agentCommandShell}`],
           cwd: sessionCwd,
           env: launchEnv,
           timeoutSec,
@@ -2611,6 +2677,8 @@ async function buildRuntime(input: {
         await Promise.allSettled([agentBridge?.stop(), controlBridge?.stop()]);
         if (remoteManagedHomeTeardown) {
           await remoteManagedHomeTeardown().catch(() => {});
+        } else if (remoteTarget.transport === "ssh") {
+          await stagedRuntime?.restoreWorkspace();
         }
       },
     });
@@ -2625,6 +2693,23 @@ async function buildRuntime(input: {
     stagedRuntime = placedStaged?.stagedRuntime ?? null;
     remoteManagedHomeTeardown = placedStaged?.teardown ?? null;
     remoteStagingDispose = placedStaged?.dispose ?? null;
+    remoteStagingOwner = { teardown: remoteManagedHomeTeardown, dispose: remoteStagingDispose, rebindRun: placedStaged?.rebindRun };
+    if (remoteTarget.transport === "ssh") {
+      const owner = remoteStagingOwner;
+      let copyBackComplete = false;
+      let disposeRequested = false;
+      remoteManagedHomeTeardown = async () => {
+        try { return await owner.teardown?.() ?? { ok: true }; }
+        finally {
+          copyBackComplete = true;
+          if (disposeRequested) await owner.dispose?.();
+        }
+      };
+      remoteStagingDispose = async () => {
+        disposeRequested = true;
+        if (copyBackComplete) await owner.dispose?.();
+      };
+    }
     remoteStagingEnvDelta = placedStaged?.envDelta ?? null;
     sessionStagingLeaseRelease = sandboxSite.stagingLeaseRelease;
   }
@@ -2749,11 +2834,16 @@ async function buildRuntime(input: {
   }
   // The relay runs on the host with the sanitized remote launch environment.
   // Its /usr/bin/env node shebang cannot rely on that environment's PATH.
-  const overrideCommand = processSessionBridge?.agentCommand
-    ? [process.execPath, processSessionBridge.agentCommand]
-      .map((part) => JSON.stringify(part.replaceAll("\\", "/"))).join(" ")
+  const relayArgv = processSessionBridge?.agentCommand
+    ? [process.execPath, processSessionBridge.agentCommand].map((part) => part.replaceAll("\\", "/"))
+    : null;
+  const overrideCommand = relayArgv
+    ? relayArgv.map((part) => JSON.stringify(part)).join(" ")
     : agentCommand;
-  const overrides = overrideCommand ? { [acpxAgent]: overrideCommand } : undefined;
+  // ACPX launches only argv arrays on Windows; keep POSIX command identities unchanged.
+  const overrides = overrideCommand
+    ? { [acpxAgent]: process.platform === "win32" ? relayArgv ?? splitWindowsAgentCommand(overrideCommand) : overrideCommand }
+    : undefined;
   const agentRegistry = createAgentRegistry({ overrides });
   const loggedEnv = buildInvocationEnvForLogs(env, {
     runtimeEnv,
@@ -2769,11 +2859,7 @@ async function buildRuntime(input: {
     // → the HOST cwd (`sessionCwd` resolves both). Every cwd-keyed session site
     // reads `prepared.cwd`, so binding it once here keeps them consistent.
     cwd: sessionCwd,
-    // Only the remote process-session lane needs the host proxy's `spawn()`
-    // `chdir` redirected off the in-sandbox `sessionCwd` and onto the host
-    // `cwd` (which is where the workspace was staged FROM, so it is host-valid).
-    // Every other lane leaves it `undefined` → acpx falls back to `cwd`.
-    hostSpawnCwd: useRemoteProcessSession ? cwd : undefined,
+    hostSpawnCwd: useRemoteProcessSession ? hostSpawnCwd : undefined,
     workspaceId,
     workspaceRepoUrl,
     workspaceRepoRef,
@@ -2796,6 +2882,7 @@ async function buildRuntime(input: {
     stagedRuntime,
     remoteManagedHomeTeardown,
     remoteStagingDispose,
+    ...(remoteStagingOwner ? { remoteStagingOwner } : {}),
     remoteStagingEnvDelta,
     sessionStagingLeaseRelease,
     remoteExecutionIdentity,
@@ -2881,10 +2968,15 @@ async function applySessionConfigOptions(input: {
     // (and poison the persisted session record with an empty config_options
     // list) on backends like hermes-acp that answer session/set_config_option
     // with an empty configOptions list instead of negotiating.
-    if (option.key === "model" && typeof input.runtime.setSessionModel === "function") {
-      await input.runtime.setSessionModel({
+    // Upstream 0.22 renamed the runtime-level session-model control to
+    // setModel({handle, model}) and kept the capability-aware negotiation
+    // (advertised config option vs legacy session/set_model vs
+    // RequestedModelUnsupportedError) inside it — the AMB-436 contract is that
+    // the fingerprint never busts when this fires on a resumed session.
+    if (option.key === "model" && typeof input.runtime.setModel === "function") {
+      await input.runtime.setModel({
         handle: input.handle,
-        modelId: option.value,
+        model: option.value,
       });
       await input.onLog(
         "stdout",
@@ -3606,6 +3698,71 @@ function resultErrorMessage(result: AcpRuntimeTurnResult): string | null {
   return result.error.message;
 }
 
+// A capacity / session-cap / usage-limit failure — e.g. "You've hit your
+// session limit · resets 11pm". It shares the `acpx_turn_failed` code with a
+// transport stall but must NOT be retried on a short backoff: the wall clears
+// on the provider's own schedule (#10344). The adapter classifiers move the
+// wording they recognise onto `provider_quota`; anything cap-like they do not
+// recognise is vetoed here so it can never be relabelled transient. The
+// "resets" alternative is anchored to a clock time so it cannot swallow a
+// "connection reset" transport stall below.
+const ACPX_CAPACITY_CAP_RE =
+  /(?:hit your (?:session|usage|weekly|daily|monthly|plan|account)\b|(?:session|usage|weekly|daily|monthly|plan|account|message|token|credit)\s+limit\b|usage limit|\bquota\b|at capacity|capacity limit|out of (?:credits?|usage)|resets?\s+(?:at\s+)?(?:\d|midnight|noon|tomorrow|today))/i;
+
+// The mid-stream transport-stall subclass of a failed ACPX turn: a transport
+// interruption that ended the turn with no terminal answer — the observed
+// "Response stalled mid-stream", an idle / PING-ack stall, or a connection
+// reset. It is very likely to succeed on a later attempt, which is exactly
+// what the server's bounded transient-retry ladder exists for.
+const ACPX_TRANSPORT_STALL_RE =
+  /(?:response[\s_-]?stalled|stalled[\s_-]?mid[\s_-]?stream|mid[\s_-]?stream[\s_-]?stall|(?:stream|response|turn)[\s_-]?stalled|stream[\s_-]?(?:stall|idle)|idle[\s_-]?timeout|no ping ack|stalled ping|transport[\s_-]?(?:stall|lost|closed|reset)|connection[\s_-]?reset|connection[\s_-]?closed?\b|econnreset|socket hang ?up|premature[\s_-]?(?:close|end)|unexpected end of (?:stream|json|data|input)|stream[\s_-]?(?:closed|ended)[\s_-]?(?:unexpectedly|prematurely)|\bgoaway\b)/i;
+
+// Terminal-session categories that already have their own recovery contract
+// (sign-in, quota/context/budget limits). A stall-ish word in their text must
+// not move them onto the transient-retry ladder.
+const NON_TRANSIENT_TERMINAL_CATEGORIES = new Set(["access", "limit"]);
+
+/**
+ * Engine-level fallback for a failed ACPX turn that neither the tool-definition
+ * classifier nor the adapter's `classifyTerminalSessionFailure` claimed.
+ *
+ * Tags only the mid-stream transport-stall subclass as `transient_upstream`,
+ * so the server's heartbeat bounded-retry ladder arms for it (#11257). The
+ * capacity/quota subclass and any `access` / `limit` terminal-session failure
+ * return `null` and keep today's behaviour byte-for-byte.
+ */
+export function classifyAcpxTurnFailureErrorFamily(
+  error: Pick<AcpRuntimeTurnResultError, "message" | "code" | "detailCode">,
+  terminalSessionFailure?: Pick<AcpxTerminalSessionFailure, "category" | "title" | "details"> | null,
+): "transient_upstream" | null {
+  if (terminalSessionFailure && NON_TRANSIENT_TERMINAL_CATEGORIES.has(terminalSessionFailure.category)) {
+    return null;
+  }
+  const haystack = [
+    error.message,
+    error.code,
+    error.detailCode,
+    terminalSessionFailure?.title,
+    terminalSessionFailure?.details,
+  ]
+    .filter((part): part is string => typeof part === "string" && part.length > 0)
+    .join(" ");
+  if (!haystack) return null;
+  // Checked first so a cap message can never be relabelled, even if it also
+  // carries a stall-ish word.
+  if (ACPX_CAPACITY_CAP_RE.test(haystack)) return null;
+  if (ACPX_TRANSPORT_STALL_RE.test(haystack)) return "transient_upstream";
+  return null;
+}
+
+function classifyTransportStallFallback(
+  error: AcpRuntimeTurnResultError,
+  terminalSessionFailure: AcpxTerminalSessionFailure | null,
+): AcpxTerminalFailureClassification | null {
+  const errorFamily = classifyAcpxTurnFailureErrorFamily(error, terminalSessionFailure);
+  return errorFamily ? { errorFamily } : null;
+}
+
 function usageBreakdownsEqual(
   left: AcpRuntimeUsageBreakdown,
   right: AcpRuntimeUsageBreakdown,
@@ -4001,9 +4158,10 @@ function saveStagedRuntimeAfterCleanTurn(input: {
   input.handles.set(prepared.sessionKey, {
     observabilityCompatibilityKey: input.observabilityCompatibilityKey,
     stagedRuntime: prepared.stagedRuntime,
+    rebindRun: prepared.remoteStagingOwner?.rebindRun,
     envDelta: prepared.remoteStagingEnvDelta,
-    teardown: prepared.remoteManagedHomeTeardown,
-    dispose: prepared.remoteStagingDispose,
+    teardown: prepared.remoteStagingOwner?.teardown ?? prepared.remoteManagedHomeTeardown,
+    dispose: prepared.remoteStagingOwner?.dispose ?? prepared.remoteStagingDispose,
     lastUsedAt: input.now,
   });
 }
@@ -4336,7 +4494,12 @@ function openTurnSpan(
 }
 
 export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
-  const createRuntime = deps.createRuntime ?? createAcpRuntime;
+  const createRuntime = deps.createRuntime
+    ?? ((options: PilibalaAcpRuntimeOptions) => {
+      assertNoHostAcpxAuthEnvironment();
+      const { getRuntimeParentContext: _parentContext, ...acpx } = stockAcpRuntimeOptions(options);
+      return createAcpRuntime(acpx);
+    });
   const now = deps.now ?? (() => Date.now());
   const duplexLossCancelDeadlineMs = deps.duplexLossCancelDeadlineMs ?? ACPX_DUPLEX_LOSS_CANCEL_DEADLINE_MS;
   const stalledToolCheckIntervalMs = deps.stalledToolCheckIntervalMs ?? ACPX_STALLED_TOOL_CHECK_INTERVAL_MS;
@@ -4668,6 +4831,8 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       // `endSession` step can cancel a running turn before it closes the runtime
       // (the cancel-before-close order). The turn wrapper assigns it in `turnStart`.
       let activeTurn: AcpRuntimeTurn | null = null;
+      // Receives this turn's typed AIR failure, read from its prompt response `_meta`.
+      let activeTurnFailureHandler: (failure: AcpxTerminalSessionFailure) => void = () => {};
       let terminalFailureClassification: AcpxTerminalFailureClassification | null = null;
       let terminalSessionFailure: AcpxTerminalSessionFailureDiagnostic | null = null;
       // How the settlement `endSession` step must release the runtime for the path
@@ -4815,6 +4980,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // target mutable so a later agent respawn records identity on the current
         // heartbeat instead of the run that originally created the runtime.
         processIdentitySink.current = ctx.onSpawn;
+        processIdentitySink.launchEnvironment = prepared.env;
         // The process-session bridge starts its provider inside the sandbox.
         // ACPX observes only the host relay on that lane, so neither its spawn
         // callback nor a cached relay establishes physical provider reuse.
@@ -4830,6 +4996,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // Resume with this run's launch environment; keep it out of the saved
         // conversation record without mutating the live runtime's options.
         const runtimeStore = createEphemeralSessionEnvironmentStore(persistedRuntimeStore, prepared.env);
+        const launchSink = processIdentitySink;
         const runtimeOptions: PilibalaAcpRuntimeOptions = {
           cwd: prepared.cwd,
           // Host-only spawn cwd for the relay proxy on the remote process-session
@@ -4851,7 +5018,12 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           // The engine passes a complete, sanitized launch environment. ACPX
           // must not merge the Pilibala server's ambient environment back in
           // when it spawns the provider child.
-          inheritProcessEnv: false,
+          agentEnvironment: () => launchSink.launchEnvironment ?? {},
+          // ACPX enables Grok's API-key login only when the agent would inherit
+          // XAI_API_KEY; the server's own key must never qualify.
+          agentProcessEnvBlock: ["XAI_API_KEY"],
+          // ACP agents that support it report terminal failures as typed AIR metadata.
+          clientCapabilities: typedSessionFailureClientCapabilities(),
           // approve-all / deny-all: observe without deciding (mode resolver
           // owns the outcome, unchanged). approve-reads: bridge the escalated
           // request to the host's board approval gate (AMB-405) — inline
@@ -5678,7 +5850,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // Snapshot pre-turn usage so cumulative agent-reported cost can be
         // attributed to this run alone.
         preTurnStatus = await readRuntimeStatus(runtime, sessionHandle);
-        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, null);
+        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, null, { preferRequested: billingIdentity?.preferRequestedModel });
         // The prepare phase (prompt build + usage snapshot) finished; the turn
         // phase starts next.
         await emitPhase("prepare_turn", preparePhaseStart, "ok");
@@ -5694,6 +5866,15 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // After entering startTurn, a thrown error cannot prove the provider
         // received no work. Only failures before this boundary are free to settle.
         turnDispatchAttempted = true;
+        // Diagnostics are retained even when an adapter has no recovery
+        // classifier. Redact before bounding so partial secrets cannot leak.
+        activeTurnFailureHandler = (failure: AcpxTerminalSessionFailure) => {
+          terminalFailureClassification = classifyToolDefinitionFailure(failure)
+            ?? deps.classifyTerminalSessionFailure?.(failure, new Date(now())) ?? null;
+          terminalSessionFailure = sanitizeTerminalSessionFailure(
+            failure, prepared.env, ctx.authToken, parseObject(ctx.config.env),
+          );
+        };
         const turn = runtime.startTurn({
           handle: sessionHandle,
           text: runPrompt,
@@ -5701,16 +5882,6 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           requestId: ctx.runId,
           timeoutMs: startTimeoutMs,
           signal,
-          // The callback belongs to this turn, including when a runtime is reused.
-          // Diagnostics are retained even when an adapter has no recovery
-          // classifier. Redact before bounding so partial secrets cannot leak.
-          onTerminalSessionFailure: (failure: AcpxTerminalSessionFailure) => {
-            terminalFailureClassification = classifyToolDefinitionFailure(failure)
-              ?? deps.classifyTerminalSessionFailure?.(failure, new Date(now())) ?? null;
-            terminalSessionFailure = sanitizeTerminalSessionFailure(
-              failure, prepared.env, ctx.authToken, parseObject(ctx.config.env),
-            );
-          },
         });
         activeTurn = turn;
         // A latched sandbox duplex-channel loss otherwise has no way to reach
@@ -5869,6 +6040,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               }
             }
             if (event.type === "text_delta" && event.stream !== "thought") {
+              const notice = deps.classifyOutputSafetyNotice?.(event);
+              if (notice) {
+                await emitAcpxLog(ctx, { type: "acpx.safety_notice", eventType: notice.eventType, title: notice.title, summary: event.text });
+                continue;
+              }
               currentOutputChunk.push(event.text);
             } else if (event.type === "tool_call" && event.tag !== "tool_call_update") {
               // ACP makes tool-call status optional. The normalized event tag is
@@ -5911,7 +6087,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // `turn.result` settles only when the agent's provider process
         // returns or rejects; a latched loss that armed the deadline after
         // the event drain already ended must still bound this wait.
-        return await Promise.race([turn.result, lossDeadline.then(cancelDeadlineTerminal)]);
+        // The typed-failure handler belongs to this turn, including when a runtime is reused.
+        const onTerminalSessionFailure = activeTurnFailureHandler;
+        const result = turn.result.then((settled) => typedTerminalTurnResult(settled, onTerminalSessionFailure));
+        return await Promise.race([result, lossDeadline.then(cancelDeadlineTerminal)]);
       };
       const stepTurnFinalize = async (
         input: TurnFinalizeInput<AcpRuntimeTurnResult>,
@@ -5975,7 +6154,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         const turnSucceeded = terminal.status === "completed" && !timedOut && !channelLost;
         // Read usage before the settlement can discard runtime state.
         const postTurnStatus = await readRuntimeStatus(runtime, sessionHandle);
-        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, postTurnStatus);
+        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, postTurnStatus, { preferRequested: billingIdentity?.preferRequestedModel });
         const turnUsage = summarizeAcpxTurnUsage({
           preStatus: preTurnStatus,
           postStatus: postTurnStatus,
@@ -6076,9 +6255,12 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             "[pilibala] ACPX resumed session produced a silent refusal (stopReason=refusal, no output, no error); the agent likely fabricated a new session on resume. Clearing session params so the next run bootstraps fresh.\n",
           );
         }
-        const classifiedFailure = !timedOut && !channelLost && !toolStalled && terminal.status === "failed"
-          ? terminalFailureClassification
-          : null;
+        // Adapter-specific classification wins; the engine-level transport-stall
+        // fallback only labels a failure nothing else claimed.
+        const classifiedFailure: AcpxTerminalFailureClassification | null =
+          !timedOut && !channelLost && !toolStalled && terminal.status === "failed"
+            ? terminalFailureClassification ?? classifyTransportStallFallback(terminal.error, terminalSessionFailure)
+            : null;
         await emitAcpxLog(ctx, {
           type: turnSucceeded ? "acpx.result" : "acpx.error",
           summary: channelLost ? "duplex_channel_lost" : toolStalled ? "tool_stalled" : terminal.status,
@@ -6593,7 +6775,16 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           };
         },
       };
-      return await runAttempt(plan);
+      const result = await runAttempt(plan);
+      const previousSession = parseObject(ctx.runtime.sessionParams);
+      if (asString(previousSession.acpSessionId, "") && result.sessionParams?.configFingerprint
+        && (previousSession.configFingerprint !== result.sessionParams.configFingerprint
+          || previousSession.sessionKey !== result.sessionParams.sessionKey)) {
+        return { ...result, resultJson: { ...result.resultJson,
+          sessionReset: { code: "acpx_session_identity_changed", reason: "The agent configuration or execution identity changed." },
+        } };
+      }
+      return result;
     } finally {
       // Record the in-memory evidence synchronously, but never let diagnostic
       // persistence hold the staging lease or delay the completed run's return.

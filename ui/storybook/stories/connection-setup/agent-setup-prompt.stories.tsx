@@ -10,7 +10,7 @@ import { GitHubSetupPrompt } from "@/pages/apps/chat/GitHubSetupPrompt";
 import { McpConfigHelpDialog } from "@/pages/tools/McpConfigHelpDialog";
 import { AgentInstructions } from "@/components/routine-triggers/WebhookFields";
 import { IssueContinuationHandoff } from "@/components/IssueContinuationHandoff";
-import { webhookAgentInstructions } from "../../fixtures/routineTriggerWizard";
+import { webhookAgentInstructions } from "@/components/routine-triggers/webhook-instructions";
 import { storybookContinuationHandoff } from "../../fixtures/pilibalaData";
 
 const slackPrompt = buildSlackSetupPrompt(import.meta.env.VITE_PILIBALA_INSTANCE_URL ?? "");
@@ -163,7 +163,7 @@ export const AppPlacements: Story = {
           <McpConfigHelpDialog />
         </div>
       </section>
-      <AgentInstructions value={webhookAgentInstructions("github")} />
+      <AgentInstructions value={webhookAgentInstructions("github", "Verify a deployment", "https://acme.pilibala.example/api/routine-triggers/public/0123456789abcdef01234567/fire", "demo_webhook_key_for_storybook_only")} />
       <IssueContinuationHandoff document={storybookContinuationHandoff} />
     </div>
   ),

@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 const recoveryResultKeys = [
   "errorFamily", "workspaceValidation", "configurationIncomplete",
   "cancelledByActorType", "retryNotBefore", "transientRetryNotBefore",
-  "providerQuotaRetryNotBefore", "finalizationReasonCode",
+  "providerQuotaRetryNotBefore", "finalizationReasonCode", "providerFailure",
   // AMB-250: the shared acpx-engine stamps its turn-completion signal on
   // every adapter's acp lane into these keys. Recovery must be able to see
   // the completion signal on succeeded runs — without them the disposition

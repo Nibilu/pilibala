@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packageName": "@pilibalaai/skills-catalog",
   "packageVersion": "0.3.1",
-  "generatedAt": "2026-10-28T05:36:35.056Z",
+  "generatedAt": "2026-11-09T20:56:52.178Z",
   "skills": [
     {
       "id": "pilibalaai:bundled:docs:doc-maintenance",
@@ -1149,8 +1149,8 @@
         {
           "path": "SKILL.md",
           "kind": "skill",
-          "sizeBytes": 12386,
-          "sha256": "7454d504f2ccba86b7420d88bcc7949b69b6d9562cfe9cc5f743af69225966e5"
+          "sizeBytes": 12373,
+          "sha256": "e508528adc29b78ea47374df461f05f5ea2c97628427a6fe26edbd3d5a8eef54"
         },
         {
           "path": "examples/notion-mcp-research-gate.md",
@@ -1159,7 +1159,7 @@
           "sha256": "ae953a88a7151db4a2fe612aa710c4ef857509870caa43a8b178af6df565aa28"
         }
       ],
-      "contentHash": "sha256:8ed3b53ec6cde729f817c8a47c4e3bb3d1d481e84a2ea6b400f3fb9a46c83e4a"
+      "contentHash": "sha256:59be0a3aed017c368f22ef4855bd41be0787e7e410189d2d7d1f478f24916c1a"
     }
   ]
 }

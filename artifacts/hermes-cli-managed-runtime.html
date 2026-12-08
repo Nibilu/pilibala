@@ -38,7 +38,7 @@
 <h1>Hermes CLI 托管运行时：架构 · 数据流 · 交互时序</h1>
 <div class="meta">
   任务：<b>AMB-297/299</b>（Agent 模型选择与参数传递统一）· 开发基线 <code>feat/amb-273-unified-entry @ 9272c25634</code><br>
-  上游对照：<code>paperclipai/paperclip @ master (d14a3b88b1)</code> · 本地运行时：hermes-agent <code>v0.22.4+6.g9b9c291</code>
+  上游对照：<code>pilibalaai/pilibala @ master (d14a3b88b1)</code> · 本地运行时：hermes-agent <code>v0.22.4+6.g9b9c291</code>
 </div>
 
 <div class="callout warn">
@@ -48,7 +48,7 @@
 <h2>1. 模块架构</h2>
 <div class="mermaid">
 graph TB
-  subgraph Server["paperclip server (heartbeat 运行路径)"]
+  subgraph Server["pilibala server (heartbeat 运行路径)"]
     HB["heartbeat.ts<br/>run 执行编排<br/>:2567 binding 决策<br/>:3848 run 结束 cleanup"]
     ACRT["ai-connection-runtime.ts<br/>prepareManagedAiRuntime<br/>· 连接/凭据选择<br/>· home 生命周期<br/>· env 投影"]
     APR["ai-provider-routing.ts<br/>managedProviderRouting<br/>· 协议投影 (openai/anthropic/gemini)<br/>· hermesConfig / codexConfig<br/>· opencode effort variants"]
@@ -153,7 +153,7 @@ sequenceDiagram
 
 <div class="panel">
 <h3>Q1：上游没有持久化+预修复，如何让 hermes CLI 工作？</h3>
-<p>对照 <code>paperclipai/paperclip @ master</code>（d14a3b88b1）逐字节核对：<code>managedAiHomeEnvironment</code>（含 <code>HERMES_HOME=providerHome</code>）、<code>mkdtemp</code> 一次性 home、<code>AI_AUTH_ENV_KEYS</code> 清空列表 —— <b>与本地完全一致</b>（上游只是把该函数重构到了 <code>adapter-utils/managed-ai-runtime-env.ts</code> 共享模块）。</p>
+<p>对照 <code>pilibalaai/pilibala @ master</code>（d14a3b88b1）逐字节核对：<code>managedAiHomeEnvironment</code>（含 <code>HERMES_HOME=providerHome</code>）、<code>mkdtemp</code> 一次性 home、<code>AI_AUTH_ENV_KEYS</code> 清空列表 —— <b>与本地完全一致</b>（上游只是把该函数重构到了 <code>adapter-utils/managed-ai-runtime-env.ts</code> 共享模块）。</p>
 <p><b>上游并没有解决这个组合</b>：hermes CLI lane + 托管连接是本地 AMB-273 线的新能力，上游主要走 ACP lane（长驻暖会话，自举一次后终身复用）。上游若踩到 CLI lane + 托管组合会遇到同样问题。</p>
 </div>
 

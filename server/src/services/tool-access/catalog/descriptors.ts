@@ -3,6 +3,7 @@ import { restConnectorFor } from "../../connectors/rest-registry.js";
 import { googleWorkspaceToolTarget } from "@pilibalaai/shared";
 import { BROWSER_USE_TOOLS } from "@pilibalaai/shared";
 import { isMemoryConnectorId } from "@pilibalaai/shared";
+import { readMcpAppToolUi, readMcpIcons, type McpAppToolUi, type McpIcon } from "@pilibalaai/shared";
 import { toolConnections } from "@pilibalaai/db";
 import type { ToolRiskLevel } from "@pilibalaai/shared";
 import { GOOGLE_WORKSPACE_CONNECTOR_PROFILES, type GoogleWorkspaceConnectorProfileId } from "@pilibalaai/shared";
@@ -17,9 +18,15 @@ function asRecord(value: unknown): Record<string, unknown> {
 export type McpToolDescriptor = {
   name: string;
   title?: string | null;
+  /** Raw upstream title before Pilibala substitutes a local display title; in-memory only. */
+  upstreamTitle?: string | null;
   description?: string | null;
   inputSchema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
+  /** MCP Apps view declaration from the tool's `_meta.ui`. */
+  ui?: McpAppToolUi | null;
+  /** Sanitized provider icons (SEP-973). Display only: not part of the version hash. */
+  icons?: McpIcon[] | null;
 };
 
 export function normalizeToolDescriptor(tool: unknown): McpToolDescriptor | null {
@@ -33,6 +40,8 @@ export function normalizeToolDescriptor(tool: unknown): McpToolDescriptor | null
       typeof record.description === "string" ? record.description : null,
     inputSchema: asRecord(record.inputSchema ?? record.input_schema),
     annotations: asRecord(record.annotations),
+    ui: readMcpAppToolUi(record._meta),
+    icons: readMcpIcons(record.icons),
   };
 }
 

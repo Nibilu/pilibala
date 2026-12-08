@@ -51,4 +51,4 @@
 ## 7. 遗留缺口（不在本次范围，记录备查）
 
 - `fix(pi-local)`×5 / `feat(new-agent)`×5 等细分域尚未有独立计划文档（均以工单为锚，无跨工单机制）。
-- 2026-11-11 孤儿目录批量清理属运维操作，其规约记录在 agent skill（paperclip-instance-ops / workspace-cleanup-safety），repo 侧由 `doc/recoverable-disk-cleanup.md` 覆盖产品路径；两处不混写。
+- 2026-11-11 孤儿目录批量清理属运维操作，其规约记录在 agent skill（pilibala-instance-ops / workspace-cleanup-safety），repo 侧由 `doc/recoverable-disk-cleanup.md` 覆盖产品路径；两处不混写。

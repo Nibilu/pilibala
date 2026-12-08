@@ -68,7 +68,7 @@ AMB-431 实测：任务在多次换模型后续传时**每次都从头重新执�
    # 期望：it.each 维度列表中无 "model"；存在 mid-task model switch 行为测试
    ```
 3. **运行时回归口径**：合并后跑 `npx vitest run src/acpx-engine/`（adapter-utils 目录）；实机口径 = AMB-439 式双 run 实验（换模型 + 评论唤醒 → agent 复述上一 run 私有暗号 + 新模型自报）。
-4. **相关分歧文档**：本文档与 `doc/plans/2026-10-17-runtime-identity-broker-follow-up.md`（需求 8/验收标准 9-10）互为依据；运维层排错口径见 Hermes skill `paperclip-fork-development/references/acpx-session-continuity.md`。
+4. **相关分歧文档**：本文档与 `doc/plans/2026-10-17-runtime-identity-broker-follow-up.md`（需求 8/验收标准 9-10）互为依据；运维层排错口径见 Hermes skill `pilibala-fork-development/references/acpx-session-continuity.md`。
 
 ## 后续候选（未实施）
 

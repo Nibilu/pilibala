@@ -1530,7 +1530,7 @@ describe("IssuesList", () => {
         issues={[localIssue]}
         agents={[]}
         projects={[]}
-        viewStateKey="paperclip:test-issues"
+        viewStateKey="pilibala:test-issues"
         onSearchChange={onSearchChange}
         onUpdateIssue={() => undefined}
       />,

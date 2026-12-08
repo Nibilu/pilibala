@@ -3,6 +3,7 @@ import { and, eq, gt, like, sql } from "drizzle-orm";
 import { chatEndpoints, chatSlackManagerGrants, chatSlackRegistrations, companySecrets, toolOauthStates } from "@pilibalaai/db";
 import { SLACK_MANAGER_SCOPES, type SlackSetupOptions as SetupChoices } from "@pilibalaai/shared";
 import { conflict, forbidden } from "../../../../errors.js";
+import { isCloudManagedInstance } from "../../../cloud-instance.js";
 import { getCloudRuntimeIdentity } from "../../../cloud-runtime-identity.js";
 import { createPilibalaCloudConnector, pilibalaCloudConnectorConfigFromEnv, type SealedConnectorCredentials } from "../../../pilibala-cloud-connector.js";
 import { instanceSettingsService } from "../../../instance-settings.js";
@@ -19,12 +20,13 @@ export function createSlackManagerGrants(store: SlackRegistrationStore) {
   type Database = Parameters<typeof secretService>[0];
   function broker(): SlackManagerClient | null {
     if (options.managed) return options.managed.enabled ? options.managed.broker : null;
-    if (!getCloudRuntimeIdentity()) {
+    const isCloud = Boolean(getCloudRuntimeIdentity()) || isCloudManagedInstance();
+    if (!isCloud) {
       const development = developmentSlackManager(() => origin(options.publicOrigin()));
       if (development) return development;
     }
     // Open-source instances never contact a hosted service to discover this path.
-    if (!getCloudRuntimeIdentity() || process.env.PILIBALA_SLACK_MANAGED_SETUP_ENABLED !== "true") return null;
+    if (!isCloud || process.env.PILIBALA_SLACK_MANAGED_SETUP_ENABLED !== "true") return null;
     const config = pilibalaCloudConnectorConfigFromEnv();
     return config ? createPilibalaCloudConnector({ config }) : null;
   }

@@ -51,6 +51,8 @@ export const EXECUTION_PREPARATION_SPAN_ATTRS = {
   runId: "pilibala.task.run.run_id",
   fileCount: "pilibala.execution.fileCount",
   bytes: "pilibala.execution.bytes",
+  catalogEntryCount: "pilibala.execution.catalogEntryCount",
+  connectionCount: "pilibala.execution.connectionCount",
   repositoryCacheOutcome: "pilibala.execution.repositoryCache.outcome",
   repositoryCacheReferenceSupplied: "pilibala.execution.repositoryCache.reference_supplied",
 } as const;

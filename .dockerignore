@@ -9,6 +9,8 @@ data
 tmp
 *.log
 packages/pilibala-runner/dist
+packages/pilibala-runner/dist-*
+packages/pilibala-eval-kernel/dist
 packages/pilibala-runner/runner/target
 packages/pilibala-runner/devtools
 packages/pilibala-runner/docs
@@ -29,8 +31,9 @@ packages/pilibala-runner/**/*.test.ts
 packages/pilibala-runner/**/*.test.tsx
 packages/pilibala-runner/runner/crates/*/tests
 packages/pilibala-runner/scripts/*-smoke.mjs
-# The provider-pack builder imports this helper during image builds.
+# The provider-pack builder imports these helpers during image builds.
 !packages/pilibala-runner/scripts/kimi-provider-pack-smoke.mjs
+!packages/pilibala-runner/scripts/antigravity-provider-pack-smoke.mjs
 # Exceptions (last match wins): the image build re-runs the runner's
 # generated-file drift checks, so their committed outputs and inputs must
 # survive the slimming above. 2026-09-04: the *.md rule stripped the
@@ -46,6 +49,7 @@ packages/pilibala-runner/scripts/*-smoke.mjs
 !packages/pilibala-runner/src/**/*.test.tsx
 
 packages/grok-acp/bin
+tools/experimental
 
 # Images build their pinned Copilot assets instead of copying host binaries.
 /packages/pilibala-runner/provider-assets/

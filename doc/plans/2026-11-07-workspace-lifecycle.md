@@ -6,7 +6,7 @@ Date: 2026-11-07. Governing spec section:
 ## Context
 
 A one-off git worktree registered by an agent during AMB-93
-(`/home/amber/paperclip-amb93-hermes`) became the project "pilibala debug"
+(`/home/amber/pilibala-amb93-hermes`) became the project "pilibala debug"
 registry's only `project_workspaces` row. When the worktree directory was later
 removed, the registration row survived and, through
 `resolveProjectDefaultWorkspaceId` (no health check, no lifecycle concept),
@@ -135,7 +135,7 @@ Unit tests:
 4. GC: terminal transition removes the row and instance-root directories;
    retains rows referenced by other issues; leaves non-managed directories.
 
-Dev E2E (after deploy): register `/home/amber/paperclip` as a standing primary
+Dev E2E (after deploy): register `/home/amber/pilibala` as a standing primary
 workspace on the "pilibala debug" project, create a new task, verify it binds
 the healthy row and its first run carries no `Configured project workspace is
 unavailable` warning; trigger a resume-style run on AMB-190 and verify
@@ -147,7 +147,7 @@ continuity via its saved task workspace.
 - 2026-11-07: implemented (commit series on `clip_fork`).
   - Schema/migration: `project_workspaces.lifecycle` + `bound_issue_id` in
     `0357_keen_magneto.sql`; the migration also completes the stalled
-    `paperclip` → `pilibala` field-name rebrand (chat_identity_links column
+    `pilibala` → `pilibala` field-name rebrand (chat_identity_links column
     rename, brand enum VALUES with data UPDATEs for tool_connections /
     company_secrets / user_secret_definitions, brand defaults, heartbeat_runs
     context index rename). Registered in

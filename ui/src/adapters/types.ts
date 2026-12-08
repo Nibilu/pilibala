@@ -19,14 +19,13 @@ export interface TranscriptParserSource {
 export type AdapterConfigSection = "adapter" | "configuration" | "advanced" | "runPolicy" | "environment";
 
 export interface AdapterConfigFieldsProps {
+  onlyKeys?: string[];
+  hiddenKeys?: string[];
+
   /** Render only fields belonging to this shared form section. Omit for all fields. */
   section?: AdapterConfigSection;
   /** The shared local-adapter model picker is already rendered by the form. */
   hideModel?: boolean;
-  /** Render only these schema field keys, in schema order. Omit for all fields. */
-  onlyKeys?: string[];
-  /** Omit these schema fields while preserving all other adapter settings. */
-  hiddenKeys?: string[];
   companyId?: string;
   agentId?: string;
   mode: "create" | "edit";
@@ -55,6 +54,8 @@ export interface AdapterConfigFieldsProps {
    * so a stored path never flashes before the policy resolves.
    */
   managedSandboxOnly?: boolean;
+  /** Operator-supplied selection policy; absent leaves existing choices intact. */
+  availableHarnesses?: readonly string[];
   /** Show Dot for new selections only when its experimental prerequisites are enabled. */
   openAiDotEnabled?: boolean;
   /** Personal Muse is offered only with its own flag and the native Runner enabled. */

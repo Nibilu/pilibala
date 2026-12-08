@@ -1,0 +1,1 @@
+{"version":3,"file":"sse.d.ts","sourceRoot":"","sources":["../../src/sdk/sse.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAE,cAAc,EAAE,MAAM,sBAAsB,CAAC;AAoB3D,wBAAuB,mBAAmB,CACxC,IAAI,EAAE,cAAc,CAAC,UAAU,CAAC,EAChC,MAAM,CAAC,EAAE,WAAW,GACnB,cAAc,CAAC,cAAc,CAAC,CA2DhC"}

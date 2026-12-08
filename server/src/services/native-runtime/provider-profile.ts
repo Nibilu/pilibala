@@ -11,15 +11,23 @@ import {
   type PilibalaRunnerProvider,
 } from "@pilibalaai/adapter-utils";
 import {
+  codexCliVersionAtLeast,
   codexLocalReasoningEffortsForModel,
   isCodexLocalKnownModel,
+  minimumCodexCliVersionForModel,
 } from "@pilibalaai/adapter-codex-local";
 import {
   AGENTCORE_QUALIFIED_MODEL,
   CLAUDE_MANAGED_QUALIFIED_MODEL,
 } from "../provider-profile-qualification.js";
 import { resolveAcpxQualification, resolveAntigravityCandidateAdmission, resolveKimiCandidateAdmission, type AcpxQualificationCandidate } from "./acpx-qualification.js";
+import { antigravityReleasePending } from "./antigravity-release.js";
 import { compatibleCodexModel } from "./codex-model-fallback.js";
+import {
+  claudeCliVersionAtLeast,
+  claudeCodeVersionForAgentSdk,
+  minimumClaudeCliVersionForModel,
+} from "@pilibalaai/adapter-claude-local/server";
 import { parseNativeCursorCloudConfig, type NativeCursorCloudConfig } from "../../vendor/pilibala-runner/index.js";
 
 export const QUALIFIED_OPENCODE_RUNNER_VERSION = "1.18.34" as const;
@@ -36,11 +44,12 @@ export const DEFAULT_ACPX_RUNNER_MODELS = {
   copilot: null,
   pi: null,
   kimi: null,
+  antigravity: null,
 } as const;
 
 export type QualifiedPilibalaRunnerAcpxAgent =
   keyof typeof DEFAULT_ACPX_RUNNER_MODELS;
-type AdmittedPilibalaRunnerAcpxAgent = QualifiedPilibalaRunnerAcpxAgent | AcpxQualificationCandidate | "antigravity";
+type AdmittedPilibalaRunnerAcpxAgent = QualifiedPilibalaRunnerAcpxAgent | AcpxQualificationCandidate;
 
 export type PilibalaRunnerProviderProfile =
   | { provider: "cursor_cloud"; backend: "cursor_cloud_api"; model: string }
@@ -153,6 +162,7 @@ export class PilibalaRunnerProviderProfileError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly detailReason?: string,
   ) {
     super(message);
     this.name = "PilibalaRunnerProviderProfileError";
@@ -207,10 +217,17 @@ export function resolvePilibalaRunnerCursorCloudConfig(config: Record<string, un
 /** Configuration can be saved before pairing; task admission requires a binding. */
 export function validatePilibalaRunnerDotConfig(config: Record<string, unknown>, requireBinding = true): string | null {
   const bindingId = optionalString(config.dotBindingId);
-  if ((requireBinding && !bindingId) || (bindingId && !/^[0-9a-f-]{36}$/i.test(bindingId))
-      || config.allowUnmeteredProvider !== true || (config.lifecycleMode && config.lifecycleMode !== "per_turn")
-      || optionalString(config.model)) {
-    throw new PilibalaRunnerProviderProfileError("pilibala_runner_dot_config_invalid", "Dot requires per-turn lifecycle and explicit externally billed, unmetered-provider acknowledgement. Pair a binding before assigning work.");
+  const invalidSettings =
+    Boolean(bindingId && !/^[0-9a-f-]{36}$/i.test(bindingId))
+    || config.allowUnmeteredProvider !== true
+    || Boolean(config.lifecycleMode && config.lifecycleMode !== "per_turn")
+    || Boolean(optionalString(config.model));
+  if (invalidSettings || (requireBinding && !bindingId)) {
+    throw new PilibalaRunnerProviderProfileError(
+      "pilibala_runner_dot_config_invalid",
+      "Dot requires per-turn lifecycle and explicit externally billed, unmetered-provider acknowledgement. Pair a binding before assigning work.",
+      invalidSettings ? "dot_config_invalid" : "dot_pairing_required",
+    );
   }
   return bindingId;
 }
@@ -448,7 +465,11 @@ export function claudeRunnerUnsupportedSettings(config: Record<string, unknown>)
  */
 export function resolvePilibalaRunnerProviderProfile(
   adapterConfig: unknown,
-  context: { companyId?: string } = {},
+  context: {
+    companyId?: string;
+    /** The execution target's platform, when known: a pending Antigravity grant must name it. */
+    candidateTarget?: { platform: string; architecture: string };
+  } = {},
 ): PilibalaRunnerProviderProfile {
   const config = asRecord(adapterConfig);
   const candidate = config.provider ?? "codex";
@@ -596,12 +617,17 @@ export function resolvePilibalaRunnerProviderProfile(
   if (acpxAgent === "copilot" && (!model || ["auto", "default"].includes(model.toLowerCase()))) {
     throw new PilibalaRunnerProviderProfileError("pilibala_runner_acpx_model_required", "GitHub Copilot requires an explicit model ID; there is no default model.");
   }
-  const pendingAcpxProfile = PILIBALA_RUNNER_ACPX_PROFILES.find(profile => profile.value === acpxAgent && !profile.qualified);
+  if (acpxAgent === "antigravity" && (!model || ["auto", "default"].includes(model.toLowerCase()))) {
+    throw new PilibalaRunnerProviderProfileError("pilibala_runner_acpx_model_required", "Google Antigravity requires an explicit model ID; there is no default model.");
+  }
+  const pendingAcpxProfile = acpxAgent === "antigravity"
+    ? (antigravityReleasePending() ? PILIBALA_RUNNER_ACPX_PROFILES.find(profile => profile.value === "antigravity") : undefined)
+    : PILIBALA_RUNNER_ACPX_PROFILES.find(profile => profile.value === acpxAgent && !profile.qualified);
   if (pendingAcpxProfile) {
     if (!model) throw new PilibalaRunnerProviderProfileError("pilibala_runner_acpx_model_required", `${pendingAcpxProfile.label} requires an explicit model ID; there is no default model.`);
     if (pendingAcpxProfile.value === "antigravity") {
       try {
-        if (resolveAntigravityCandidateAdmission({ companyId: context.companyId, model }, process.env)) {
+        if (resolveAntigravityCandidateAdmission({ companyId: context.companyId, model, target: context.candidateTarget }, process.env)) {
           return { provider: "acpx", backend: "acpx_runtime", model, acpxAgent: "antigravity" };
         }
       } catch {
@@ -630,10 +656,10 @@ export function resolvePilibalaRunnerProviderProfile(
     }
     throw new PilibalaRunnerProviderProfileError("pilibala_runner_acpx_agent_unavailable", `${pendingAcpxProfile.label} is awaiting native Runner acceptance. Its profile is not enabled for production runs.`);
   }
-  if ((acpxAgent === "cursor" || acpxAgent === "pi" || acpxAgent === "kimi") && !model) {
+  if ((acpxAgent === "cursor" || acpxAgent === "pi" || acpxAgent === "kimi" || acpxAgent === "antigravity") && !model) {
     throw new PilibalaRunnerProviderProfileError("pilibala_runner_acpx_model_required", "This ACPX agent requires an explicit model ID; there is no default model.");
   }
-  if (acpxAgent !== "claude" && acpxAgent !== "codex" && acpxAgent !== "grok" && acpxAgent !== "cursor" && acpxAgent !== "copilot" && acpxAgent !== "pi" && acpxAgent !== "kimi") {
+  if (acpxAgent !== "claude" && acpxAgent !== "codex" && acpxAgent !== "grok" && acpxAgent !== "cursor" && acpxAgent !== "copilot" && acpxAgent !== "pi" && acpxAgent !== "kimi" && acpxAgent !== "antigravity") {
     throw new PilibalaRunnerProviderProfileError(
       "pilibala_runner_acpx_agent_unavailable",
       "Pilibala Runner ACPX requires a qualified agent profile.",
@@ -642,13 +668,37 @@ export function resolvePilibalaRunnerProviderProfile(
   const selectedModel = acpxAgent === "grok" && model === "grok-build"
     ? DEFAULT_ACPX_RUNNER_MODELS.grok
     : model || DEFAULT_ACPX_RUNNER_MODELS[acpxAgent] || "";
+  let qualifiedProfile: ReturnType<typeof resolveQualifiedAcpxProfile>;
   try {
-    resolveQualifiedAcpxProfile(acpxAgent, selectedModel);
+    qualifiedProfile = resolveQualifiedAcpxProfile(acpxAgent, selectedModel);
   } catch (error) {
     throw new PilibalaRunnerProviderProfileError(
       "pilibala_runner_acpx_model_unqualified",
       error instanceof Error ? error.message : "Pilibala Runner ACPX requires an admitted model.",
     );
+  }
+  if (acpxAgent === "claude") {
+    // The provider pack runs the Claude Code its Agent SDK bundles; name the gap instead of
+    // letting an older CLI fail the turn with an opaque backend error.
+    const minimum = minimumClaudeCliVersionForModel(selectedModel);
+    const bundled = claudeCodeVersionForAgentSdk(qualifiedProfile.agentRuntimeVersion);
+    if (minimum && bundled && !claudeCliVersionAtLeast(bundled, minimum)) {
+      throw new PilibalaRunnerProviderProfileError(
+        "pilibala_runner_claude_cli_version_incompatible",
+        `${selectedModel} requires Claude Code ${minimum} or newer; this Pilibala Runner bundles Claude Code ${bundled}. Choose another model or use the legacy Claude runner until the Runner is updated.`,
+      );
+    }
+  }
+  if (acpxAgent === "codex") {
+    // ACPX Codex runs the qualified runtime pin, so the backend would reject a newer model.
+    const minimum = minimumCodexCliVersionForModel(selectedModel);
+    const bundled = qualifiedProfile.agentRuntimeVersion;
+    if (minimum && bundled && !codexCliVersionAtLeast(bundled, minimum)) {
+      throw new PilibalaRunnerProviderProfileError(
+        "pilibala_runner_codex_cli_version_incompatible",
+        `${selectedModel} requires Codex ${minimum} or newer; this Pilibala Runner bundles Codex ${bundled}. Choose another model or use the legacy Codex runner until the Runner is updated.`,
+      );
+    }
   }
   return {
     provider: "acpx",
@@ -656,6 +706,13 @@ export function resolvePilibalaRunnerProviderProfile(
     model: selectedModel,
     acpxAgent,
   };
+}
+
+export function supportsPilibalaRunnerPreconfiguredHome(adapterConfig: unknown, options: { companyId?: string } = {}): boolean {
+  const config = asRecord(adapterConfig);
+  const profile = resolvePilibalaRunnerProviderProfile(config, options);
+  return profile.provider === "codex" || (profile.provider === "acpx" && profile.acpxAgent === "claude"
+    && (config.acpxPermissionMode === undefined || config.acpxPermissionMode === "approve-all"));
 }
 
 /**
