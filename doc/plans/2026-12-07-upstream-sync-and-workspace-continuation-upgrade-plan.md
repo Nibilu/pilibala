@@ -177,3 +177,12 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
 1. squash 本分支 9,465 个提交中的中间态（含已清除的 node_modules 垃圾 blob）为单个 merge 结果再合入。
 2. 合入后：paperclip-dev 服务切换至新代码 + 真实业务请求复验（沿用本回执的冒烟配方）。
 3. storybook 的 fork 设计稿与 ui pending-port 小补丁（packages/adapters/pi-local 1 个）按需决定去留。
+
+## 合入与 dev 切换回执（2026-12-08）
+- A 方案执行：`git merge --squash sync/upstream-2026-12` → clip_fork 单提交 `79b097e9bc`（工作树与验证树一致，主仓无 node_modules 垃圾 blob）；sync 分支保留作本地档案。
+- dev 切换：pnpm install + shared/db/adapter-utils 重建 + acpx profiles digest 重签（`c370c0b417`）→ `systemctl --user restart paperclip-dev`。
+- 迁移：dev 库 449→**525**（预期 76 个新迁移全数应用；446 个按内容 hash 跳过，含改名 0521-0523=原 fork 0445-0447）；对象冲突预检=无。
+- 真实请求验证：/api/health 200；GET /api/issues/92f1fc48（最新 issue）200 返回真实数据。
+- 运行期发现并修复 6 个合并接缝回归（均为「fork 保留调用点 + 上游重构导出」类）：listExternalReviewWaits / agentAdapterType 解构 / classifyIssueReviewPaths / issueThreadInteractionAttentionAgentAllowed / registry listModels() 参数 / ai-connection-runtime 重复 managedAiHomeEnvironment（fork XDG_RUNTIME_DIR socket anchor 以 wrapper 保留）/ agents.ts 重复 import。
+- 已知非回归失败：2 个 heartbeat run setup_failed = ①AMB-154 归档工作区复用（未修复的已知缺口，T3 范畴）②私有项目 actor 无权限（业务数据状态）。
+- 注意：TS7(native) 项目模式 tsc 在本机被 OOM 杀（rc=-9 静默）→ 此前「server tsc 0」结论对该包不可信；合并接缝靠运行期验证兜底，遗留风险=低频路径的同类缺 import。
