@@ -476,7 +476,7 @@ function projectExecutionBlocker(input: {
   const {
     action, restoreHold, conversation, run, runId, withoutWorkspace, workspaceRepairRequired,
     workspaceRecoveryState, canReconstructWorkspace, reconstructionPending, savedMessageCount,
-    eligibleContinuation, recoveredFailure, canRetry, chatBinding, heldRefusal,
+    eligibleContinuation, recoveredFailure, canRetry, chatBinding, heldRefusal, agentAdapterType,
   } = input;
   const cancellation = run ? readRunCancellation(run.resultJson) : null;
   // Fork blocker contract: a deliberate human stop (board stop, or a comment
