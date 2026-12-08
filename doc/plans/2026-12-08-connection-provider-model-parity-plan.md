@@ -1,0 +1,51 @@
+# 实施方案: Connection / Provider / Model 语义对齐（merge 前为基准）
+
+- 日期: 2026-12-08；PRD: `docs/design/connection-provider-model-parity-prd.md`（语义权威来源）
+- 关联: AMB-450（render 契约重定位，本计划的 T5 落点）、AMB-318（T6 独立立项）、AMB-431/AMB-326（裁决来源）
+- 执行纪律: 按 rebrand-playbook —— 任务按依赖序执行，每个任务先写验证目标，完成后在 §receipts 追加回执；不在未提交状态下开工
+
+## 任务分解（依赖序）
+
+### T1 恢复 harness 本地→本地切换的 stale-provider 清除（R1，最小单元）
+- 文件: `ui/src/components/AgentConfigForm.tsx` 切换 handler 尾分支（~L2200）
+- 改动: `: {}` → `: { provider: undefined }`（覆盖顺序保持: external/dedicatedAcpx/pilibala_runner 分支在前，本地→本地为兜底尾分支）
+- 验证: A1 —— jsdom 用例：pi→hermes→pi 切换后提交 payload 无旧 provider；跑 ProviderModelLinkageSelect/AiConnectionField 套件防回退
+- 风险: save 路径本就剥离 undefined（merge 前注释已确认），无持久化副作用
+
+### T2 hermes 绑定 onChange 的 provider 清除（R2）
+- 文件: 同上，`<AiConnectionField onChange>`（~L2216）
+- 改动: onChange 内对 `adapterType === "hermes_local"` 追加 `mark("adapterConfig", "provider", undefined)`（对齐 pre-merge onBindingChange 语义；onBindingClear 对应"清空绑定"路径——AiConnectionField 清除绑定也走 onChange(binding=null/undefined)，需读组件确认清除回调形态后同处理）
+- 验证: A2 前半 —— jsdom：改绑后 adapterConfig.provider 为 undefined
+- 依赖: 无；可与 T1 同批
+
+### T3 hermes 原生 provider 路径 re-host（R3，中等工作量）
+- 现状: ProviderModelLinkageSelect 仍导出 `legacy` + `advancedConnection` props（组件语义存活，仅编辑表单未接）
+- 改动:
+  1. 恢复 `adapterProviders` catalog 查询 + `hasProviderCatalog`（hermes 恒有 catalog）
+  2. 恢复 `selectedModelProvider`（legacy `auto`→""）与 `detectedHermesModel` 探测查询
+  3. `modelProvider` 三元恢复 hermes 分支: `selectedModelProvider || detectedHermesModel.data?.provider || undefined`（provider-scoped discovery，query key 已含 provider）
+  4. 编辑表单连接区对 hermes 恢复渲染 `<ProviderModelLinkageConnection legacy advancedConnection onBindingChange onBindingClear>`（props 与 pre-merge 对齐，组件在 `ai-connections/ProviderModelLinkageSelect.tsx`），其余 local adapter 维持 AiConnectionField（上游演进，无 fork delta）
+  5. `!usesManagedConnection && hasProviderCatalog` 时渲染原生 provider+model 下拉（pre-merge 行为）
+- 验证: A3 —— jsdom: 无绑定时 provider 下拉含宿主探测项、provider 变更触发带 provider 的 adapterModels 查询、Advanced 展开绑定后宿主选择器隐藏；浏览器实测 :3104 hermes agent
+- 风险: 与上游 compat-effect（D5）交互——绑定移除后回原生路径应自然呈现（overlay.aiConnection 移除 → usesManagedConnection=false）；需用例覆盖"移除不兼容 binding 后原生下拉回归"
+- 依赖: T2（onChange 清除语义在 hermes 分支内实现）
+
+### T4 auto-rebind 语义恢复评估（R4）
+- 依据: pre-merge ProviderModelLinkageConnection 内建 mismatch 检测→onAutoRebind；现 AiConnectionField 无
+- 方案: T3 落地后，hermes 走 linkage 组件即自动获得（若组件当前版本仍内建该检测——实施时核对 ProviderModelLinkageSelect 源码；若上游已把检测移入 NewAgentSetup 专用路径，则把 pre-merge 的 `handleConnectionAutoRebind` 语义接到 hermes 的 onBindingChange 前）
+- 验证: A2 后半 —— 绑定不服务所选模型 → 自动改绑 + provider 清除 + 表单显示改绑提示（autoReboundConnection）
+- 依赖: T3
+
+### T5 测试契约重定位（AMB-450）+ 新语义用例
+- 按 origin 17 用例新契约重写 `AgentConfigForm.render.test.tsx`（品牌归一化），fork-era 断言迁移: provider 清理（T1/T2/T4）、hermes 双路径（T3）以新 UI 宿主重驱动；fork-only 无法驱动场景 it.skip + TODO(port)
+- 验证: 全绿 + 新用例覆盖 PRD A1–A3
+
+### T6 AMB-318 pi-custom 投影 + 矩阵放行（独立立项，不阻塞 T1–T5）
+- 范围已锁定（见 AMB-318 描述）: `routing.kind=pi-custom` 连接类型、`managedProviderRouting` pi 分支投影（PILIBALA_PI_PROVIDERS + envKey 注入、凭据留 vault）、`isAiConnectionCompatible`/`isAiRoutingCompatible` pi-custom 分支、`validateModelCatalog` 同步
+- 验收: 按 AMB-318 验收建议执行
+
+## 明确不做
+- preview-pause 调试器移植；共享路由层语义变更；pi 配置文件机制重做；上游 compat-effect 移除。
+
+## receipts（完成后追加）
+- （空——按任务完成顺序回填: 日期 / commit / 验证计数 / 偏离说明）
