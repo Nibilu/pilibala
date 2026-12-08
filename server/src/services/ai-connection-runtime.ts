@@ -1,4 +1,4 @@
-import { managedAiHomeEnvironment } from "@pilibalaai/adapter-utils/managed-ai-runtime-env";
+import { managedAiHomeEnvironment as baseManagedAiHomeEnvironment } from "@pilibalaai/adapter-utils/managed-ai-runtime-env";
 export { managedAiSessionFingerprintConfig } from "@pilibalaai/adapter-utils/managed-ai-runtime-env";
 import { environmentTaskResultSchema } from "@pilibalaai/plugin-sdk";
 import type { ManagedAiCredentialWritebackBinding } from "./managed-ai-credential-writeback.js";
@@ -240,26 +240,18 @@ done`,
 // AF_UNIX's 104-byte sun_path, which makes hermes silently skip the long
 // candidate and fall back to $TMPDIR. /run/user/<uid> is the spec-correct
 // short location; the leaf's hermes-gw-<home-hash> disambiguates homes.
+function managedAiHomeEnvironment(home: string): Record<string, string> {
+  const base = baseManagedAiHomeEnvironment(home);
+  const xdgRuntime = managedAiRuntimeDir();
+  return xdgRuntime ? { ...base, XDG_RUNTIME_DIR: xdgRuntime } : base;
+}
+
 function managedAiRuntimeDir(): string | undefined {
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
   if (uid === undefined) return undefined;
   return `/run/user/${uid}/pilibala-ai`;
 }
 
-function managedAiHomeEnvironment(home: string): Record<string, string> {
-  const providerHome = path.join(home, "provider");
-  const xdgRuntime = managedAiRuntimeDir();
-  return {
-    HOME: home,
-    XDG_CONFIG_HOME: path.join(home, "config"),
-    XDG_DATA_HOME: path.join(home, "data"),
-    ...(xdgRuntime ? { XDG_RUNTIME_DIR: xdgRuntime } : {}),
-    CODEX_HOME: providerHome,
-    GROK_HOME: providerHome,
-    CLAUDE_CONFIG_DIR: providerHome,
-    HERMES_HOME: providerHome,
-  };
-}
 
 /** Only the server-created credential home is volatile; retain all other config. */
 

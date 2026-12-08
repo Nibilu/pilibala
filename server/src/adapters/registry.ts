@@ -1270,7 +1270,7 @@ export async function listAdapterModels(type: string): Promise<{ id: string; lab
   // models above and custom adapter discovery remain authoritative.
   if (adapter === codexLocalAdapter) return adapter.models ?? [];
   if (adapter.listModels) {
-    const discovered = await adapter.listModels(provider);
+    const discovered = await adapter.listModels();
     if (discovered.length > 0) return discovered;
   }
   return adapter.models ?? [];

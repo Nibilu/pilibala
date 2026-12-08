@@ -177,7 +177,6 @@ import { isFixedClaudeOAuthBinding, secretService } from "../services/secrets.js
 import { capabilityCheckService } from "../services/agent-capability-check.js";
 import { capabilityUpgradeTaskService } from "../services/agent-capability-upgrade-task.js";
 import { createCapabilityUpgradeTaskSchema } from "@pilibalaai/shared";
-import { authorizationDeniedDetails } from "../services/authorization.js";
 import { authorizationDeniedDetails, issueReadSqlCondition } from "../services/authorization.js";
 import { providerTraceStore } from "../services/provider-trace-store.js";
 import { AGENT_TERMINATED_STOP_REASON } from "../services/governance-pause-stop.js";
