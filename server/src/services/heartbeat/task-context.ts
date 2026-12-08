@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Db, agents, agentTaskSessions, heartbeatRuns, companies, issueThreadInteractions } from "@pilibalaai/db";
+import type { Db, agents, agentTaskSessions, heartbeatRuns } from "@pilibalaai/db";
+import { companies, issueThreadInteractions } from "@pilibalaai/db";
 import { FAST_RESPONSE_AGENT_GUIDANCE, fastResponseHistoryBody, AUTOMATION_CONVERSATION_ORIGIN_KIND, ONBOARDING_CHAT_ORIGIN_KIND, ONBOARDING_WELCOME_CHOICE_KEY_PREFIX, ONBOARDING_FIRST_TASK_ORIGIN_KIND, RESPONSIBILITY_BAR_ORIGIN_KIND, RESPONSIBILITY_DASHBOARD_ORIGIN_KIND, RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND, isValidIanaTimeZone } from "@pilibalaai/shared";
 import type { PilibalaTurnContext } from "@pilibalaai/adapter-utils/server-utils";
 import { and, eq, isNull } from "drizzle-orm";
