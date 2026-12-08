@@ -1805,20 +1805,6 @@
       "purpose": "Apps/Enterpret connector"
     },
     {
-      "status": "unreviewed",
-      "implementation": "production",
-      "boundary": "fixtures",
-      "notes": "",
-      "capabilities": [
-        "connection-setup/credentials",
-        "routines/triggers"
-      ],
-      "file": "ui/storybook/stories/connection-setup/fireflies-pr.stories.tsx",
-      "stableId": "pr-reviews-fireflies-and-app-webhooks",
-      "sidebarTitle": "Apps, channels, and extensions/Connection setup/PR reviews/Fireflies and app webhooks",
-      "purpose": "PR reviews/Fireflies and app webhooks"
-    },
-    {
       "status": "current",
       "implementation": "mixed",
       "boundary": "fixtures",
@@ -3664,21 +3650,6 @@
       "purpose": "Workspace finalization recovery/02 Task journey"
     },
     {
-      "status": "unreviewed",
-      "implementation": "production",
-      "boundary": "fixtures",
-      "notes": "Activity mounts the shipped ActivitySection with fixture trigger/run/configuration events. This does not establish live routine execution or audit persistence.",
-      "capabilities": [
-        "routines/definition",
-        "routines/management",
-        "activity/routine-audit"
-      ],
-      "file": "ui/storybook/stories/routines/routine-detail-c.stories.tsx",
-      "stableId": "product-routines-·-detail-variation-c",
-      "sidebarTitle": "Automation and structured work/Routines, schedules, and triggers/Product/Routines · Detail (variation C)",
-      "purpose": "Product/Routines · Detail (variation C)"
-    },
-    {
       "status": "current",
       "implementation": "production",
       "boundary": "fixtures",
@@ -3753,19 +3724,6 @@
       "stableId": "routine-webhook-dialog-design",
       "sidebarTitle": "Automation and structured work/Routines, schedules, and triggers/Routine page/Webhook dialog",
       "purpose": "Routine page/Webhook dialog"
-    },
-    {
-      "status": "unreviewed",
-      "implementation": "production",
-      "boundary": "fixtures",
-      "notes": "",
-      "capabilities": [
-        "routines/triggers"
-      ],
-      "file": "ui/storybook/stories/routines/routine-webhooks-ux.stories.tsx",
-      "stableId": "product-routines-webhooks-ux-preview",
-      "sidebarTitle": "Automation and structured work/Routines, schedules, and triggers/Product/Routines/Webhooks UX preview",
-      "purpose": "Product/Routines/Webhooks UX preview"
     },
     {
       "status": "unreviewed",

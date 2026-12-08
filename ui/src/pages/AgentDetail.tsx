@@ -47,7 +47,8 @@ import { useAdapterCapabilities } from "@/adapters/use-adapter-capabilities";
 import { MarkdownEditor } from "../components/MarkdownEditor";
 import { assetsApi } from "../api/assets";
 import { StatusBadge } from "../components/StatusBadge";
-import { AgentLifecycleStatus, useAgentLifecycleStatus } from "../components/AgentLifecycleStatus";
+import { AgentPausePill, AgentLifecycleStatus, useAgentLifecycleStatus } from "../components/AgentLifecycleStatus";
+import { SleepingZs } from "../components/onboarding/SleepingZs";
 import { MarkdownBody } from "../components/MarkdownBody";
 import { CopyText } from "../components/CopyText";
 import { IssueRow } from "../components/IssueRow";
@@ -88,6 +89,7 @@ import {
   Slash,
   RotateCcw,
   Plus,
+  Paperclip,
   Key,
   Eye,
   EyeOff,
@@ -817,6 +819,11 @@ export function AgentDetail() {
   const agentStarred = isStarred(membershipsQuery.data, "agent", agent.id);
   const agentStarPending = agentMembershipPending && membershipMutation.variables?.starred !== undefined;
   const agentJoinLeavePending = agentMembershipPending && membershipMutation.variables?.starred === undefined;
+  const pauseState = currentAgent.lifecycleState ?? currentAgent.status;
+  const sleeping = pauseState === "paused";
+  const characterState = sleeping ? "sleepy" : characterStateForAgent(currentAgent.status);
+  const showPausePill = !currentAgent.lifecycleError
+    && (pauseState === "pausing" || pauseState === "paused" || pauseState === "resuming");
 
   return (
     <div className={cn("agent-settings-content mx-auto max-w-5xl space-y-8", `agent-settings-${activeView}`)}>
@@ -886,21 +893,22 @@ export function AgentDetail() {
       ) : null}
       {/* Header */}
       <header className="agent-character-header flex flex-wrap items-center gap-2 gap-y-3">
-        <div role="img" aria-label={`${agent.name} avatar`} className="shrink-0">
-          <AgentCharacter agent={agent} state={characterStateForAgent(currentAgent.status) === "rest" ? "idle" : characterStateForAgent(currentAgent.status)} motion="still" size={128} className="agent-header-character" trackingScope="page" followCursor />
+        <div role="img" aria-label={`${agent.name} avatar`} className="relative shrink-0">
+          <AgentCharacter agent={agent} state={characterState === "rest" ? "idle" : characterState} motion="still" size={128} className="agent-header-character" trackingScope="page" followCursor />
+          {sleeping && !agent.appearance?.customAvatarAssetId && <SleepingZs />}
         </div>
         <div className="min-w-0 flex-1 basis-52">
           <div className="flex min-w-0 items-center gap-2">
             <InlineEditor
               as="h1"
-              value={agent.title ?? ""}
+              value={agent.name}
               fitContent
-              nullable
-              placeholder={roleLabels[agent.role] ?? agent.role}
+              placeholder="Agent name"
               className="min-w-0 truncate text-2xl font-semibold leading-8 text-foreground"
-              onSave={(title) => saveHeaderField({ title: title || null })}
+              onSave={(name) => saveHeaderField({ name })}
             />
             <PrimaryAgentCrownButton agent={agent} />
+            <AgentPausePill state={showPausePill ? pauseState : undefined} />
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2 text-sm leading-5 text-muted-foreground">
             <Link
@@ -916,10 +924,11 @@ export function AgentDetail() {
             <span aria-hidden="true">•</span>
             <InlineEditor
               fitContent
-              value={agent.name}
-              placeholder="Agent name"
-              className="min-w-0 truncate text-sm leading-5 text-muted-foreground"
-              onSave={(name) => saveHeaderField({ name })}
+              value={agent.title ?? ""}
+              nullable
+              placeholder={roleLabels[agent.role] ?? agent.role}
+              className="agent-header-custom-title min-w-0 truncate text-sm leading-5 text-muted-foreground"
+              onSave={(title) => saveHeaderField({ title: title || null })}
             />
           </div>
           <AgentLifecycleStatus agent={currentAgent} refreshError={lifecycle.isError} onRetry={() => agentAction.mutate("retryLifecycle")} retryPending={agentAction.isPending} />
@@ -929,7 +938,7 @@ export function AgentDetail() {
           companyId={resolvedCompanyId}
           assignLabel="New task"
           size="default"
-          showAssignIcon={false}
+          assignIcon={Paperclip}
           showChat
           showStatus={false}
           workActionsInMenu
