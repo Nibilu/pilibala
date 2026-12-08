@@ -34,6 +34,7 @@ import { projectsApi } from "../api/projects";
 import { usePanel } from "../context/PanelContext";
 import { useSidebar } from "../context/SidebarContext";
 import { useCompany } from "../context/CompanyContext";
+import { useDialogActions } from "../context/DialogContext";
 import { useToastActions } from "../context/ToastContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
@@ -1450,6 +1451,12 @@ export function AgentOverview({
   agentRouteId: string;
 }) {
   const agentRef = agentRouteRef(agent);
+  const { openNewIssue } = useDialogActions();
+  const taskSuggestions = [
+    "Research a topic and summarize the key findings",
+    "Create a step-by-step plan for a project",
+    "Review a document and suggest improvements",
+  ];
   const hasHumanCreator = Boolean(humanAgentCreatorUserId(agent.createdByUserId));
   const userDirectory = useQuery({
     queryKey: queryKeys.access.companyUserDirectory(agent.companyId),
@@ -1543,7 +1550,24 @@ export function AgentOverview({
           }
         />
         {assignedIssues.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No recent tasks.</p>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">Start with a suggested task</p>
+            <ul className="overflow-hidden rounded-lg border border-border bg-(--agent-detail-tile) divide-y divide-dashed divide-border" aria-label="Suggested tasks">
+              {taskSuggestions.map((title) => (
+                <li key={title}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 px-4 py-4 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={() => openNewIssue({ title, assigneeAgentId: agent.id })}
+                  >
+                    <Paperclip className="size-4 shrink-0" aria-hidden />
+                    <span className="min-w-0 flex-1">{title}</span>
+                    <ChevronRight className="size-4 shrink-0" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : (
           <div className="overflow-hidden rounded-lg border border-border bg-(--agent-detail-tile)">
             <TaskSummaryList issues={assignedIssues.slice(0, 5)} />
