@@ -36,7 +36,7 @@ import type { ConnectionManagementContext } from "./connection-management.js";
 
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, inArray, isNotNull, isNull, lte, notInArray, or, sql } from "drizzle-orm";
-import type { Db, adapterAuthSessions } from "@pilibalaai/db";
+import { type Db, adapterAuthSessions } from "@pilibalaai/db";
 
 import type { AgentAdapterType } from "@pilibalaai/shared";
 
