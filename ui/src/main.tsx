@@ -36,10 +36,16 @@ import { connectivity } from "./lib/connectivity";
 import { bindConnectivity, createAppQueryClient } from "./lib/query-client";
 import { captureQueryException } from "./lib/sentry";
 import { startPersistedQueryCache } from "./lib/persisted-query-cache";
+import { installRandomUUIDPolyfill } from "./lib/uuid";
 import { adoptHardLoadChatBootstrap } from "./lib/issue-chat-bootstrap";
 import { hasPendingWrites, subscribePendingWrites } from "./lib/reload-safety";
 import "@mdxeditor/editor/style.css";
 import "./index.css";
+
+// crypto.randomUUID() is restricted to secure contexts by some browsers.
+// Pilibala also supports private LAN HTTP previews, where getRandomValues()
+// remains available and createUuid() provides the compatible v4 fallback.
+installRandomUUIDPolyfill();
 
 initPluginBridge(React, ReactDOM);
 
