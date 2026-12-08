@@ -37,11 +37,11 @@ import {
   attachPilibalaSessionMetadataToSessionParams,
 } from "./workspaces.js";
 import { recordLegacyWorkspaceRestoreFailure } from "../legacy-execution-recovery.js";
-import { configuredEnvironmentProjection } from "../../vendor/pilibala-runner/index.js";
+import { configuredEnvironmentProjection, NativeExecutionInput, NativeSessionBackend } from "../../vendor/pilibala-runner/index.js";
 import { buildAgentIdentityEnv } from "@pilibalaai/adapter-utils/server-utils";
-import { configuredEnvironmentProjection } from "../../vendor/pilibala-runner/index.js";
+
 import { observabilitySecretValues } from "@pilibalaai/adapter-utils/agent-observability";
-import { buildAgentIdentityEnv } from "@pilibalaai/adapter-utils/server-utils";
+
 import { externalObjectService } from "../external-objects.js";
 import { isAgentDirectoryCopy } from "../agent-directory-working-copies.js";
 import { restoreNativeWorkspaceBestEffort } from "../native-runtime/native-workspace-best-effort.js";
@@ -111,7 +111,7 @@ import type { environmentRunOrchestrator } from "../environment-run-orchestrator
 import type { instanceSettingsService } from "../instance-settings.js";
 import type { EffectiveRunSessionConfigMetadata } from "./workspaces.js";
 import type { ProviderResourceDisposition } from "../environment-runtime.js";
-import type { NativeExecutionInput, NativeSessionBackend } from "../../vendor/pilibala-runner/index.js";
+
 import type { PluginWorkerManager } from "../plugin-worker-manager.js";
 import { resolvePluginWorkspaceFinalization } from "../plugin-workspaces.js";
 import type { RealizedExecutionWorkspace } from "../workspace-runtime.js";

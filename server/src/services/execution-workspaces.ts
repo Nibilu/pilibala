@@ -207,8 +207,15 @@ export function bumpExecutionWorkspaceLifecycleGeneration(
 }
 
 function reopenableWorkspaceMode() {
+  // Legacy/manual cleanups (pre-retention) archived local_fs task directories without a
+  // retention marker. A task directory is identified by provider local_fs + strategy
+  // project_primary under the isolated-workspaces tree; its continuation right belongs to
+  // the bound issue, so it stays reopenable — the reopen restores a saved snapshot when one
+  // exists and otherwise recreates the (already-removed) directory empty.
   return or(eq(executionWorkspaces.mode, "isolated_workspace"),
-    sql<boolean>`(${executionWorkspaces.metadata}->${TASK_DIRECTORY_RETENTION_KEY}) IS NOT NULL`);
+    sql<boolean>`(${executionWorkspaces.metadata}->${TASK_DIRECTORY_RETENTION_KEY}) IS NOT NULL`,
+    and(eq(executionWorkspaces.providerType, "local_fs"),
+      eq(executionWorkspaces.strategyType, "project_primary")));
 }
 
 function isClosedExecutionWorkspaceStatus(status: string | null | undefined): boolean {

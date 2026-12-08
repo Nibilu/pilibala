@@ -374,6 +374,44 @@ describeEmbeddedPostgres("reopen archived isolated execution workspace", () => {
     expect(issueRow?.executionWorkspaceId).toBe(workspaceId);
   });
 
+  it("reopens a legacy-archived local_fs task directory (pre-retention cleanup class)", async () => {
+    const { companyId, projectId, projectWorkspaceId } = await seedCompanyProject();
+    const cwd = await makeExistingDir();
+    // Seed the legacy class directly: shared_workspace mode, NO retention marker,
+    // cleanup reason from the pre-retention orphan sweep. Before the mode-gate
+    // extension this row was refused as not_reopenable and stranded the task.
+    const workspaceId = randomUUID();
+    await db.insert(executionWorkspaces).values({
+      id: workspaceId,
+      companyId, projectId, projectWorkspaceId,
+      mode: "shared_workspace",
+      strategyType: "project_primary",
+      name: "legacy orphaned task directory",
+      status: "archived",
+      providerType: "local_fs",
+      cwd,
+      closedAt: new Date(),
+      cleanupReason: "orphaned_directory_cleanup_20261111",
+      cleanupEligibleAt: new Date(),
+      metadata: { [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 1 },
+    });
+    const issueId = await seedIssue({ companyId, projectId, workspaceId, issueNumber: 4200 });
+
+    const svc = executionWorkspaceService(db);
+    const result = await svc.reopenClosedIsolatedExecutionWorkspaceForIssue({
+      workspaceId,
+      issue: { id: issueId, companyId, projectId },
+      actor: { agentId: null, actorType: "user" },
+      authorizationActor: { type: "board", source: "local_implicit", isInstanceAdmin: true },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.reopened).toBe(true);
+    const row = await readWorkspace(workspaceId);
+    expect(row?.status).toBe("active");
+    expect(row?.cleanupReason).toBeNull();
+  });
+
   it("reopens the persisted source after the task leaves its organizational project", async () => {
     const { companyId, projectId, projectWorkspaceId } = await seedCompanyProject();
     const cwd = await makeExistingDir();

@@ -46,7 +46,7 @@ describe("saved assigned results through actual PRP", () => {
     const provider = join(server.root, "scripted-saved-result-provider.mjs");
     await writeFile(provider, `#!${process.execPath}
 import { createInterface } from 'node:readline';
-import { createHash } from 'node:crypto';
+
 const send = value => process.stdout.write(JSON.stringify(value)+'\\n');
 let step=0, artifactId, restored='', inlinePending=false;
 const call = (tool,args) => { step++; send({id:'call-'+step,method:'item/tool/call',params:{threadId:'saved-thread',turnId:'saved-turn',itemId:'item-'+step,callId:'saved-call-'+step,tool,arguments:args}}); };

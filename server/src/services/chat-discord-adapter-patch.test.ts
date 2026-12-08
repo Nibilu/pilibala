@@ -1915,7 +1915,7 @@ describe("pinned Discord Gateway lifecycle patch", () => {
     );
     const script = String.raw`
       import assert from "node:assert/strict";
-      import { createRequire } from "node:module";
+      
       import { createServer } from "node:net";
       const require = createRequire(import.meta.url);
       const { WebSocketShard, DefaultWebSocketManagerOptions } = require(process.argv[1]);

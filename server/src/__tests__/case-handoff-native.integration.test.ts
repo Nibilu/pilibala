@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -104,8 +104,8 @@ suite("case handoff through the assembled native runner", () => {
       observed: join(root, "observed.json"), returned: join(root, "returned.json"), finalTurn: join(root, "final-turn.json"), terminal: join(root, "terminal.json") };
     await writeFile(provider, `
 import { createInterface } from 'node:readline';
-import { randomUUID } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
+
+
 const config=${JSON.stringify(config)};
 const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
 let turn='native-case-turn-'+randomUUID(), thread='native-case-thread-'+randomUUID(), step=0, context, prompt='', active=false, contract, returning=false, finishing=false, threadMethod;

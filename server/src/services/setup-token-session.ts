@@ -36,14 +36,14 @@ import type { ConnectionManagementContext } from "./connection-management.js";
 
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, inArray, isNotNull, isNull, lte, notInArray, or, sql } from "drizzle-orm";
-import type { Db } from "@pilibalaai/db";
-import { adapterAuthSessions } from "@pilibalaai/db";
+import type { Db, adapterAuthSessions } from "@pilibalaai/db";
+
 import type { AgentAdapterType } from "@pilibalaai/shared";
-import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
-import type { Db } from "@pilibalaai/db";
+
+
 import { environmentService } from "./environments.js";
-import { adapterAuthSessions } from "@pilibalaai/db";
-import type { AgentAdapterType } from "@pilibalaai/shared";
+
+
 
 // The setup-token login flow supports only the `claude_local` adapter. The
 // unified `adapter_auth_sessions` table also holds the Codex device-login rows,

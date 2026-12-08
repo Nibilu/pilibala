@@ -149,7 +149,16 @@ export async function selectHeartbeatEnvironment(db: Db, input: HeartbeatEnviron
     && (gitCacheExpirationRemovedWorkspace(existingExecutionWorkspace as Parameters<typeof readGitCacheExpiration>[0])
       || readTaskDirectoryRetention(existingExecutionWorkspace) !== null
       || (existingExecutionWorkspace.sourceIssueId === issueId
-        && existingExecutionWorkspace.cleanupReason?.startsWith("issue_terminal") === true))) {
+        && existingExecutionWorkspace.cleanupReason?.startsWith("issue_terminal") === true)
+      // Legacy/manual cleanups (e.g. the pre-retention orphaned-directory sweep) archived
+      // local_fs task directories without a restore point or retention marker. The task's
+      // continuation right belongs to the issue, not to the workspace instance lifecycle:
+      // attempt the reopen for these too — the reopen flow restores a saved snapshot when
+      // one exists and otherwise continues on an empty directory instead of stranding the
+      // task behind an inspect-only dead end. Remote/plugin providers keep their dedicated
+      // retirement refusals.
+      || (existingExecutionWorkspace.sourceIssueId === issueId
+        && existingExecutionWorkspace.providerType === "local_fs"))) {
     const [boundIssue] = await db.select({ id: issues.id, companyId: issues.companyId, projectId: issues.projectId })
       .from(issues).where(and(eq(issues.id, issueId), eq(issues.companyId, agent.companyId)));
     if (!boundIssue) throw new Error("Execution workspace issue is unavailable");

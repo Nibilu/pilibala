@@ -13,12 +13,12 @@ import { notifyChatInboundWakeNotices } from "../services/chat-inbound-wake-noti
 import { completeIssueCommentReceipt } from "../services/issue-comment-receipt.js";
 import { readInboxMine } from "../services/inbox-mine-read.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
-import { INBOX_MINE_ISSUE_STATUS_FILTER, latestFailedRunsByAgent } from "@pilibalaai/shared";
+import { INBOX_MINE_ISSUE_STATUS_FILTER, latestFailedRunsByAgent, ISSUE_SUMMARIES_MAX_IDS, issueChatBootstrapQuerySchema, issueSummariesQuerySchema, type IssueSummary, markIssueReadSchema, IssuePrivacyConstraints, WithdrawIssueThreadInteraction, setIssueTitleSchema, isNativeWorkspaceExportRepairCause, reconstructWorkspaceSchema, EXECUTION_RECONCILIATION_CAUSES, requiresExecutionReconciliation, addIssueCommentSchema, addIssueSwarmCommentSchema, acceptIssueThreadInteractionSchema, resolveConfirmationFromCommentSchema, attachmentArtifactWorkProductMetadataSchema, cancelIssueThreadInteractionSchema, skipIssueThreadInteractionSchema, withdrawIssueThreadInteractionSchema, companySearchExtractQuerySchema, companySearchQuerySchema, createIssueAttachmentMetadataSchema, createIssueThreadInteractionSchema, createIssueWorkProductSchema, createIssueLabelSchema, createAcceptedPlanDecompositionSchema, checkoutIssueSchema, createDocumentAnnotationCommentSchema, createDocumentAnnotationThreadSchema, documentAnnotationCommentReactionSchema, createChildIssueSchema, createIssueSchema, resolveCreateIssueStatusDefault, resolveIssueRecoveryActionSchema, retryWorkspaceExportSchema, recoverWorkspaceSchema, taskRetrySchema, resumeWorkspaceFinalizationSchema, confirmNativeControllerStoppedSchema, confirmRunStoppedSchema, confirmOwnerGoneSchema, runnerGoalActionRequestSchema, feedbackTargetTypeSchema, feedbackTraceStatusSchema, feedbackVoteValueSchema, upsertIssueFeedbackVoteSchema, upsertIssueWatchdogSchema, linkIssueApprovalSchema, issueDocumentKeySchema, ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY, ISSUE_SCOPES, ISSUE_WATCHDOG_DISCOVERY_KINDS, TASK_WATCHDOG_PRODUCT_BUG_ORIGIN_KIND, ONBOARDING_FIRST_TASK_ORIGIN_KIND, rejectIssueThreadInteractionSchema, restoreIssueDocumentRevisionSchema, respondIssueThreadInteractionSchema, stalledReviewDecisionSchema, submitIssueThreadInteractionVerdictsSchema, updateIssueWorkProductSchema, updateDocumentAnnotationThreadSchema, upsertIssueDocumentSchema, updateIssueSchema, isClosedIsolatedExecutionWorkspace, isMarkdownArtifactWorkProduct, isMarkdownAttachmentContent, isUuidLike, type IssueCreationSource, type IssueParentAdjustment, normalizeIssueIdentifier as normalizeIssueReferenceIdentifier, type CompactIssue, type CompanySearchExtractQuery, type CompanySearchExtractResponse, type CompanySearchQuery, type CompanySearchResponse, type ExecutionWorkspace, type IssueBlockerDiagnosticFlag, type IssueBlockerDiagnosticIssueSummary, type IssueBlockerDiagnosticNode, type IssueBlockerDiagnosticsReadiness, type IssueBlockerDiagnosticsResponse, type IssueSubtreeDiagnosticEdge, type IssueSubtreeDiagnosticNode, type IssueSubtreeDiagnosticsResponse, type IssueWakeDiagnosticActivityRecord, type IssueWakeDiagnosticEvent, type IssueWakeDiagnosticWakeFailureClass, type IssueWakeDiagnosticWakeRequest, type IssueWakeDiagnosticsResponse, type IssueRelationIssueSummary, type IssueLockedStub, type IssueReviewPolicy, type IssueThreadInteractionCanonicalResolverPolicy, type IssueComment, type IssueCommentPresentation, type IssueWatchdogDiscoveryKind, type ProjectWorkspace, type SourceTrustMetadata, type SuggestTasksInteraction, type SuccessfulRunHandoffState, type WorkspaceRuntimeService, issueWriteDenialCodeForResponsibleUserDenial, issueWriteDenialResponse, type IssueWriteDenialCode, type IssueWriteDenialContext } from "@pilibalaai/shared";
 import { getHeartbeatRunReadDecisions, redactHeartbeatRunListRow } from "../services/heartbeat-run-privacy.js";
 import { taskInterruptionPresentation, taskInterruptionPresentations, taskRetryRefusal } from "../services/task-interruption-presentation.js";
 import { parseObject } from "../adapters/utils.js";
 import { prepareRestrictedWorkspaceRetry } from "../services/restricted-workspace-retry.js";
-import { ISSUE_SUMMARIES_MAX_IDS, issueChatBootstrapQuerySchema, issueSummariesQuerySchema, type IssueSummary } from "@pilibalaai/shared";
+
 import { readIssueChatBootstrapItems } from "../services/issue-chat-bootstrap.js";
 import { registerIssueDocumentBatchRoute } from "./issue-document-batch.js";
 import { issueRunPresenceService } from "../services/issue-run-presence.js";
@@ -33,12 +33,12 @@ import { recordCompletedHandoffRead, recordCompletedHandoffReads } from "../serv
 import { recordDeclinedInteractionRead } from "../services/chat-interaction-outcome-report.js";
 import { runRetainsIssueIdentity } from "../services/task-repository-acquisition.js";
 import { withConversationReadState } from "../services/agent-chat-read-state.js";
-import { markIssueReadSchema } from "@pilibalaai/shared";
+
 import { enqueueFastResponse } from "../services/fast-responses.js";
 import { hasRequiredWorkspaceRecovery, LEGACY_WORKSPACE_RECOVERY_SCHEMA } from "../services/workspace-restore-recovery-state.js";
 import { hasUnverifiedNativeWorkspaceFinalizationOwner } from "../services/native-runtime/native-workspace-finalization-recovery-state.js";
 import { monitorPoliciesEqual, applyActorMonitorScheduledBy, assertCanManageIssueMonitor, summarizeIssueMonitor } from "../services/issue-monitors.js";
-import type { IssuePrivacyConstraints, WithdrawIssueThreadInteraction } from "@pilibalaai/shared";
+
 import { canActorReadHeartbeatRun } from "../services/heartbeat-run-privacy.js";
 import {
   childCreatedByRequest,
@@ -49,7 +49,7 @@ import {
 import { activeIssueInteractionCondition, readTaskQuestionContext } from "../services/issue-question-context.js";
 import { setIssueTitle } from "../services/issue-title.js";
 import { subscribeAllCompanyLiveEvents } from "../services/live-events.js";
-import { setIssueTitleSchema } from "@pilibalaai/shared";
+
 import { resolveConfirmationFromComment } from "../services/confirmation-comment-resolution.js";
 import { createIssueReadTiming } from "../services/issue-read-timing.js";
 import {
@@ -62,7 +62,7 @@ import {
   type ObservedSubphaseRunner,
 } from "../services/issue-list-timing.js";
 import { createInboxMineTiming, type InboxMinePhaseDurations } from "../services/inbox-mine-timing.js";
-import { isNativeWorkspaceExportRepairCause } from "@pilibalaai/shared";
+
 import { resumeNativeWorkspaceAfterOwnerStop } from "../services/native-runtime/native-workspace-owner-recovery.js";
 import { enqueueOwnQuestionDismissalWake } from "../services/native-runtime/own-question-wait.js";
 import { confirmNativeControllerStopped, NATIVE_CONTROLLER_HOST_UNVERIFIED } from "../services/native-runtime/native-controller-host-recovery.js";
@@ -71,18 +71,18 @@ import { OWNABLE_KINDS } from "../services/recovery/ownership-registry.js";
 import { retryNativeWorkspaceExport } from "../services/native-runtime/native-workspace-export-retry.js";
 import { deferredWakeJoinsFirstTurn, firstTurnTakesAllQueuedComments, runAcceptsFirstTurnQueuedInput } from "../services/native-runtime/first-turn-queued-input.js";
 import { reconstructNativeWorkspace, unreconciledNativeExportPredicate } from "../services/native-runtime/native-workspace-reconstruction.js";
-import { reconstructWorkspaceSchema } from "@pilibalaai/shared";
+
 import { queuedInteractionId, readQueuedInteractionResponse, hasQueuedInteractionResponse, type QueuedInteractionResponse } from "../services/queued-interaction-response.js";
-import { deliverConversationComments, isConversation } from "../services/agent-conversations.js";
-import { reconstructWorkspaceSchema } from "@pilibalaai/shared";
-import { hasQueuedInteractionResponse } from "../services/queued-interaction-response.js";
-import { deliverConversationComments, heldConversationComments, isConversation } from "../services/agent-conversations.js";
+import { deliverConversationComments, isConversation, heldConversationComments } from "../services/agent-conversations.js";
+
+
+
 import { assertOnboardingFirstTaskDependenciesAllowed } from "../services/onboarding-first-task-admission.js";
 import { resolveChatTaskAssignment } from "../services/chat-task-assignment.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
 import { inspectWorkspaceSource } from "../services/workspace-source-inspection.js";
 import { getExecutionBlocker } from "../services/execution-blocker.js";
-import { EXECUTION_RECONCILIATION_CAUSES, requiresExecutionReconciliation } from "@pilibalaai/shared";
+
 import {
   validateExecutionReconciliation,
   markExecutionReconciliation,
@@ -124,102 +124,7 @@ import {
   projectAccessMembers,
   projects,
 } from "@pilibalaai/db";
-import {
-  addIssueCommentSchema,
-  addIssueSwarmCommentSchema,
-  acceptIssueThreadInteractionSchema,
-  resolveConfirmationFromCommentSchema,
-  attachmentArtifactWorkProductMetadataSchema,
-  cancelIssueThreadInteractionSchema,
-  skipIssueThreadInteractionSchema,
-  withdrawIssueThreadInteractionSchema,
-  companySearchExtractQuerySchema,
-  companySearchQuerySchema,
-  createIssueAttachmentMetadataSchema,
-  createIssueThreadInteractionSchema,
-  createIssueWorkProductSchema,
-  createIssueLabelSchema,
-  createAcceptedPlanDecompositionSchema,
-  checkoutIssueSchema,
-  createDocumentAnnotationCommentSchema,
-  createDocumentAnnotationThreadSchema,
-  documentAnnotationCommentReactionSchema,
-  createChildIssueSchema,
-  createIssueSchema,
-  resolveCreateIssueStatusDefault,
-  resolveIssueRecoveryActionSchema,
-  retryWorkspaceExportSchema,
-  recoverWorkspaceSchema,
-  taskRetrySchema,
-  resumeWorkspaceFinalizationSchema,
-  confirmNativeControllerStoppedSchema,
-  confirmRunStoppedSchema,
-  confirmOwnerGoneSchema,
-  runnerGoalActionRequestSchema,
-  feedbackTargetTypeSchema,
-  feedbackTraceStatusSchema,
-  feedbackVoteValueSchema,
-  upsertIssueFeedbackVoteSchema,
-  upsertIssueWatchdogSchema,
-  linkIssueApprovalSchema,
-  issueDocumentKeySchema,
-  ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
-  ISSUE_SCOPES,
-  ISSUE_WATCHDOG_DISCOVERY_KINDS,
-  TASK_WATCHDOG_PRODUCT_BUG_ORIGIN_KIND,
-  ONBOARDING_FIRST_TASK_ORIGIN_KIND,
-  rejectIssueThreadInteractionSchema,
-  restoreIssueDocumentRevisionSchema,
-  respondIssueThreadInteractionSchema,
-  stalledReviewDecisionSchema,
-  submitIssueThreadInteractionVerdictsSchema,
-  updateIssueWorkProductSchema,
-  updateDocumentAnnotationThreadSchema,
-  upsertIssueDocumentSchema,
-  updateIssueSchema,
-  isClosedIsolatedExecutionWorkspace,
-  isMarkdownArtifactWorkProduct,
-  isMarkdownAttachmentContent,
-  isUuidLike,
-  type IssueCreationSource,
-  type IssueParentAdjustment,
-  normalizeIssueIdentifier as normalizeIssueReferenceIdentifier,
-  type CompactIssue,
-  type CompanySearchExtractQuery,
-  type CompanySearchExtractResponse,
-  type CompanySearchQuery,
-  type CompanySearchResponse,
-  type ExecutionWorkspace,
-  type IssueBlockerDiagnosticFlag,
-  type IssueBlockerDiagnosticIssueSummary,
-  type IssueBlockerDiagnosticNode,
-  type IssueBlockerDiagnosticsReadiness,
-  type IssueBlockerDiagnosticsResponse,
-  type IssueSubtreeDiagnosticEdge,
-  type IssueSubtreeDiagnosticNode,
-  type IssueSubtreeDiagnosticsResponse,
-  type IssueWakeDiagnosticActivityRecord,
-  type IssueWakeDiagnosticEvent,
-  type IssueWakeDiagnosticWakeFailureClass,
-  type IssueWakeDiagnosticWakeRequest,
-  type IssueWakeDiagnosticsResponse,
-  type IssueRelationIssueSummary,
-  type IssueLockedStub,
-  type IssueReviewPolicy,
-  type IssueThreadInteractionCanonicalResolverPolicy,
-  type IssueComment,
-  type IssueCommentPresentation,
-  type IssueWatchdogDiscoveryKind,
-  type ProjectWorkspace,
-  type SourceTrustMetadata,
-  type SuggestTasksInteraction,
-  type SuccessfulRunHandoffState,
-  type WorkspaceRuntimeService,
-  issueWriteDenialCodeForResponsibleUserDenial,
-  issueWriteDenialResponse,
-  type IssueWriteDenialCode,
-  type IssueWriteDenialContext,
-} from "@pilibalaai/shared";
+
 import { trackAgentTaskCompleted } from "@pilibalaai/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
 import { resolveTelemetryPerson, withTelemetryActor } from "../telemetry-company-scope.js";

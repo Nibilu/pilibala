@@ -186,3 +186,30 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
 - 运行期发现并修复 6 个合并接缝回归（均为「fork 保留调用点 + 上游重构导出」类）：listExternalReviewWaits / agentAdapterType 解构 / classifyIssueReviewPaths / issueThreadInteractionAttentionAgentAllowed / registry listModels() 参数 / ai-connection-runtime 重复 managedAiHomeEnvironment（fork XDG_RUNTIME_DIR socket anchor 以 wrapper 保留）/ agents.ts 重复 import。
 - 已知非回归失败：2 个 heartbeat run setup_failed = ①AMB-154 归档工作区复用（未修复的已知缺口，T3 范畴）②私有项目 actor 无权限（业务数据状态）。
 - 注意：TS7(native) 项目模式 tsc 在本机被 OOM 杀（rc=-9 静默）→ 此前「server tsc 0」结论对该包不可信；合并接缝靠运行期验证兜底，遗留风险=低频路径的同类缺 import。
+
+## T3.0 落地：归档工作区不再阻断任务续传（2026-12-08，AMB-154 根因修复）
+
+### 不变量（需求级，未来升级/合并必须保持）
+**任务续传权属于 issue，不属于工作区实例生命周期。**
+`reuse_existing` 绑定指向 `archived`/`cleanup_failed` 工作区时，runner 必须尝试 reopen：
+- 有 restore point（isolatedTaskDirectoryRetention）→ 先还原目录再执行；
+- 无 restore point（legacy/手工清理、过期）→ 以空目录继续 + 系统评论告知旧文件不可用；
+- **禁止**退化为"仅 Inspect turn"的死路。工作区实例只是工作副本，可随时重建；会话转录与交付物才是续传上下文。
+
+### 本次改动（两处门 + 一层回归测试）
+1. `server/src/services/heartbeat/environment-selection.ts`：setup 自动 reopen 的归档来源白名单放宽——legacy/manual 清理（如 2026-11-11 孤儿清扫）归档的 `local_fs` 任务目录（`sourceIssueId` 匹配）也尝试 reopen。远程/插件 provider 的专属拒绝路径不变。
+2. `server/src/services/execution-workspaces.ts` `reopenableWorkspaceMode()`：增加任务目录签名（`providerType=local_fs AND strategyType=project_primary`）——此前只放行 `isolated_workspace` 或带 retention 标记的行，`shared_workspace` 模式的任务目录被排除（AMB-154 的第二层缺口）。
+3. 回归测试：`server/src/__tests__/execution-workspace-reopen.test.ts` "reopens a legacy-archived local_fs task directory (pre-retention cleanup class)"——直接钉住 reopen 层语义。
+
+### 升级/合并 watchlist（下次 sync 必查）
+若上游修改以下任一处，必须重跑上述回归测试并以 fork 语义（本不变量）为准：
+- `environment-selection.ts` 的自动 reopen 条件（白名单结构）
+- `reopenableWorkspaceMode()`
+- `resolveExecutionWorkspaceReuseRequestForIssue` / `inherited_workspace_reuse_unavailable` 硬失败路径
+- `isolated-task-directory-retention.ts` / `reopenClosedIsolatedExecutionWorkspaceForIssue` 的还原语义
+上游若加入他们自己的白名单测试（期望"其他来源不 reopen"），以 fork 语义覆盖之。
+
+### 已知独立缺口（非本补丁范围）
+- AMB-230 类：项目隐私门要求 **agent 主体本身**在私有项目访问名单（同步带入的新行为）——这是数据授权要求，agent 无授权时 setup 失败属预期；需要产品侧给 agent 加授权或调整隐私模式。
+- 服务器项目模式 tsc（TS7 native）在本机不可靠（OOM 静默 / 项目模式漏报）：验证门改用「单文件 standalone tsc（--ignoreConfig）+ vitest 套件」。
+- 附带清理：server/src 17 个文件的合并残留重复 import 绑定（`setup-token-session.ts`、`issues.ts`、`routes/issues.ts` 等，union 合并双边保留导致），已按"仅真冲突"原则修复。

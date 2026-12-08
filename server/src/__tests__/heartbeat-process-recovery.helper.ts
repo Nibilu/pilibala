@@ -32,7 +32,7 @@ import { issueService } from "../services/issues.js";
 import { getExecutionBlocker } from "../services/execution-blocker.js";
 import { JsonRpcCallError } from "@pilibalaai/plugin-sdk";
 import { executionProjectionForRun } from "../services/execution-projection.js";
-import { JsonRpcCallError } from "@pilibalaai/plugin-sdk";
+
 import { leaseFaultError } from "../services/environment-lease-fault-injection.js";
 import { taskInterruptionPresentation } from "../services/task-interruption-presentation.js";
 import { automaticRunBrake } from "../services/recovery/automatic-run-brake.js";
@@ -126,10 +126,10 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import type { EnvironmentLease } from "@pilibalaai/shared";
-import type { NativeExecutionInput } from "../vendor/pilibala-runner/index.js";
+import type { NativeExecutionInput, PrpStructuredRunResult } from "../vendor/pilibala-runner/index.js";
 import { scopedTelemetryCompanyId, scopedTelemetryPerson } from "../telemetry-company-scope.js";
-import type { EnvironmentLease } from "@pilibalaai/shared";
-import type { NativeExecutionInput } from "../vendor/pilibala-runner/index.js";
+
+
 import { runningProcesses, type AdapterExecutionContext, type AdapterExecutionResult } from "../adapters/index.ts";
 import {
   resolveDefaultAgentWorkspaceDir,
@@ -140,7 +140,7 @@ import { nativeRuntimeContextFixture } from "../services/native-runtime/runtime-
 import { NativeRunnerOwnershipUnverifiedError } from "../services/native-runtime/native-runner-ownership.js";
 import { nativeCompletionSource } from "../services/native-runtime/completion-contracts.js";
 import { nativeCompletionFeedback } from "../services/native-runtime/native-completion-feedback.js";
-import type { PrpStructuredRunResult } from "../vendor/pilibala-runner/index.js";
+
 import { buildNativeModelEnvelope } from "@pilibalaai/pilibala-runner";
 import {
   CHAT_CONTROL_RECOVERY_ADMISSION_KEY,

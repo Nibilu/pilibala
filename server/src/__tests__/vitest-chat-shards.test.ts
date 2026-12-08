@@ -33,7 +33,7 @@ it("runs every split chat integration suite exactly once through the real chat s
       writeFileSync(
         path.join(chatDir, fileName),
         `import { appendFileSync } from "node:fs";
-        import { expect, it } from "vitest";
+        
         for (const id of ${JSON.stringify(cases)}) {
           it(id, () => {
             expect(id).toBeTruthy();
@@ -70,7 +70,7 @@ it("runs every split chat integration suite exactly once through the real chat s
     // A real assertion failure must fail the wrapper.
     writeFileSync(
       path.join(chatDir, "alpha.integration.test.ts"),
-      'import { it } from "vitest"; it("fails", () => { throw new Error("fixture failure"); });',
+      ' it("fails", () => { throw new Error("fixture failure"); });',
     );
     const failed = run(0, 1);
     expect(failed.error, failed.stderr).toBeUndefined();
