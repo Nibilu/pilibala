@@ -54,7 +54,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:7dd51fb0646187701141c5e1a2ddd6296518e5799117e59b5ad2227e64e8394d",
+                "sha256:6238139c2ba2f9c6921af25b7a41266ba77b81502d3e70c086bf481696bbdf07",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -64,7 +64,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: Some("native:grok"),
             agent_runtime_version: Some("1.0.13"),
             command_digest:
-                "sha256:f0b698395a3704ed2ffaf84ea19bdb20c36c8a0a70b7c629c7b6ffe144e59e55",
+                "sha256:55d8b55cd4959933ef3f8c2ad227c1c3ebaabda4a8f2fd921e687046fd015a6f",
             requires_provider_policy: false,
             qualification_pending: false,
         },
@@ -74,7 +74,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: Some("@earendil-works/pi-coding-agent"),
             agent_runtime_version: Some("1.7.0"),
             command_digest:
-                "sha256:7ae4ee8a0428c609c529c731aff30ca51c77d4ec2f4f02629a4dfb14ee77aaab",
+                "sha256:3d00c19bcf721194b25a6b5b40795a8674a16913a4b9ddb540ab0856b9dcfe34",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -84,7 +84,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:c2e39f931fdb89eb226ddee17bdcd16ad14c80fe4d311a41df89f2947d72103d",
+                "sha256:f4fd9aa154e07af07c389b41da0a42797ad3c3b19ccd0b14492a33b57a993cfc",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -94,7 +94,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:4ec9c9d399e0f97d3addd9ac3333a69588a8103d5e534e206c02604432d89f9b",
+                "sha256:6d342295a740b5955185ab9c1f0fff5e8d7d3fffe78ae301e31b9b5f9bbff5f6",
             requires_provider_policy: true,
             qualification_pending: false,
         },
@@ -124,7 +124,7 @@ pub(crate) fn acpx_release_profile(agent: &str) -> Option<AcpxReleaseProfile> {
             agent_runtime_package: None,
             agent_runtime_version: None,
             command_digest:
-                "sha256:6ee5fb7ac18c1361ac63effe9117d08ed129add8349756a140e73e0c86ba5da7",
+                "sha256:3989972460350ceefea24ab99fc7e3d4defde041f3fdd4c78b904a2f98d1f215",
             requires_provider_policy: true,
             qualification_pending: false,
         },

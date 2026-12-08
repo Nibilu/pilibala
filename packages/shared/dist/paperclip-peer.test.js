@@ -59,4 +59,4 @@ describe("pilibalaPeerAgentInstructions", () => {
         return pilibalaPeerFromMcpUrl("https://acme.pilibala.app/mcp/pilibala");
     }
 });
-//# sourceMappingURL=pilibala-peer.test.js.map
+//# sourceMappingURL=paperclip-peer.test.js.map

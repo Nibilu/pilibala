@@ -1,0 +1,92 @@
+{
+  "cached": {
+    "status": 200,
+    "body": [
+      {
+        "type": "claude_local",
+        "deployed": false
+      },
+      {
+        "type": "codex_local",
+        "deployed": true,
+        "version": "codex-cli 0.162.1"
+      },
+      {
+        "type": "opencode_local",
+        "deployed": true,
+        "version": "1.18.34"
+      },
+      {
+        "type": "pi_local",
+        "deployed": true,
+        "version": "1.5.2"
+      },
+      {
+        "type": "kimi_local",
+        "deployed": false
+      },
+      {
+        "type": "gemini_local",
+        "deployed": false
+      },
+      {
+        "type": "grok_local",
+        "deployed": false
+      },
+      {
+        "type": "cursor",
+        "deployed": false
+      },
+      {
+        "type": "hermes_local",
+        "deployed": true,
+        "version": "Hermes Agent v0.22.4+6.g9b9c291.dirty (2026.9.24) · stable · local 9b9c2910109f"
+      }
+    ]
+  },
+  "refresh": {
+    "status": 200,
+    "body": [
+      {
+        "type": "claude_local",
+        "deployed": false
+      },
+      {
+        "type": "codex_local",
+        "deployed": true,
+        "version": "codex-cli 0.162.1"
+      },
+      {
+        "type": "opencode_local",
+        "deployed": true,
+        "version": "1.18.34"
+      },
+      {
+        "type": "pi_local",
+        "deployed": true,
+        "version": "1.5.2"
+      },
+      {
+        "type": "kimi_local",
+        "deployed": false
+      },
+      {
+        "type": "gemini_local",
+        "deployed": false
+      },
+      {
+        "type": "grok_local",
+        "deployed": false
+      },
+      {
+        "type": "cursor",
+        "deployed": false
+      },
+      {
+        "type": "hermes_local",
+        "deployed": true,
+        "version": "Hermes Agent v0.22.4+6.g9b9c291.dirty (2026.9.24) · stable · local 9b9c2910109f"
+      }
+    ]
+  }
+}

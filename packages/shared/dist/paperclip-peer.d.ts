@@ -34,4 +34,4 @@ export declare const PILIBALA_PEER_INSTRUCTIONS_TEMPLATE_ID = "pilibala.peer";
 export declare function pilibalaPeerInstructionTemplate(peer: PilibalaPeer): ConnectionInstructionTemplate;
 /** Standing guidance attached to a new peer connection. People can edit or turn it off. */
 export declare function pilibalaPeerAgentInstructions(peer: PilibalaPeer): ConnectionAgentInstructions;
-//# sourceMappingURL=pilibala-peer.d.ts.map
+//# sourceMappingURL=paperclip-peer.d.ts.map

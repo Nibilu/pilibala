@@ -96,4 +96,4 @@ export function pilibalaPeerInstructionTemplate(peer) {
 export function pilibalaPeerAgentInstructions(peer) {
     return defaultConnectionAgentInstructions(pilibalaPeerInstructionTemplate(peer));
 }
-//# sourceMappingURL=pilibala-peer.js.map
+//# sourceMappingURL=paperclip-peer.js.map
