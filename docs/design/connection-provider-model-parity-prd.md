@@ -22,7 +22,7 @@
 |---|---|---|---|---|
 | D1 | harness 本地→本地切换清 stale provider | 切换 handler 尾分支 `{ provider: undefined }`（eff() 回退防护） | 尾分支 `{}`，provider 残留穿透 | **回归 R1，以 merge 前为准** |
 | D2 | hermes 绑定变更/清除清 provider | `onBindingChange`/`onBindingClear` 内 `mark("adapterConfig","provider",undefined)` | AiConnectionField `onChange` 无此逻辑 | **回归 R2，以 merge 前为准** |
-| D3 | hermes 原生 provider 路径 | `adapterProviders` catalog 查询；`hasProviderCatalog = hermes \|\| catalog.length`；`detectedHermesModel`（host config 探测）；legacy `auto`→""（继承宿主）；`!usesManagedConnection && hasProviderCatalog` 时渲染原生 provider+model 下拉；provider 变更→重载 hermes 模型列表 | 全部消失（现树 0 处 hermes 引用）；hermes 与其它 local 一样只走 AiConnectionField 通用路径 | **回归 R3，以 merge 前为准** |
+| D3 | **原生 provider 路径 + native Default 选项**（2026-12-08 按用户实测扩宽：适用于所有有原生 catalog 的 adapter，非仅 hermes） | `adapterProviders` catalog 查询；`hasProviderCatalog = hermes \|\| catalog.length`；"Model provider" 下拉（`hasProviderCatalog && !usesManagedConnection` 时渲染）**第一项 = agent 自身 native 模型配置作为 default**：hermes 显示 `Default (Hermes config) — <探测 provider>`（附 "Hermes default: <model>"，hint 指明默认继承宿主 Hermes 配置），其余 adapter 显示 `Default`（继承该 adapter 自己配置的 provider，pi 即 ~/.pi managed home）；选中空值 → `provider: undefined` + 清 model；其余选项为 adapterProviders catalog，选中后按 provider 重载模型列表；`detectedHermesModel`（host 探测）；legacy `auto`→""；`!usesManagedConnection && hasProviderCatalog` 时渲染原生 provider+model 下拉 | 整块消失（现树 0 处 hermes 引用；无任何 adapter 呈现 native Default 选项），只剩托管 Connection 下拉 | **回归 R3，以 merge 前为准** |
 | D4 | 连接↔模型 mismatch auto-rebind | ProviderModelLinkageConnection 检测"绑定连接不服务所选模型"→ 自动改绑 + hermes provider 清除（AMB-311 P1） | AiConnectionField 无 auto-rebind；ProviderModelLinkageSelect 组件仍在（NewAgentSetup 使用）但编辑表单未接 | **回归 R4，以 merge 前为准** |
 | D5 | harness 切换时 incompatible binding 处理 | 无此 effect（靠 D2/D4） | **上游新增**：切换 harness 后 binding 不兼容新 harness → 从 runtime overlay 移除 aiConnection | 上游演进，**保留**；与 R1/R2 互补（删 binding ≠ 清 provider） |
 | D6 | opencode openrouter 前缀 | `aiRoutingModel` 给 opencode_local 加注册前缀；表单 `modelProvider` 特判 openrouter 绑定 | 完全一致 | 存活 ✓ |
@@ -39,16 +39,17 @@
 
 ### 3.1 hermes_local（用户裁决的呈现规则）
 1. 编辑表单对 hermes 呈现 "select model provider"，**不暴露 connection 概念**（后端仍用 connection）。
-2. 未选 provider 时：显示宿主 Hermes 探测到的 default provider/model（detectedHermesModel；legacy `auto` 值视同未选）。
+2. **native Default 选项（agent 自身 native 模型配置）必须是 provider 下拉第一项**：hermes 为 `Default (Hermes config) — <探测 provider>`；选中即继承宿主配置（provider=undefined、model 清空待探测）；未选 provider 时显示宿主 Hermes 探测到的 default provider/model（detectedHermesModel；legacy `auto` 值视同未选）。
 3. "Advanced: Connect a provider account" 默认收起（`advancedConnection`）；展开并选择 managed connection 后：走 `runtimeConfig.aiConnection`、模型列表来自该连接 catalog、隐藏宿主 provider 选择器。
 4. provider 变更 → 以该 provider 重载 hermes 模型列表（provider-scoped discovery，AMB-326 修复语义）。
 5. 绑定变更/清除/auto-rebind → `adapterConfig.provider = undefined`（防 pair guard 拒绝连接所服务模型之外的旧值）。
 6. Execution engine 仍由 `adapterConfig.engine` 决定（cli/acp），切换 provider 不动 engine。
 
 ### 3.2 pi_local
-1. connection 必选、无 default 选项；模型列表按 provider 分组。
-2. thinking 档位保留 auto/off/minimal/low/medium/high/xhigh（键 `thinking`）。
-3. 自定义网关可见性 = AMB-318（routing.kind=pi-custom + 服务端 providers 投影 + 矩阵放行）；在落地前，公司网关连接对 pi 不可见是**已知限制**而非缺陷。
+1. **native Default 选项同样适用**：有原生 catalog 时 provider 下拉第一项为 `Default`（= pi 自身 managed home 配置 ~/.pi/agent + env 凭据，AMB-311 语义），选中即继承（provider=undefined）；模型列表按 provider 分组（`!connectionModels && !modelAiBinding` 时 live/native 发现）。
+2. 托管路径：connection 必选、无 default 选项（指托管列表内无"default 连接"——与 native Default 选项是两层，不冲突）。
+3. thinking 档位保留 auto/off/minimal/low/medium/high/xhigh（键 `thinking`）。
+4. 自定义网关可见性 = AMB-318（routing.kind=pi-custom + 服务端 providers 投影 + 矩阵放行）；在落地前，公司网关连接对 pi 不可见是**已知限制**而非缺陷。native Default 与 AMB-318 正交：一个暴露 agent 自身配置，一个放行系统 connections。
 
 ### 3.3 opencode_local
 1. `aiRoutingModel` 注册前缀语义不变（配置值 = `openrouter/<vendor>/<id>`；adapter 取首段为路由 provider、余段进 `--model`）。
@@ -72,7 +73,7 @@
 
 - A1（R1）：pi_local agent 切到 hermes_local 再切回，保存后 adapterConfig 无旧 provider 值（jsdom 断言 overlay/提交 payload）。
 - A2（R2/R4）：hermes agent 改绑一个不服务当前模型的 connection → 自动改绑生效且 provider 被清除；清除绑定 → provider 清除。
-- A3（R3）：无 managed connection 的 hermes agent：显示 provider 下拉（含宿主探测 default）、provider 变更触发 provider-scoped 模型查询（query key 含 provider）；Advanced 折叠项展开后可绑定 managed connection 并隐藏宿主选择器。
+- A3（R3）：**所有有原生 catalog 的 local adapter**（hermes/pi/…）在未用托管连接时：provider 下拉第一项为 native Default（hermes 显示 `Default (Hermes config) — <探测 provider>` 与 "Hermes default: <model>"；pi 显示 `Default` = 自身 managed home 配置）；选中 native Default → 提交 payload 无 provider 值；选择 catalog provider → 模型查询带该 provider（query key 断言）；hermes Advanced 折叠项展开后可绑定 managed connection 并隐藏宿主选择器。
 - A4：opencode/pi 现行为零回退（现有绿测试保持绿：task-status/ProviderModelLinkageSelect/AiConnectionField 套件）。
 - A5：AgentConfigForm.render 契约重定位后（AMB-450），上述新用例入新契约文件。
 - A6（default connection/内嵌绑定）：a) 切 harness 后双 schema 解析仍分别产出 modelAiBinding 与运行时绑定且互不串扰；b) responsible_user 绑定经 personalAiDefault 解析出的账号参与 compat 校验（现树 L1214-1215 行为保持）；c) hermes（R3 落地后）内嵌绑定写入即含 provider/models 联动（modelAiBinding 形态），清除绑定/改绑后 provider 字段为 undefined；d) selectDefault 未设置时 responsible_user 模式不生效（上游原语义）。
