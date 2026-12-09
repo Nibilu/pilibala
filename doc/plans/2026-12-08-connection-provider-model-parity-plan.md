@@ -50,4 +50,4 @@
 - preview-pause 调试器移植；共享路由层语义变更；pi 配置文件机制重做；上游 compat-effect 移除。
 
 ## receipts（完成后追加）
-- （空——按任务完成顺序回填: 日期 / commit / 验证计数 / 偏离说明）
+- 2026-12-08 T1+T2 — commit（本次）：切换尾分支 `{}` → `{ provider: undefined }`（含 pre-merge 注释原样回填）；AiConnectionField 调用处新增 hermes onChange provider 清除 + `onClear`（恢复 "Default connection" 选项，R2b/D15）。验证：typecheck 0 错；AiConnectionField 19 绿 + ProviderModelLinkageSelect 18 绿 + AgentActionButtons 8 绿；:3104 部署后浏览器实测 dfdf（codex_local）Connection 下拉出现 "Default connection" 选项（index-CYNP9ZW9）。偏离：A1 的 jsdom 切换断言与 A2 的 auto-rebind 断言随 T5 新契约文件落（现 render 契约文件为 AMB-450 待重定位状态，不往 38 失败的文件里加用例）；A2b 已浏览器级验证。

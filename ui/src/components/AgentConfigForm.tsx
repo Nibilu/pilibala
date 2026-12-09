@@ -2198,7 +2198,10 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                             ? {
                                 ...pilibalaRunnerTransitionConfig(adapterType, eff("adapterConfig", "model", config.model)),
                               }
-                          : {}),
+                          // Local -> local: drop the old adapter's provider/model so the
+                          // stale selection can't bleed through eff()'s fallback to
+                          // config.provider; the save path strips undefined anyway.
+                          : { provider: undefined }),
                       },
                     }));
                   }
@@ -2218,7 +2221,24 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
             model={String(eff("adapterConfig", "model", config.model) ?? "")} environmentId={currentDefaultEnvironmentId || undefined} legacy
             onChange={binding => {
               mark("runtime", "runtimeConfig", { ...(runtimeOverlay ?? runtimeConfig), aiConnection: binding });
+              // A managed connection owns provider routing at run time (the
+              // projection overrides adapterConfig.provider), so a stale
+              // provider value must not survive a bind change on the hermes
+              // pair guard (pre-merge onBindingChange semantics).
+              if (adapterType === "hermes_local") {
+                mark("adapterConfig", "provider", undefined);
+              }
               if (accountBoundCatalog && hashKey([modelAiBinding ?? null]) === hashKey([binding ?? null])) void refreshConnectionModels();
+            }}
+            onClear={() => {
+              // "Default connection": drop the explicit binding and return the
+              // agent to its own native provider/models config (pre-merge
+              // onBindingClear semantics; AiConnectionSelect renders the
+              // option only when onClear is provided).
+              mark("runtime", "runtimeConfig", { ...(runtimeOverlay ?? runtimeConfig), aiConnection: null });
+              if (adapterType === "hermes_local") {
+                mark("adapterConfig", "provider", undefined);
+              }
             }} />}
 
           {showInlineAdapterTestEnvironmentFeedback && !props.compactTestFeedback && (testActionError || testEnvironment.error) && (
