@@ -32,11 +32,14 @@
 - 风险: 与上游 compat-effect（D5）交互——绑定移除后回原生路径应自然呈现（overlay.aiConnection 移除 → usesManagedConnection=false）；需用例覆盖"移除不兼容 binding 后原生下拉回归"
 - 依赖: T2（onChange 清除语义在 hermes 分支内实现）
 
-### T4 auto-rebind 语义恢复评估（R4）
-- 依据: pre-merge ProviderModelLinkageConnection 内建 mismatch 检测→onAutoRebind；现 AiConnectionField 无
-- 方案: T3 落地后，hermes 走 linkage 组件即自动获得（若组件当前版本仍内建该检测——实施时核对 ProviderModelLinkageSelect 源码；若上游已把检测移入 NewAgentSetup 专用路径，则把 pre-merge 的 `handleConnectionAutoRebind` 语义接到 hermes 的 onBindingChange 前）
-- 验证: A2 后半 —— 绑定不服务所选模型 → 自动改绑 + provider 清除 + 表单显示改绑提示（autoReboundConnection）
-- 依赖: T3
+### T4 非 hermes 的 mismatch 处理 + unsupported 列表门控（R4 残余 + PRD §3.7 裁决 #3）
+- 依据: pre-merge auto-rebind 由 ProviderModelLinkageModelSelect 的 mismatch 检测驱动，对所有 local 生效；方式 A 下非 hermes 保留上游 ModelDropdown/AiConnectionField 基底，mismatch 检测需另接。另有用户裁决 #3：unsupported 连接对普通用户隐藏、仅管理权限用户置灰。
+- 改动:
+  1. **mismatch 处理（非 hermes）**: AgentConfigForm 的 ModelDropdown onChange（~L2301）——当 `connectionModels` 存在且所选模型不在绑定连接 catalog（或无绑定而所选模型需账号目录）时：优先在可见连接中找服务该模型的连接自动改绑（mark runtime.aiConnection），找不到则在模型项下方显示提示（复用现 error/notice 样式）；不引入新组件。hermes 的对应能力由 T3 的 linkage onAutoRebind 承载，不重复实现。
+  2. **unsupported 门控**: `AiConnectionSelect` 的 `unsupported.map` 置灰块与协议脚注包在 `canManageConnections` 条件内（该字段已在 accounts 响应，AiConnectionField 透传给 AiConnectionSelect 新 prop）；普通用户隐藏。已选中不兼容项的解释保留（AMB-431）。
+  3. **AMB-318 收尾**: 状态核实（generic gateway→pi 投影已实现，5645da412e）→ 按验收建议跑一遍（pi agent 配置页可见网关连接→run env 注入→composer 目录）→ 关单。
+- 验证: jsdom——mismatch 自动改绑/提示两分支；unsupported 列表对 canManageConnections=false 隐藏、true 置灰；浏览器实测 pi agent 网关连接可见性
+- 依赖: T2（同文件）；可与 T3 并行
 
 ### T5 测试契约重定位（AMB-450）+ 新语义用例
 - 按 origin 17 用例新契约重写 `AgentConfigForm.render.test.tsx`（品牌归一化），fork-era 断言迁移: provider 清理（T1/T2/T4）、hermes 双路径（T3）以新 UI 宿主重驱动；fork-only 无法驱动场景 it.skip + TODO(port)

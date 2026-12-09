@@ -28,7 +28,7 @@
 | D6 | opencode openrouter 前缀 | `aiRoutingModel` 给 opencode_local 加注册前缀；表单 `modelProvider` 特判 openrouter 绑定 | 完全一致 | 存活 ✓ |
 | D7 | opencode 切换默认模型 / live discovery 仅 local env | DEFAULT_OPENCODE_LOCAL_MODEL + 本地环境提示 | 一致 | 存活 ✓ |
 | D8 | pi_local 选择器语义 | connection 必选（不 allowDefault）、groupByProvider、thinking 档位 [auto/off/minimal/low/medium/high/xhigh] | 一致 | 存活 ✓ |
-| D9 | AMB-318 pi-custom 投影 + 兼容矩阵放行 | 未实现（AMB-311 P5 立项） | 未实现 | 非合并回归；维持立项 |
+| D9 | ~~AMB-318 pi-custom 投影~~ **通用网关→pi 投影（2026-12-08 修正：已实现，issue 状态陈旧）** | **已实现**：`5645da412e`（generic gateway connections → pi_local via providers projection）+ `31d35966ae`（网关探测凭据，AMB-372）；`isAiRoutingCompatible` 通用分支含 pi_local；`managedProviderRouting` 经 PILIBALA_PI_PROVIDERS 投影（ai-provider-routing.ts L66-74，凭据只进子进程 env） | merge 保留完整 | **存活 ✓；AMB-318 issue 状态 backlog 为陈旧记录——按验收建议核实后关单，不需重新开发** |
 | D10 | 共享矩阵/路由层 merge 变更 | — | 纯增量：plugin transport、catalog slug、OPENCODE credential env keys | 无回归 ✓ |
 | D11 | hermes 运行时 HERMES_HOME 凭据池（无 managed connection 时） | adapter 读宿主 ~/.hermes provider/key 池，与 board 用户无关 | 服务端 lane 分裂后 adapter 行为保留（playbook hermes-lane 规则） | 存活 ✓（PRD 只需保证编辑表单 D3 不阻碍该路径） |
 | D12 | **agent 配置内嵌绑定（default connection）的双 schema 解析** | `effectiveAiConnectionRaw`（runtimeOverlay ?? runtimeConfig）同时按 `aiConnectionBindingSchema`（modelAiBinding = provider/models 联动绑定，驱动 modelCacheIdentity/accountBoundCatalog/connectionModels 查询/hermes 运行时写入 L1106）与 `aiRuntimeConnectionBindingSchema`（运行时路由）双解析 | 结构一致：`currentAiConnection` 同源双解析（L768/1187/1193/1204），accountBoundCatalog + modelCacheIdentity 存活 | 存活 ✓（回归测试锁定） |
@@ -69,6 +69,20 @@
 2. harness 切换后上游 compat-effect（移除不兼容 binding）保留，作为第二道防线。
 3. 连接↔模型 mismatch → auto-rebind（以 merge 前 ProviderModelLinkageConnection 语义为准），并在 auto-rebind 中执行 hermes provider 清除。
 4. AMB-431：不兼容连接在选择器中保持可见并解释（现 `AiConnectionSelect` incompatible 分支，存活项，回归测试锁定）。
+
+### 3.7 connection 列举与可见性（2026-12-08 用户三类裁决 + 代码事实补全）
+
+**两类 "default" 严格区分**（用户问询的答案）：
+1. **"Default connection"**（fork 语义，merge 前统一命名 ✓）：清空显式绑定 → agent 回到**自身 native 配置**。无论 native 配置来自 signin（subscription：claude OAuth→CLAUDE_CODE_OAUTH_TOKEN、codex→CODEX_HOME、antigravity→GEMINI_HOME）还是配置文件解析（hermes 宿主 config、pi ~/.pi managed home），呈现统一为这一个选项。merge 前不存在第二种 default。
+2. **"Responsible user's default"**（上游 D13 新增）：不是 native 配置——是**延迟绑定模式**（binding.mode=responsible_user），运行时经 personalAiDefault 解析为负责人个人默认账号；前提是公司级 default 已由 selectDefault 显式设置。两者名字相近但层不同：一个继承 agent 自身配置，一个解析"人"。
+
+**多 provider 联动 picker**：hermes = provider 下拉 → provider-scoped 模型发现（T3）；非 hermes = ModelDropdown `groupByProvider` + 矩阵的模型前缀约束（`model.startsWith(provider/)`，openrouter/路由类强制）+ T4 的 mismatch 处理。
+
+**列举与可见性规则（裁决 #2/#3 + 代码事实）**：
+1. **权限层（已实现，无需改）**：连接 grant 为 user（subjectUserId）或 organization（audience 成员）；服务端 accounts 列表已按 `canUseCredential` 过滤（ai-connections.ts L239）——无权限连接**不下发**，天然不显示。
+2. **harness 兼容矩阵事实（裁决 #2 的核对结果）**：claude_local = anthropic 订阅(signin)/api_key + bedrock 路由 + **openrouter 路由**（"不支持第三方"指不收任意 api_key 网关，openrouter 路由例外）；codex_local = openai 订阅/api_key + responses 协议 + openrouter 路由（通用 chat_completions 网关不兼容，"对第三方兼容性差"属实）；通用网关（chat_completions+baseUrl）= opencode/hermes/**pi（经 PILIBALA_PI_PROVIDERS 投影）**；antigravity 仅 google；copilot_runtime 仅 github。
+3. **unsupported 项的门控（裁决 #3，需改动）**：现树 `AiConnectionSelect` 把 unsupported 连接对**所有人**置灰列出（附协议脚注）→ 改为按 `canManageConnections`（响应已携带，L262；viewer 角色与无 `connections:configure` capability 者为 false）门控：普通用户**隐藏** unsupported 列表及脚注；有管理权限用户保留置灰+解释。
+4. **保留的例外**：当前**已选中**的不兼容连接仍显示置灰+原因（AMB-431 核心语义——这是既有绑定的错误态说明，不是列表项；对所有可见者保留，含普通用户）。
 
 ## 4. 验收标准
 
