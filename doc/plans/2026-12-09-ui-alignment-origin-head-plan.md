@@ -5,12 +5,11 @@
 
 ## 处置分层
 
-### Tier B — 隔离区（保持 merge 前 fork UI/UX，冻结）
-- `ui/src/components/AgentConfigForm.tsx`（+ render test）
-- `ui/src/components/ai-connections/*`（AiConnectionField/AiConnectionPoolConnector/AiConnectionSelect/AiProviderSetup/useConnectionModels）
-- `ui/src/lib/connection-model-linkage.ts`、`ProviderModelLinkage*`
-- **adapters 配置面**（harness/runtime 设置页渲染的 adapter config fields）：`ui/src/adapters/{hermes-gateway,hermes-local,pi-local}/*`、`adapter-display-registry.ts`、`schema-config-fields.tsx`、`adapters/types.ts`、`use-adapter-capabilities.ts`（14 个差异文件默认保持 fork；`transcript.ts` 为聊天面随 Tier C）
-- 语义依据：connection/provider/models 联动（AMB-431 等）归属此页
+### Tier B — 隔离区（用户 2026-12-09 精化：功能级隔离）
+**定义**：merge 前 fork 新增**功能**保持 fork 行为——connection/provider/models 联动、quiet/verbose output 等 adapter 配置字段；**页面样式/布局/导航栏等其他一切跟新版**（origin HEAD）。
+- 功能载体文件先冻结保持 fork（现状执行）：`AgentConfigForm.tsx`（+render test）、`ai-connections/*`、`connection-model-linkage.ts`、`ProviderModelLinkage*`、`adapters/{hermes-gateway,hermes-local,pi-local}/*`、`adapter-display-registry.ts`、`schema-config-fields.tsx`、`adapters/types.ts`、`use-adapter-capabilities.ts`、`new-agent/NewAgentSetup.tsx`（含 quiet/verbose 字段，origin 无）
+- **后续任务（对齐落地后）**：设置页现代化——以 origin 的 AgentConfigForm 新版布局为基底，把 fork 功能块（ProviderModelLinkage 选择器、Default connection 语义、adapter providers、auto-rebind、quiet/verbose 等 adapter 字段、adapter-aware 行为）移植进去；逐 adapter 验收矩阵（9 类型，见 PRD §3.2/§3.7）复验
+- `transcript.ts` 为聊天面随 Tier C
 
 ### Tier C — 对齐区（升级为 origin HEAD，品牌归一化 paperclip→pilibala）
 - 179 个共享差异文件：components 64 / lib 45 / pages 28 / hooks 9 / context 7 / api 5 / features 3 + index.css / main.tsx
