@@ -47,7 +47,7 @@
 6. Execution engine 仍由 `adapterConfig.engine` 决定（cli/acp），切换 provider 不动 engine。
 
 ### 3.2 pi_local
-1. **native 继承走连接选择器的 "Default connection" 选项**（T2 已恢复）：`listAdapterProviders` 仅 hermes 实现（registry.ts L1302 "currently hermes_local"），pi 无 provider catalog → merge 前的 "Model provider" 下拉对 pi 从未渲染；pi 的 native 模型配置（~/.pi managed home + env 凭据，AMB-311 语义）通过"清空绑定回到 agent 默认配置"继承，不通过 provider 下拉。
+1. **native 继承的两态呈现（2026-12-08 逐 adapter 实测校正）**：`listAdapterProviders` 仅 hermes 实现（registry.ts L1302 "currently hermes_local"），pi 无 provider catalog → "Model provider" 下拉对 pi 从未渲染。pi 的 native 继承呈现为**两态**：无绑定时 = LegacyNotice（"Existing authentication — not managed by Connections" + "Choose a managed connection" adopt CTA）；有绑定时 = 连接选择器内的 "Default connection" 选项（清空绑定回到 native）。两者 merge 前后行为一致（AiConnectionField.tsx 0 diff；pre-merge linkage 组件同样向其传 legacy）。
 2. 托管路径：connection 必选（pi 在模型 picker 无 allowDefault）、模型列表按 provider 分组（`groupByProvider`，`!connectionModels && !modelAiBinding` 时 live/native 发现）。
 3. thinking 档位保留 auto/off/minimal/low/medium/high/xhigh（键 `thinking`）。
 4. 自定义网关可见性 = AMB-318（routing.kind=pi-custom + 服务端 providers 投影 + 矩阵放行）；在落地前，公司网关连接对 pi 不可见是**已知限制**而非缺陷。native 继承与 AMB-318 正交：一个继承 agent 自身配置，一个放行系统 connections。
