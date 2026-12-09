@@ -13,6 +13,7 @@ import { adaptersApi } from "../api/adapters";
 import { canQualifyRunnerEnvironment, qualifyRunnerEnvironment } from "../lib/qualify-claude-setup";
 import { aiRoutingHarness } from "@pilibalaai/shared";
 import { AiConnectionField } from "./ai-connections/AiConnectionField";
+import { ProviderModelLinkageConnection, ProviderModelLinkageModelSelect } from "./ai-connections/ProviderModelLinkageSelect";
 import { isAiConnectionCompatibleForSelection, personalAiDefault } from "./ai-connections/model";
 import { aiConnectionsApi } from "@/api/ai-connections";
 import { aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema, isAiConnectionCompatible } from "@pilibalaai/shared";
@@ -1184,13 +1185,61 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
       ? "Pilibala Sandbox"
       : "Local";
 
-  const modelProvider = adapterType === "opencode_local" && aiConnectionBindingSchema.safeParse(currentAiConnection).data?.provider === "openrouter" ? "openrouter" : runnerProvider;
+  // AMB-431/AMB-326 pre-merge parity: the native provider catalog (only
+  // hermes_local implements listProviders) scopes model discovery, and the
+  // legacy `auto` provider value means "inherit the host Hermes config".
+  const configuredModelProvider = String(eff("adapterConfig", "provider", config.provider ?? "") ?? "");
+  const selectedModelProvider = adapterType === "hermes_local" && configuredModelProvider === "auto"
+    ? ""
+    : configuredModelProvider;
+  const adapterProviders = useQuery({
+    queryKey: ["agents", selectedCompanyId, "adapter-providers", adapterType],
+    queryFn: () => agentsApi.adapterProviders(selectedCompanyId!, adapterType),
+    enabled: Boolean(selectedCompanyId && isLocal),
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const hasProviderCatalog = adapterType === "hermes_local" || Boolean(adapterProviders.data?.length);
+  const detectedHermesModel = useQuery({
+    queryKey: queryKeys.agents.detectModel(selectedCompanyId ?? "none", "hermes_local"),
+    queryFn: () => agentsApi.detectModel(selectedCompanyId!, "hermes_local"),
+    enabled: Boolean(selectedCompanyId && adapterType === "hermes_local" && !selectedModelProvider),
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const runtimeAiBinding = isCreate
+    ? undefined
+    : aiConnectionBindingSchema.safeParse(currentAiConnection).data;
+  const usesManagedConnection = Boolean(runtimeAiBinding);
+  const linkageProviderBaseUrl = (adapterProviders.data ?? []).find(
+    (provider) => provider.name === selectedModelProvider,
+  )?.baseUrl ?? null;
+  const modelProvider = adapterType === "opencode_local" && aiConnectionBindingSchema.safeParse(currentAiConnection).data?.provider === "openrouter"
+    ? "openrouter"
+    : adapterType === "hermes_local"
+      ? (selectedModelProvider || detectedHermesModel.data?.provider || undefined)
+      : runnerProvider;
   const runnerAcpxAgent = adapterType === "pilibala_runner" && runnerProvider === "acpx"
     ? String(isCreate ? props.values.adapterSchemaValues?.acpxAgent ?? "claude" : eff("adapterConfig", "acpxAgent", config.acpxAgent ?? "claude")) : undefined;
   const cloud = Boolean(useCloudInstance());
   const harnessPolicy = useCloudHarnessPolicy();
   const cloudHarnessAllowed = !cloud || harnessPolicy.isCloudHarnessAllowed(adapterType, { provider: runnerProvider, acpxAgent: runnerAcpxAgent });
   const modelAiBinding = aiConnectionBindingSchema.safeParse(currentAiConnection).data;
+  const [autoReboundConnection, setAutoReboundConnection] = useState<string | null>(null);
+  const handleConnectionAutoRebind = (connectionName: string, binding: import("@pilibalaai/shared").AiConnectionBinding) => {
+    if (autoReboundConnection === connectionName) return;
+    mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: binding });
+    if (adapterType === "hermes_local") {
+      // Same stale-provider rule as the manual bind handler: the managed
+      // connection owns provider routing, and the hermes pair guard validates
+      // (provider, model) against the provider's live catalog, which would
+      // reject a model the connection serves.
+      mark("adapterConfig", "provider", undefined);
+    }
+    setAutoReboundConnection(connectionName);
+  };
   const aiAccounts = useQuery({
     queryKey: ["ai-connections", selectedCompanyId, isCreate ? undefined : props.agent.id],
     queryFn: () => aiConnectionsApi.list(selectedCompanyId!, isCreate ? undefined : props.agent.id),
@@ -2216,7 +2265,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
               action="load agent setup data" retrying={runnerDiscoveryView.isFetching}
               onRetry={runnerDiscoveryView.retry} />
           )}
-          {!isExternalRunner && !isCreate && selectedCompanyId && <AiConnectionField companyId={selectedCompanyId} agentId={props.agent.id} agentName={props.agent.name} adapterType={aiRoutingHarness(adapterType, eff("adapterConfig", "provider", config.provider), eff("adapterConfig", "acpxAgent", config.acpxAgent))}
+          {!isExternalRunner && !isCreate && selectedCompanyId && adapterType !== "hermes_local" && <AiConnectionField companyId={selectedCompanyId} agentId={props.agent.id} agentName={props.agent.name} adapterType={aiRoutingHarness(adapterType, eff("adapterConfig", "provider", config.provider), eff("adapterConfig", "acpxAgent", config.acpxAgent))}
             routerAdapterType={adapterType} value={aiRuntimeConnectionBindingSchema.safeParse(currentAiConnection).data}
             model={String(eff("adapterConfig", "model", config.model) ?? "")} environmentId={currentDefaultEnvironmentId || undefined} legacy
             onChange={binding => {
@@ -2293,7 +2342,138 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
           )}
 
           {renderAdapterFields("adapter")}
-          {isLocal && cloudHarnessAllowed && (<>
+          {isLocal && cloudHarnessAllowed && adapterType === "hermes_local" && (<>
+              {/* Pre-merge hermes native path (AMB-431/AMB-326): the native
+                  provider select leads with "Default (Hermes config)" — the
+                  agent's own host Hermes provider/model; the managed connection
+                  binding lives behind the collapsed Advanced section of the
+                  linkage, and the model picker auto-rebinds when the bound
+                  connection does not serve the chosen model. */}
+              {hasProviderCatalog && !usesManagedConnection && (
+                <Field
+                  label="Model provider"
+                  hint="Default uses the provider and model configured on the Hermes host. Choose a provider to route this agent elsewhere."
+                >
+                  <NativeSelect
+                    aria-label="Model provider"
+                    value={selectedModelProvider}
+                    onChange={(event) => {
+                      const provider = event.target.value;
+                      mark("adapterConfig", "provider", provider || undefined);
+                      mark("adapterConfig", "model", undefined);
+                    }}
+                  >
+                    <option value="">
+                      {`Default (Hermes config)${detectedHermesModel.data?.provider ? ` — ${detectedHermesModel.data.provider}` : ""}`}
+                    </option>
+                    {(adapterProviders.data ?? []).map((provider) => (
+                      <option key={provider.name} value={provider.name}>{provider.label}</option>
+                    ))}
+                  </NativeSelect>
+                  {!selectedModelProvider && detectedHermesModel.data?.model && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Hermes default: {detectedHermesModel.data.model}
+                    </p>
+                  )}
+                </Field>
+              )}
+              {!isExternalRunner && !isCreate && selectedCompanyId && (
+                <ProviderModelLinkageConnection
+                  companyId={selectedCompanyId}
+                  agentId={props.agent.id}
+                  agentName={props.agent.name}
+                  harness={aiRoutingHarness(adapterType, eff("adapterConfig", "provider", config.provider), eff("adapterConfig", "acpxAgent", config.acpxAgent))}
+                  routerAdapterType={adapterType}
+                  binding={runtimeAiBinding}
+                  model={String(eff("adapterConfig", "model", config.model) ?? "")}
+                  environmentId={currentDefaultEnvironmentId || undefined}
+                  legacy
+                  advancedConnection
+                  onBindingChange={binding => {
+                    mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: binding });
+                    // A managed connection owns provider routing at run time
+                    // (the projection overrides adapterConfig.provider), so a
+                    // stale provider value must not survive a bind change on
+                    // the hermes pair guard; the account-bound catalogs also
+                    // need their model list refresh.
+                    mark("adapterConfig", "provider", undefined);
+                    if (accountBoundCatalog && hashKey([modelAiBinding ?? null]) === hashKey([binding ?? null])) void refreshConnectionModels();
+                  }}
+                  onBindingClear={() => {
+                    mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: null });
+                    mark("adapterConfig", "provider", undefined);
+                  }}
+                />
+              )}
+              <ProviderModelLinkageModelSelect
+                companyId={selectedCompanyId}
+                harness={aiRoutingHarness(adapterType, runnerProvider, runnerAcpxAgent)}
+                linkageDisabled={isCreate || !selectedCompanyId}
+                onAutoRebind={handleConnectionAutoRebind}
+                modelValue={currentModelId}
+                binding={modelAiBinding}
+                fallbackModels={fetchedModels ?? externalModels ?? []}
+                fallbackModelsLoading={refreshingModels || fetchedModelsView.kind === "reconnecting"}
+                providerBaseUrl={linkageProviderBaseUrl}
+                onModelSelect={(resolvedId, rawId) => {
+                  const supportedEfforts = setupEfforts(adapterType, rawId);
+                  const clearUnsupportedEffort = ["codex_local", "claude_local", "grok_local"].includes(adapterType)
+                    && Boolean(currentThinkingEffort)
+                    && !supportedEfforts.includes(String(currentThinkingEffort));
+                  if (isCreate) {
+                    set!({
+                      model: rawId,
+                      ...(clearUnsupportedEffort ? { thinkingEffort: "" } : {}),
+                    });
+                    return;
+                  }
+                  // Picking a model from a provider-scoped catalog while
+                  // "Default (Hermes config)" is selected would persist an
+                  // orphan pair: Hermes keeps a slash-form id whole and
+                  // resolves it against whatever provider its host state
+                  // holds, so the run mis-routes (AMB-326 T0). Pin the
+                  // provider the catalog was scoped to. The untouched
+                  // host-default pair (no pick) keeps its Default semantics.
+                  if (
+                    !usesManagedConnection
+                    && !selectedModelProvider
+                    && modelProvider
+                    && modelProvider !== "auto"
+                    && (resolvedId || rawId)
+                  ) {
+                    mark("adapterConfig", "provider", modelProvider);
+                  }
+                  mark("adapterConfig", "model", resolvedId || rawId || undefined);
+                  if (clearUnsupportedEffort) {
+                    for (const key of ["modelReasoningEffort", "reasoningEffort", "effort"]) mark("adapterConfig", key, undefined);
+                  }
+                }}
+                onRefreshModels={accountBoundCatalog || supportsAdapterModelRefresh(adapterType) ? handleRefreshModels : undefined}
+                refreshingModelsFallback={refreshingModels}
+                modelDropdownProps={{
+                  // allowDefault/required are the pre-merge expressions
+                  // evaluated for hermes_local (no overlap with the excluded
+                  // adapters, runnerAcpxAgent undefined here).
+                  defaultLabel: undefined,
+                  allowDefault: true,
+                  required: false,
+                  groupByProvider: false,
+                  preserveOrder: Boolean(connectionModels) || adapterCuratesModelOrder(adapterType),
+                  creatable: true,
+                  detectedModel: connectionModels ? undefined : detectedModel,
+                  detectedModelCandidates: connectionModels ? [] : (detectedModelData?.candidates ?? []).filter(
+                    (candidateId) => !(fetchedModels ?? []).some((m) => m.id === candidateId),
+                  ),
+                  onDetectModel: connectionModels
+                    ? undefined
+                    : async () => {
+                        const result = await refetchDetectedModel();
+                        return result.data?.model ?? null;
+                      },
+                }}
+              />
+          </>)}
+          {isLocal && cloudHarnessAllowed && adapterType !== "hermes_local" && (<>
               <ModelDropdown
                 models={models}
                 loadingModels={connectionModels?.isLoading ?? (fetchingModels || fetchedModelsView.kind === "reconnecting")}
