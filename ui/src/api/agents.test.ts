@@ -4,13 +4,31 @@ import { ApiError, api } from "./client";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("reports a shortname conflict from the server without retrying", async () => {
+it("resolves an ambiguous shortname via the company-list fallback (fork semantics)", async () => {
+  const error = new ApiError("Agent reference is ambiguous", 409, {});
+  const options = { signal: new AbortController().signal };
+  const get = vi.spyOn(api, "get")
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce([
+      { id: "a-1", urlKey: "research-agent", status: "active" },
+      { id: "a-2", urlKey: "research-agent", status: "terminated" },
+    ] as never)
+    .mockResolvedValueOnce({ id: "a-1" } as never);
+
+  await expect(agentsApi.get("research-agent", "company-1", options)).resolves.toEqual({ id: "a-1" });
+  expect(get).toHaveBeenNthCalledWith(1, "/agents/research-agent?companyId=company-1", options);
+  expect(get).toHaveBeenNthCalledWith(2, "/companies/company-1/agents", options);
+  expect(get).toHaveBeenNthCalledWith(3, "/agents/a-1?companyId=company-1", options);
+});
+
+it("rethrows the ambiguity error when the company-list fallback cannot disambiguate", async () => {
   const error = new ApiError("Agent reference is ambiguous", 409, {});
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   const options = { signal: new AbortController().signal };
 
   await expect(agentsApi.get("research-agent", "company-1", options)).rejects.toBe(error);
-  expect(get).toHaveBeenCalledExactlyOnceWith("/agents/research-agent?companyId=company-1", options);
+  // Direct lookup + one list-scan attempt, then the original 409 propagates.
+  expect(get).toHaveBeenCalledTimes(2);
 });
 
 describe("agentsApi.retryFailedRun", () => {
