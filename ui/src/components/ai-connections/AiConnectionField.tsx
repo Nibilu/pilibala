@@ -179,6 +179,7 @@ export function AiConnectionField({
         loading={accounts.isPending || accountsView.kind === "reconnecting"}
         error={accountsView.kind === "error" ? describeError(accounts.error).body : undefined}
         onClear={onClear}
+        canManageConnections={accounts.data?.canManageConnections ?? true}
         onChange={(binding) =>
           changeBinding(aiConnectionBindingSchema.parse(binding))
         }

@@ -45,7 +45,9 @@ export function AiConnectionSelect({
   adapterType,
   model,
   onUseHarnessAuth,
-}: AiConnectionPickerProps & { adapterType: string; model?: string; /** Clears the explicit binding: front and back both fall back to the agent's default config. */ onClear?: () => void; onUseHarnessAuth?: () => void }) {
+  /** PRD §3.7 ruling 3: greyed unsupported entries are a manager-only view; hidden for everyone else. */
+  canManageConnections = true,
+}: AiConnectionPickerProps & { adapterType: string; model?: string; /** Clears the explicit binding: front and back both fall back to the agent's default config. */ onClear?: () => void; onUseHarnessAuth?: () => void; canManageConnections?: boolean }) {
   const selectId = useId();
   const personal = personalAiDefault(connections, requirement, currentUserId);
   const selected =
@@ -169,7 +171,7 @@ export function AiConnectionSelect({
               <ConnectionLabel connection={c} label={`${aiConnectionDisplayLabel(c)}${c.status !== "connected" ? " · Reconnect" : ""}`} wrap />
             </SelectItem>
           ))}
-          {unsupported.map((c) => (
+          {canManageConnections && unsupported.map((c) => (
             <SelectItem key={`unsupported-${c.id}`} value={`unsupported-${c.id}`} disabled>
               <ConnectionLabel connection={c} label={`${aiConnectionDisplayLabel(c)} · Not usable with this harness`} wrap />
             </SelectItem>
@@ -190,7 +192,7 @@ export function AiConnectionSelect({
       {!readOnly && onReconnect && !loading && !error && (
         <Button type="button" variant="outline" onClick={onReconnect}>Reconnect account</Button>
       )}
-      {!loading && !error && unsupported.length > 0 && (
+      {!loading && !error && canManageConnections && unsupported.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {unsupported.length === 1
             ? "1 saved connection is not usable with this harness."

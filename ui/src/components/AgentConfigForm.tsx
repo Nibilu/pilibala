@@ -14,6 +14,7 @@ import { canQualifyRunnerEnvironment, qualifyRunnerEnvironment } from "../lib/qu
 import { aiRoutingHarness } from "@pilibalaai/shared";
 import { AiConnectionField } from "./ai-connections/AiConnectionField";
 import { ProviderModelLinkageConnection, ProviderModelLinkageModelSelect } from "./ai-connections/ProviderModelLinkageSelect";
+import { resolveConnectionModelLinkage } from "@/lib/connection-model-linkage";
 import { isAiConnectionCompatibleForSelection, personalAiDefault } from "./ai-connections/model";
 import { aiConnectionsApi } from "@/api/ai-connections";
 import { aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema, isAiConnectionCompatible } from "@pilibalaai/shared";
@@ -2494,6 +2495,21 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                   if (clearUnsupportedEffort) {
                     for (const key of ["modelReasoningEffort", "reasoningEffort", "effort"]) mark("adapterConfig", key, undefined);
                   }
+                  // Pre-merge auto-rebind (R4, non-hermes): when the bound
+                  // routing connection does not serve the chosen model,
+                  // rebind to a visible compatible connection that does. The
+                  // helper only repairs an actual mismatch and never re-routes
+                  // the host-default (no-binding) path.
+                  if (!isCreate && selectedCompanyId) {
+                    const suggestion = resolveConnectionModelLinkage({
+                      harness: selectedHarness,
+                      model: connectionModels?.resolveModel(v) || v || undefined,
+                      binding: modelAiBinding,
+                      connections: aiAccounts.data?.connections ?? [],
+                      currentUserId: aiAccounts.data?.currentUserId ?? "",
+                    });
+                    if (suggestion) handleConnectionAutoRebind(suggestion.connectionName, suggestion.binding);
+                  }
                 }}
                 open={modelOpen}
                 onOpenChange={setModelOpen}
@@ -2540,6 +2556,12 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                 && currentDefaultEnvironment.driver !== "local" && (
                 <p className="text-xs text-muted-foreground">
                   Live OpenCode model discovery only runs for Local environments. Using the curated list and manual entry for {currentDefaultEnvironment.name}.
+                </p>
+              )}
+
+              {autoReboundConnection && (
+                <p className="text-xs text-muted-foreground">
+                  Switched the AI connection to “{autoReboundConnection}” so the selected model is served by its catalog.
                 </p>
               )}
 
