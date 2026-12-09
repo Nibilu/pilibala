@@ -12,10 +12,12 @@
 - 验证: A1 —— jsdom 用例：pi→hermes→pi 切换后提交 payload 无旧 provider；跑 ProviderModelLinkageSelect/AiConnectionField 套件防回退
 - 风险: save 路径本就剥离 undefined（merge 前注释已确认），无持久化副作用
 
-### T2 hermes 绑定 onChange 的 provider 清除（R2）
-- 文件: 同上，`<AiConnectionField onChange>`（~L2216）
-- 改动: onChange 内对 `adapterType === "hermes_local"` 追加 `mark("adapterConfig", "provider", undefined)`（对齐 pre-merge onBindingChange 语义；onBindingClear 对应"清空绑定"路径——AiConnectionField 清除绑定也走 onChange(binding=null/undefined)，需读组件确认清除回调形态后同处理）
-- 验证: A2 前半 —— jsdom：改绑后 adapterConfig.provider 为 undefined
+### T2 hermes 绑定 onChange 的 provider 清除 + "Default connection" 选项恢复（R2 + R2b/D15）
+- 文件: 同上，`<AiConnectionField …>` 调用处（~L2216）
+- 改动:
+  1. onChange 内对 `adapterType === "hermes_local"` 追加 `mark("adapterConfig", "provider", undefined)`（对齐 pre-merge onBindingChange 语义）
+  2. **传 `onClear`**：`() => { mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: null }); if (adapterType === "hermes_local") mark("adapterConfig", "provider", undefined); }` —— 恢复 AiConnectionSelect 的 "Default connection" 选项（现树组件链完好、仅调用处漏传，AiConnectionSelect L147/155 + AiConnectionField onClear 转发均已验证）
+- 验证: A2 前半 + A2b —— jsdom：改绑后 provider 为 undefined；连接选择器出现 "Default connection" 选项，选中后绑定清空、回到 agent 默认配置
 - 依赖: 无；可与 T1 同批
 
 ### T3 hermes 原生 provider 路径 re-host（R3，中等工作量）
