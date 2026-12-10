@@ -1,4 +1,3 @@
-import { createUuid } from "./uuid";
 /**
  * Cross-tab shared polling coordination (PAP-12557 / Phase 2 of PAP-12542).
  *
@@ -494,7 +493,7 @@ export function getSharedPollingTabId(): string {
 
 function createRandomId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return createUuid();
+    return crypto.randomUUID();
   }
   return `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }

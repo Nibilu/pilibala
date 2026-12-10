@@ -10,6 +10,7 @@ import { TaskChatRunnerTurn } from "./task-chat/TaskChatRunnerTurn";
 import { useRunnerSubmission } from "@/hooks/useRunnerSubmission";
 import type { ComposerRunSettings } from "./task-chat/composer-run-settings";
 import { ComposerRunSettingsPicker } from "./task-chat/ComposerRunSettingsPicker";
+import { ComposerStopButton } from "./task-chat/ComposerStopButton";
 import { ComposerAddMenu, ComposerModeChip } from "./task-chat/ComposerAddMenu";
 import { TaskChatPausedTakeover, type TaskComposerPause } from "./task-chat/TaskChatPausedTakeover";
 import { useEmailComment } from "./EmailMessageCard";
@@ -606,9 +607,6 @@ interface IssueChatThreadProps {
   scheduledRetry?: IssueScheduledRetry | null;
   recoveryAction?: IssueRecoveryAction | null;
   onResolveRecoveryAction?: (outcome: RecoveryResolveOutcome) => void;
-  /** R4/S6 — decide the doctor's fix proposal attached to the recovery action. */
-  onProposalDecisionRecoveryAction?: (decision: { optionId: string; decision: "approved" | "declined" }) => void;
-  proposalDecisionRecoveryActionPending?: boolean;
   onReissueIsolatedRecoveryAction?: (request: RecoveryReissueRequest) => void;
   reissueIsolatedRecoveryActionPending?: boolean;
   onReconcileForwardRecoveryAction?: () => void;
@@ -3873,10 +3871,6 @@ function IssueChatSystemMessage({ message }: { message: ThreadMessage }) {
   const workspaceChange = isTimelineWorkspaceChange(custom.workspaceChange)
     ? custom.workspaceChange
     : null;
-  const reconciliationAnalysis =
-    typeof custom.reconciliationAnalysis === "object" && custom.reconciliationAnalysis
-      ? (custom.reconciliationAnalysis as { agentName: string; attempt: number })
-      : null;
   const interaction = isIssueThreadInteraction(custom.interaction)
     ? custom.interaction
     : null;
@@ -3918,22 +3912,6 @@ function IssueChatSystemMessage({ message }: { message: ThreadMessage }) {
           />
         </div>
       </div>
-    );
-  }
-
-  if (custom.kind === "event" && reconciliationAnalysis) {
-    return (
-      <IssueChatMetadataRow anchorId={anchorId} icon={<ClipboardList className="h-3 w-3" />}>
-        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
-          <span className="font-medium text-foreground">Reconciliation analysis</span>
-          <span className="text-muted-foreground">
-            executed by {reconciliationAnalysis.agentName} (attempt {reconciliationAnalysis.attempt})
-          </span>
-          <a href={anchorId ? `#${anchorId}` : undefined} className="text-xs text-muted-foreground/70 hover:text-foreground hover:underline">
-            {timeAgo(message.createdAt)}
-          </a>
-        </div>
-      </IssueChatMetadataRow>
     );
   }
 
@@ -5149,12 +5127,14 @@ const IssueChatComposer = forwardRef<
     [],
   );
 
+  const canShowStop = Boolean(onStop || stopControl.stopping);
   const showStop =
     !submitting &&
     !attaching &&
     body.trim().length === 0 &&
     composerAttachments.length === 0 &&
-    Boolean(onStop || stopControl.stopping);
+    canShowStop;
+  const showSecondaryStop = canShowStop && !showStop;
 
   async function handleSubmit() {
     if (composerPause) return;
@@ -5859,27 +5839,28 @@ const IssueChatComposer = forwardRef<
         ) : null}
 
         {showStop ? (
-          <Button
-            size="icon-sm"
-            disabled={stopControl.stopping}
-            onClick={() => void stopControl.stop()}
-            aria-label={stopControl.stopping ? "Stopping…" : "Stop"}
-            title="Stop response"
-          >
-            {stopControl.stopping ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            ) : (
-              <Square className="h-4 w-4 fill-current" aria-hidden />
-            )}
-          </Button>
+          <ComposerStopButton
+            stopping={stopControl.stopping}
+            onStop={() => void stopControl.stop()}
+            variant="primary"
+          />
         ) : (
-          <Button
-            size="sm"
-            disabled={!canSubmit}
-            onClick={() => void handleSubmit()}
-          >
-            {submitting ? "Posting..." : "Send"}
-          </Button>
+          <>
+            {showSecondaryStop ? (
+              <ComposerStopButton
+                stopping={stopControl.stopping}
+                onStop={() => void stopControl.stop()}
+                variant="secondary"
+              />
+            ) : null}
+            <Button
+              size="sm"
+              disabled={!canSubmit}
+              onClick={() => void handleSubmit()}
+            >
+              {submitting ? "Posting..." : "Send"}
+            </Button>
+          </>
         )}
       </div>
 
@@ -5956,8 +5937,6 @@ export function IssueChatThread({
   interruption,
   retryPreparing = false,
   onResolveRecoveryAction,
-  onProposalDecisionRecoveryAction,
-  proposalDecisionRecoveryActionPending = false,
   onReissueIsolatedRecoveryAction,
   reissueIsolatedRecoveryActionPending = false,
   onReconcileForwardRecoveryAction,
@@ -6283,9 +6262,12 @@ export function IssueChatThread({
 
   const {
     pending: submissionPending,
+    preparing: runnerPreparing,
+    attemptId: submissionAttemptId,
     takingLonger: submissionTakingLonger,
     begin: beginSubmission,
     reject: rejectSubmission,
+    cancel: cancelSubmission,
     blocked: startupBlocked,
   } = useRunnerSubmission({
     issueId,
@@ -6844,7 +6826,7 @@ export function IssueChatThread({
                     />
                   ))
                 )}
-                {!isRunning && !startupBlocked && issueAssigneeAgentId && (submissionPending || retryPreparing || interruption?.state === "working") ? (
+                {!isRunning && !startupBlocked && issueAssigneeAgentId && (runnerPreparing || retryPreparing) ? (
                   <TaskChatRunnerTurn items={[]} status="queued" startedAtMs={null}
                     agent={agentMap?.get(issueAssigneeAgentId)}
                     agentName={agentMap?.get(issueAssigneeAgentId)?.name}
@@ -6868,8 +6850,6 @@ export function IssueChatThread({
                         agentMap={agentMap}
                         scheduledRetry={scheduledRetry}
                         onResolve={onResolveRecoveryAction}
-                        onProposalDecision={onProposalDecisionRecoveryAction}
-                        proposalPending={proposalDecisionRecoveryActionPending}
                         onReissueIsolated={onReissueIsolatedRecoveryAction}
                         reissuePending={reissueIsolatedRecoveryActionPending}
                         onReconcileForward={onReconcileForwardRecoveryAction}
@@ -7002,9 +6982,17 @@ export function IssueChatThread({
                 mentions={mentions}
                 agentMap={agentMap}
                 hasActiveRun={!!hasActiveRun}
-                // A run still waiting in line is stoppable too: Stop takes the
-                // task out of the agent's queue before it ever starts.
-                onStop={activeRunIds.size > 0 ? onCancelRun : undefined}
+                // A run still waiting in line or starting after submission is
+                // stoppable too: Stop cancels it before the environment boots.
+                onStop={
+                  (activeRunIds.size > 0 || (submissionPending && !startupBlocked)) && onCancelRun
+                    ? async () => {
+                        const targetedAttemptId = submissionAttemptId;
+                        await onCancelRun();
+                        cancelSubmission(targetedAttemptId);
+                      }
+                    : undefined
+                }
                 stopPending={stopPending}
                 stopScope={stopScope}
                 currentUserId={currentUserId}

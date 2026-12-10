@@ -8,14 +8,7 @@ import type { LiveEvent } from "@pilibalaai/shared";
 import { ApiError } from "../../api/client";
 import { instanceSettingsApi } from "../../api/instanceSettings";
 import { heartbeatsApi } from "../../api/heartbeats";
-import {
-  createTranscriptBuilder,
-  getUIAdapter,
-  onAdapterChange,
-  type RunLogChunk,
-  type TranscriptBuilder,
-  type TranscriptEntry,
-} from "../../adapters";
+import { buildTranscript, getUIAdapter, onAdapterChange, type RunLogChunk, type TranscriptEntry } from "../../adapters";
 import { queryKeys } from "../../lib/queryKeys";
 import {
   mergeRunLogChunks,
@@ -195,13 +188,6 @@ export function useLiveRunTranscripts({
 
   const [truncatedRunIds, setTruncatedRunIds] = useState<ReadonlySet<string>>(new Set());
   const missingTerminalLogRunIdsRef = useRef(new Set<string>());
-  // Last observed run status per run, so a running→terminal transition (e.g.
-  // the user stopping the run mid-output) can trigger a full-history backfill.
-  const prevStatusByRunRef = useRef(new Map<string, string>());
-  // Offset the run's very first persisted-log read started at. Live hydration
-  // starts at the newest window; when that run later settles, everything before
-  // that offset still needs to be fetched.
-  const firstReadOffsetByRunRef = useRef(new Map<string, number>());
   // PAP-462 B3: buffered runs that dropped out of the `runs` list, mapped to the
   // wall-clock deadline (ms) after which their buffer may be pruned. A run still
   // inside its grace window is retained across the empty poll; `pruneTick` fires
@@ -212,24 +198,17 @@ export function useLiveRunTranscripts({
   const [pruneTick, setPruneTick] = useState(0);
   // Quiet-output control per run (Agent adapterConfig quiet/verbose). Kept in a
   // ref so callers can pass an inline closure without invalidating the cache.
-  const quietForRunRef = useRef(quietForRun ?? (() => false));
+  const quietForRunRef = useRef<(run: RunTranscriptSource) => boolean>(quietForRun ?? (() => false));
   const hasQuietControl = quietForRun !== undefined;
   quietForRunRef.current = quietForRun ?? quietForRunRef.current;
   const transcriptCacheRef = useRef(new Map<string, {
     adapterType: string;
-    /** Chunk array the builder has consumed so far (identity-compared per element). */
     chunks: RunLogChunk[];
     censorUsernameInLogs: boolean;
     quiet: boolean;
     parserTick: number;
-    builder: TranscriptBuilder;
     transcript: TranscriptEntry[];
   }>());
-  // Last map returned from the transcript memo. When a live chunk produces no
-  // visible transcript entries (quiet-filtered or empty), the memo returns this
-  // same reference so downstream memos bail out instead of re-rendering the
-  // thread for output the current channel would not show anyway.
-  const previousTranscriptByRunRef = useRef<Map<string, TranscriptEntry[]> | null>(null);
   const previousCompanyRef = useRef(companyId);
   useEffect(() => {
     if (previousCompanyRef.current === companyId) return;
@@ -240,7 +219,6 @@ export function useLiveRunTranscripts({
     logIdentityRef.current.clear(); retiredLogIdentitiesRef.current.clear(); sequencesRef.current.clear();
     gapPendingRef.current.clear(); missingTerminalLogRunIdsRef.current.clear();
     absenceDeadlineByRunRef.current.clear(); prevKnownRunIdsRef.current.clear(); transcriptCacheRef.current.clear();
-    previousTranscriptByRunRef.current = null;
   }, [companyId]);
 
   // Tick counter to force transcript recomputation when dynamic parser loads
@@ -356,16 +334,6 @@ export function useLiveRunTranscripts({
         logReadLimitByRunRef.current.delete(runId);
       }
     }
-    for (const runId of prevStatusByRunRef.current.keys()) {
-      if (!retainedRunIds.has(runId)) {
-        prevStatusByRunRef.current.delete(runId);
-      }
-    }
-    for (const runId of firstReadOffsetByRunRef.current.keys()) {
-      if (!retainedRunIds.has(runId)) {
-        firstReadOffsetByRunRef.current.delete(runId);
-      }
-    }
     for (const runId of trimmedSeqFloorByRunRef.current.keys()) {
       if (!retainedRunIds.has(runId)) {
         trimmedSeqFloorByRunRef.current.delete(runId);
@@ -406,36 +374,6 @@ export function useLiveRunTranscripts({
         if (!runById.has(runId)) return;
 
         if (event.type === "heartbeat.run.log") {
-          // Batched broadcast: the payload carries the full per-chunk list so
-          // seq-based dedupe against the persisted log stays exact. Expand it
-          // into the same appendChunks path the single-chunk shape uses.
-          const batched = Array.isArray(payload["chunks"]) ? payload["chunks"] : null;
-          if (batched && batched.length > 0) {
-            const expanded = batched
-              .map((entry) => {
-                if (typeof entry !== "object" || entry === null) return null;
-                const record = entry as Record<string, unknown>;
-                const chunk = readString(record["chunk"]);
-                if (!chunk) return null;
-                const ts = readString(record["ts"]) ?? event.createdAt;
-                const stream =
-                  readString(record["stream"]) === "stderr"
-                    ? "stderr" as const
-                    : readString(record["stream"]) === "system"
-                      ? "system" as const
-                      : "stdout" as const;
-                return {
-                  ts,
-                  stream,
-                  chunk,
-                  seq: readChunkSeq(record["seq"]),
-                  dedupeKey: `log:${runId}:${ts}:${stream}:${chunk}`,
-                };
-              })
-              .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-            if (expanded.length > 0) appendChunks(runId, expanded);
-            return;
-          }
           const binding = bindLog(runId, payload.logStore, payload.logRef);
           if (binding === "stale") return;
           const seq = readChunkSeq(payload.seq);
@@ -639,15 +577,14 @@ export function useLiveRunTranscripts({
     const censorUsernameInLogs = generalSettings?.censorUsernameInLogs === true;
     const cache = transcriptCacheRef.current;
     const currentRunIds = new Set<string>();
-    // Set when any run's visible transcript content actually changed (new
-    // entries appended, a builder rebuilt, or a run added/removed). When a
-    // chunk only produced quiet-filtered entries, nothing visible changed and
-    // the memo returns the previous map reference (see the bail-out below).
-    let visibleChanged = false;
     for (const run of normalizedRuns) {
       currentRunIds.add(run.id);
       const chunks = chunksByRun.get(run.id) ?? EMPTY_RUN_LOG_CHUNKS;
-      const quiet = quietForRunRef.current(run);
+      // Per-run quiet control (Agent adapterConfig quiet/verbose). The value is
+      // part of the cache key: flipping it rebuilds the transcript with the
+      // other channel's density. Without a control the transcript always keeps
+      // full fidelity.
+      const quiet = hasQuietControl ? quietForRunRef.current(run) : false;
       const cached = cache.get(run.id);
       if (
         cached &&
@@ -662,85 +599,25 @@ export function useLiveRunTranscripts({
       }
 
       const adapter = getUIAdapter(run.adapterType);
-      const builderOpts = hasQuietControl ? { censorUsernameInLogs, quiet } : { censorUsernameInLogs };
-      const canIncrement =
-        cached &&
-        cached.censorUsernameInLogs === censorUsernameInLogs &&
-        cached.quiet === quiet &&
-        cached.parserTick === parserTick &&
-        chunks.length > cached.chunks.length;
-      if (canIncrement) {
-        // Prefix-diff against the chunk array the builder already consumed.
-        // Chunk objects are created fresh by the merge step and never mutated,
-        // so element identity is exact: the first diverging index is where the
-        // old parse result stops being valid. A live stream only appends, so
-        // the common case parses just the new tail instead of the whole
-        // history (the O(n²) full rebuild this cache exists to avoid).
-        const priorChunks = cached.chunks;
-        let divergeAt = 0;
-        const limit = Math.min(priorChunks.length, chunks.length);
-        while (divergeAt < limit && priorChunks[divergeAt] === chunks[divergeAt]) {
-          divergeAt += 1;
-        }
-        if (divergeAt === priorChunks.length) {
-          const appended = cached.builder.append(chunks.slice(divergeAt));
-          let flushed = { appended: 0, mutated: false, changed: false };
-          if (isTerminalStatus(run.status)) {
-            // An incomplete trailing line is emitted once, when the stream
-            // ends without a newline — mirroring buildTranscript's trailing
-            // flush. While running it stays buffered and is parsed when a
-            // later chunk completes it.
-            flushed = cached.builder.flush();
-          }
-          cached.chunks = chunks;
-          next.set(run.id, cached.transcript);
-          // Delta coalescing mutates the last entry in place without growing
-          // the array, so the builder's change report — not the array length —
-          // decides whether downstream needs to re-render.
-          if (appended.changed || flushed.changed) visibleChanged = true;
-          continue;
-        }
-        // Mid-array insert/replace (late seq-ordered delivery): the cached
-        // entries no longer match any prefix. Full rebuild — rare, and bounded
-        // by the retention budget.
-        cached.builder.dispose();
-      } else if (cached) {
-        // Quiet/censor/parser settings changed: rebuild from scratch with the
-        // new options. Dispose the stale builder so a stateful parser resets.
-        cached.builder.dispose();
-      }
-
-      // Single parse pass: the builder is the only parser. Its append +
-      // terminal flush reproduce buildTranscript's output exactly (same
-      // stderr/system handling, same trailing-line flush, same quiet
-      // filtering via the shared appendParsedTranscriptLine path).
-      const builder = createTranscriptBuilder(adapter, builderOpts);
-      builder.append(chunks);
-      if (isTerminalStatus(run.status)) builder.flush();
+      const transcript = buildTranscript(chunks, adapter, {
+        censorUsernameInLogs,
+        quiet: hasQuietControl ? quiet : false,
+      });
       cache.set(run.id, {
         adapterType: run.adapterType,
         chunks,
         censorUsernameInLogs,
         quiet,
         parserTick,
-        builder,
-        transcript: builder.entries,
+        transcript,
       });
-      next.set(run.id, builder.entries);
-      visibleChanged = true;
+      next.set(run.id, transcript);
     }
     for (const runId of cache.keys()) {
       if (!currentRunIds.has(runId)) {
         cache.delete(runId);
-        visibleChanged = true;
       }
     }
-    if (!visibleChanged && previousTranscriptByRunRef.current !== null) {
-      // Nothing visible changed (quiet-filtered chunk, settings identical):
-      // reuse the previous map so downstream memos see an unchanged input.
-      return previousTranscriptByRunRef.current;
-    }
-    previousTranscriptByRunRef.current = next;
     return next;
   }, [chunksByRun, generalSettings?.censorUsernameInLogs, normalizedRuns, parserTick]);
 

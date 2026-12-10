@@ -44,13 +44,13 @@ import {
   duplicateAgentName,
   type DuplicateInstructionsBundle,
 } from "../lib/duplicate-agent-payload";
-import { hasAgentSetupHold } from "@pilibalaai/shared";
 import type {
   Agent,
   AgentInstructionsBundle,
   AgentInstructionsFileSummary,
   HeartbeatRun,
 } from "@pilibalaai/shared";
+import { hasAgentSetupHold } from "@pilibalaai/shared";
 
 export function RunButton({
   onClick,
@@ -163,8 +163,8 @@ export function AgentActionButtons({
   companyId,
   size = "sm",
   assignLabel = "Assign Task",
-  assignIcon: AssignIcon = Plus,
   showAssignIcon = true,
+  assignIcon: AssignIcon = Plus,
   showChat = false,
   runLabel = "Run now",
   showStatus = true,
@@ -188,8 +188,8 @@ export function AgentActionButtons({
   companyId?: string | null;
   size?: "sm" | "default";
   assignLabel?: string;
-  assignIcon?: typeof Plus;
   showAssignIcon?: boolean;
+  assignIcon?: typeof Plus;
   showChat?: boolean;
   runLabel?: string;
   showStatus?: boolean;
@@ -219,7 +219,6 @@ export function AgentActionButtons({
    * omitted, failures surface as toasts (used by the list view).
    */
   onActionError?: (message: string | null) => void;
-  /** Called after termination succeeds so callers can leave now-hidden detail routes. */
   onTerminateSuccess?: (agent: Agent) => void;
   /** Extra content rendered just before the overflow menu (e.g. live-run link). */
   children?: React.ReactNode;
@@ -297,8 +296,6 @@ export function AgentActionButtons({
       onActionError?.(null);
       invalidateAgent();
       if (action === "terminate") {
-        const state = (data as Agent).lifecycleState;
-        if (state === "terminating" || state === "cleaning_up") return;
         if (!confirmLateNavigationChanges(agentActionStartedDirtyRef)) return;
         onTerminateSuccess?.(data as Agent);
       }
@@ -406,7 +403,6 @@ export function AgentActionButtons({
       </AlertDialogContent>
     </AlertDialog>
   ) : null;
-
   const terminateDialog = !hideTerminate ? (
     <AlertDialog open={terminateConfirmOpen} onOpenChange={setTerminateConfirmOpen}>
       <AlertDialogContent>
@@ -569,7 +565,6 @@ export function AgentActionButtons({
             onClick={() => openNewIssue({ assigneeAgentId: agent.id })}
             disabled={assignAndRunDisabled}
             title={workActionsDisabled ? workActionsDisabledReason : undefined}
-            aria-label={assignLabel}
           >
             {showAssignIcon && <AssignIcon className="size-4" />}
             {assignLabel}

@@ -205,7 +205,7 @@ export function TrustPresetSection({
                 Want to set more than one containment boundary?{" "}
                 <a
                   className="underline underline-offset-2 hover:text-foreground"
-                  href="https://pilibala.in/ee"
+                  href="https://pilibala.ing/ee"
                   target="_blank"
                   rel="noreferrer"
                 >

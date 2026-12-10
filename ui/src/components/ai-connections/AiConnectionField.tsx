@@ -59,6 +59,8 @@ export function AiConnectionField({
   readOnly = false,
   preferAdvanced = false,
   routerAdapterType,
+  /** Falls back to the harness-provided auth instead of an explicit account connection. */
+  onUseHarnessAuth,
   /** Clears the explicit connection: the agent falls back to its default config front and back. */
   onClear,
   initialWizardProvider,
@@ -77,6 +79,7 @@ export function AiConnectionField({
   readOnly?: boolean;
   preferAdvanced?: boolean;
   routerAdapterType?: string;
+  onUseHarnessAuth?: () => void;
   onClear?: () => void;
   /** Preselect this wizard entry when the connect dialog opens (e.g. the host Hermes provider's matching entry). */
   initialWizardProvider?: "openrouter" | "bedrock" | "gateway" | "local" | "google" | "openai" | "anthropic" | "xai";
@@ -169,6 +172,7 @@ export function AiConnectionField({
       {value?.mode !== "router" && <AiConnectionSelect
         adapterType={adapterType}
           model={model}
+        onUseHarnessAuth={onUseHarnessAuth}
         requirement={{ companyId, provider }}
         connections={accounts.data?.connections ?? []}
         value={value}

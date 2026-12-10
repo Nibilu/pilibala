@@ -5835,6 +5835,7 @@ describe("IssueDetail", () => {
     );
     // Plan existence resolves from the documents list (5c3c41da0).
     mockIssuesApi.listDocuments.mockResolvedValue([{ id: "doc-1", key: "plan" }]);
+    mockIssuesApi.getDocument.mockResolvedValue({ id: "doc-1", key: "plan" });
 
     await act(async () => {
       renderIssueView();

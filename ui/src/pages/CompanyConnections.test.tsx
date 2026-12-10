@@ -136,7 +136,7 @@ describe("CompanyConnections fast-response visibility", () => {
         managed: true,
         managedBy: "pilibala-cloud",
         stackSlug: "acme",
-        cloudBaseUrl: "https://cloud.pilibala.in",
+        cloudBaseUrl: "https://cloud.pilibala.ing",
       },
     });
     try {

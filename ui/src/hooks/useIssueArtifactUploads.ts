@@ -5,7 +5,6 @@ import { issuesApi } from "@/api/issues";
 import { queryKeys } from "@/lib/queryKeys";
 import { uploadedDocumentKey } from "@/lib/issue-artifact-upload";
 import type { ArtifactUploadEntry } from "@/components/artifacts/ArtifactUploadControls";
-import { createUuid } from "@/lib/uuid";
 
 export function useIssueArtifactUploads(issue: Pick<Issue, "id" | "companyId">) {
   const client = useQueryClient();
@@ -36,7 +35,7 @@ export function useIssueArtifactUploads(issue: Pick<Issue, "id" | "companyId">) 
             client.setQueryData<IssueDocument[]>([...queryKeys.issues.documents(issue.id), "list"], current => [document, ...(current ?? []).filter(row => row.id !== document.id)]);
             void client.invalidateQueries({ queryKey: queryKeys.issues.documents(issue.id) });
           } else {
-            const attachment = await issuesApi.uploadAttachment(issue.companyId, issue.id, file);
+            const attachment = await issuesApi.uploadAttachment(issue.companyId, issue.id, file, null, { issueLevel: true });
             client.setQueryData<IssueAttachment[]>(queryKeys.issues.attachments(issue.id), current => [attachment, ...(current ?? []).filter(row => row.id !== attachment.id)]);
             void client.invalidateQueries({ queryKey: queryKeys.issues.attachments(issue.id) });
           }
@@ -53,7 +52,7 @@ export function useIssueArtifactUploads(issue: Pick<Issue, "id" | "companyId">) 
     });
   }, [client, issue.companyId, issue.id]);
 
-  const upload = useCallback((picked: File[]) => enqueue(picked.map(file => ({ id: createUuid(), file }))), [enqueue]);
+  const upload = useCallback((picked: File[]) => enqueue(picked.map(file => ({ id: crypto.randomUUID(), file }))), [enqueue]);
   const retry = useCallback((id: string) => {
     const file = files.current.get(id);
     if (file) enqueue([{ id, file }]);

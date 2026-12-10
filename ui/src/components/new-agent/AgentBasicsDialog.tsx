@@ -12,13 +12,13 @@ import { ArrowLeft, ArrowRight, Check, ChevronRight } from "lucide-react";
 import { adaptersApi } from "@/api/adapters";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
+import { useCloudHarnessPolicy } from "@/hooks/useCloudHarnessPolicy";
 import { isNewAgentAdapterAllowed } from "@/lib/new-agent-adapters";
 import { queryKeys } from "@/lib/queryKeys";
 import { getAdapterDisplay } from "@/adapters/adapter-display-registry";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { SelectPopover } from "../ui/select";
 import {
   Dialog,
   DialogContent,
@@ -26,7 +26,6 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { QueryErrorState, useQueryView } from "../QueryView";
-import { createUuid } from "@/lib/uuid";
 
 export type AgentBasics = {
   name: string;
@@ -40,7 +39,7 @@ export { AdapterMark } from "../AdapterMark";
 function AgentBasicsCharacter() {
   const { selectedCompanyId } = useCompany();
   const { appearance } = useAgentAppearanceDraft(`${selectedCompanyId}:new-agent`);
-  return <AgentCharacter appearance={appearance} state="sleepy" muted motion="still" size={256} className="size-48" trackingScope="page" />;
+  return <AgentCharacter appearance={appearance} state="sleepy" muted size={256} className="size-48" trackingScope="page" />;
 }
 
 export function AgentBasicsDialog({
@@ -64,7 +63,7 @@ export function AgentBasicsDialog({
   const { selectedCompanyId: companyId } = useCompany();
   const cache = useQueryClient();
   const appearanceDraft = useAgentAppearanceDraft(`${companyId}:new-agent`);
-  const setupId = useRef(setupAgentId ?? createUuid());
+  const setupId = useRef(setupAgentId ?? crypto.randomUUID());
   const saved = useRef<Agent | null>(null);
   const busy = useRef(false);
   const active = useRef(true);
@@ -72,6 +71,7 @@ export function AgentBasicsDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const cloud = Boolean(useCloudInstance());
+  const harnessPolicy = useCloudHarnessPolicy();
   const experimental = useQuery({
     queryKey: queryKeys.instance.experimentalSettings,
     queryFn: instanceSettingsApi.getExperimental,
@@ -79,7 +79,6 @@ export function AgentBasicsDialog({
   });
   const [name, setName] = useState(initialName);
   const [adapterType, setAdapterType] = useState(initialAdapter);
-  const [runnerProvider, setRunnerProvider] = useState("codex");
   const [step, setStep] = useState<"name" | "adapter">(setupAgentId ? "adapter" : "name");
   const adaptersQuery = useQuery({
     queryKey: queryKeys.adapters.availability(companyId ?? "none", null),
@@ -88,27 +87,14 @@ export function AgentBasicsDialog({
   });
   const adaptersView = useQueryView(adaptersQuery);
   const adapters = adaptersView.data;
-  // Local CLI deployment probe (AMB-311 plan §3): asked only while the adapter
-  // step is shown, plus on the grid's explicit re-check — never on a poll.
-  const [probeNonce, setProbeNonce] = useState(0);
-  const availabilityQuery = useQuery({
-    queryKey: [...queryKeys.adapters.cliAvailability(companyId ?? "none"), probeNonce],
-    queryFn: () => adaptersApi.availability(companyId!, { refresh: probeNonce > 0 }),
-    enabled: open && Boolean(companyId) && step === "adapter",
-    staleTime: 5 * 60_000,
-  });
-  const availability = new Map(
-    (availabilityQuery.data ?? []).map((row) => [row.type, row] as const),
-  );
-  const [guideForType, setGuideForType] = useState<string | null>(null);
-  const selectedNotDeployed = availability.get(adapterType)?.deployed === false;
   const nativeRunner = adapters?.find(adapter => adapter.type === "pilibala_runner" && adapter.loaded && !adapter.disabled && adapter.supportedRunners?.length !== 0);
-  const copilotAvailable = Boolean(nativeRunner) && PILIBALA_RUNNER_ACPX_PROFILES.some(profile => profile.value === "copilot" && profile.qualified);
-  const kimiAvailable = Boolean(nativeRunner) && experimental.data?.enableNativeRunner === true
+  const wrapperSupports = (harness: string) => Boolean(nativeRunner) && (!nativeRunner?.supportedAdapters || nativeRunner.supportedAdapters.includes(harness));
+  const copilotAvailable = (!cloud || harnessPolicy.isCloudRunnerProviderAllowed("copilot")) && wrapperSupports("copilot_runtime") && PILIBALA_RUNNER_ACPX_PROFILES.some(profile => profile.value === "copilot" && profile.qualified);
+  const kimiAvailable = (!cloud || harnessPolicy.isCloudRunnerProviderAllowed("kimi")) && wrapperSupports("kimi_local") && experimental.data?.enableNativeRunner === true
     && PILIBALA_RUNNER_ACPX_PROFILES.some(profile => profile.value === "kimi" && profile.qualified);
   const antigravityQualified = PILIBALA_RUNNER_ACPX_PROFILES.some(profile => profile.value === "antigravity" && profile.qualified);
   const antigravityCandidate = nativeRunner?.candidateHarnesses?.some(candidate => candidate.agent === "antigravity");
-  const antigravityAvailable = Boolean(nativeRunner);
+  const antigravityAvailable = (!cloud || harnessPolicy.isCloudRunnerProviderAllowed("antigravity")) && wrapperSupports("antigravity_runtime");
   const choices = [...(adapters ?? []).filter(
     (adapter) =>
       adapter.loaded &&
@@ -117,6 +103,7 @@ export function AgentBasicsDialog({
       adapter.type !== "pilibala_runner" &&
       isNewAgentAdapterAllowed(adapter.type, {
         cloud,
+        harnessPolicy,
         nativeRunnerEnabled: experimental.data?.enableNativeRunner === true,
       }) &&
       (!cloud || adapter.type !== "cursor_cloud" || adapter.supportedRunners?.includes("pilibala")) &&
@@ -125,12 +112,9 @@ export function AgentBasicsDialog({
   ), ...(copilotAvailable ? [{ ...nativeRunner!, type: "copilot_runtime" }] : []),
     ...(antigravityAvailable ? [{ ...nativeRunner!, type: "antigravity_runtime" }] : []),
     ...(kimiAvailable ? [{ ...nativeRunner!, type: "kimi_runtime" }] : [])];
-  const experimentalRunnerAvailable = experimental.data?.enableNativeRunner === true
-    && adapters?.some(adapter => adapter.type === "pilibala_runner" && adapter.loaded && !adapter.disabled && adapter.supportedRunners?.length !== 0);
-  const validAdapter = choices.some((adapter) => adapter.type === adapterType)
-    || (experimentalRunnerAvailable && adapterType === "pilibala_runner" && (runnerProvider !== "antigravity" || antigravityQualified));
+  const validAdapter = choices.some((adapter) => adapter.type === adapterType);
   async function submit() {
-    if (busy.current || !name.trim() || (step === "adapter" && !validAdapter) || selectedNotDeployed) return;
+    if (busy.current || !name.trim() || (step === "adapter" && !validAdapter)) return;
     busy.current = true;
     setSaving(true);
     setSaveError(null);
@@ -159,7 +143,7 @@ export function AgentBasicsDialog({
       saved.current = agent;
       const hostedCursor = cloud && adapterType === "cursor_cloud";
       const nextAdapter = hostedCursor || ["openai_dot", "copilot_runtime", "antigravity_runtime", "kimi_runtime"].includes(adapterType) ? "pilibala_runner" : adapterType;
-      const nextProvider = hostedCursor ? "cursor_cloud" : adapterType === "kimi_runtime" ? "kimi" : adapterType === "antigravity_runtime" ? "antigravity" : adapterType === "copilot_runtime" ? "copilot" : adapterType === "openai_dot" ? "openai_dot" : adapterType === "pilibala_runner" ? runnerProvider : "codex";
+      const nextProvider = hostedCursor ? "cursor_cloud" : adapterType === "kimi_runtime" ? "kimi" : adapterType === "antigravity_runtime" ? "antigravity" : adapterType === "copilot_runtime" ? "copilot" : adapterType === "openai_dot" ? "openai_dot" : "codex";
       const nextRunner = hostedCursor ? "pilibala" as const : "auto" as const;
       // Pending providers can show setup while the saved name-only draft stays held.
       const pendingAntigravity = nextProvider === "antigravity" && !antigravityQualified;
@@ -174,9 +158,8 @@ export function AgentBasicsDialog({
           ...(step === "adapter" && !pendingAntigravity ? {
             adapterType: nextAdapter, runner: nextRunner,
             adapterConfig: nextAdapter === "pilibala_runner" ? {
-              provider: ["claude", "grok", "copilot", "antigravity", "kimi"].includes(nextProvider) ? "acpx" : nextProvider,
-              ...(["claude", "grok", "copilot", "antigravity", "kimi"].includes(nextProvider) ? { acpxAgent: nextProvider } : {}),
-              ...(nextProvider === "grok" ? { model: "grok-4.7" } : {}),
+              provider: ["copilot", "antigravity", "kimi"].includes(nextProvider) ? "acpx" : nextProvider,
+              ...(["copilot", "antigravity", "kimi"].includes(nextProvider) ? { acpxAgent: nextProvider } : {}),
             } : {},
             metadata: { ...metadata, setupAdapterPending: false },
           } : {}),
@@ -239,7 +222,7 @@ export function AgentBasicsDialog({
                 <DialogTitle className="text-3xl font-semibold tracking-tight">
                   {step === "name"
                     ? "Meet your next agent"
-                    : "Choose your agent/harness"}
+                    : "Choose an adapter"}
                 </DialogTitle>
                 <DialogDescription className="text-base">
                   {step === "name"
@@ -294,103 +277,43 @@ export function AgentBasicsDialog({
                 <div className={cn("grid grid-cols-2 gap-3", choices.length !== 4 && "sm:grid-cols-3")}>
                   {choices.map((adapter) => {
                     const display = getAdapterDisplay(adapter.type);
-                    const row = availability.get(adapter.type);
-                    const notDeployed = row?.deployed === false;
-                    // The Not Found badge lives OUTSIDE the label so expanding
-                    // guidance never forwards a click to the harness radio.
                     return (
-                      <div key={adapter.type} className="relative">
-                        <label className="relative block cursor-pointer">
-                          <input
-                            type="radio"
-                            disabled={saving}
-                            name="new-agent-adapter"
-                            value={adapter.type}
-                            checked={adapterType === adapter.type}
-                            onChange={() => setAdapterType(adapter.type)}
-                            className="peer sr-only"
-                          />
-                          <span
-                            className={cn(
-                              "flex h-full flex-col items-center gap-2 rounded-lg border px-3 py-4 text-center peer-focus-visible:ring-2 peer-focus-visible:ring-ring hover:bg-accent/40",
-                              adapterType === adapter.type
-                                ? "border-foreground/40 bg-accent"
-                                : "border-border bg-card",
-                            )}
-                          >
-                            <span
-                              title={row?.version ? `${display.label} ${row.version}` : undefined}
-                              className={cn("block", notDeployed && "opacity-50 grayscale")}
-                            >
-                              <AdapterMark type={adapter.type} />
-                            </span>
-                            <span className="text-sm font-medium">
-                              {display.label}
-                            </span>
-                            {adapter.type === "antigravity_runtime" && !antigravityQualified && (
-                              <span className="text-xs text-muted-foreground">{antigravityCandidate ? "Candidate" : "Not available yet"}</span>
-                            )}
-                            {adapterType === adapter.type && (
-                              <Check className="absolute right-2 top-2 size-3.5" />
-                            )}
+                      <label
+                        key={adapter.type}
+                        className="relative cursor-pointer"
+                      >
+                        <input
+                          type="radio"
+                          disabled={saving}
+                          name="new-agent-adapter"
+                          value={adapter.type}
+                          checked={adapterType === adapter.type}
+                          onChange={() => setAdapterType(adapter.type)}
+                          className="peer sr-only"
+                        />
+                        <span
+                          className={cn(
+                            "flex h-full flex-col items-center gap-2 rounded-lg border px-3 py-4 text-center peer-focus-visible:ring-2 peer-focus-visible:ring-ring hover:bg-accent/40",
+                            adapterType === adapter.type
+                              ? "border-foreground/40 bg-accent"
+                              : "border-border bg-card",
+                          )}
+                        >
+                          <AdapterMark type={adapter.type} />
+                          <span className="text-sm font-medium">
+                            {display.label}
                           </span>
-                        </label>
-                        {notDeployed && (
-                          <div className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-center">
-                            <button
-                              type="button"
-                              aria-expanded={guideForType === adapter.type}
-                              onClick={() => setGuideForType(guideForType === adapter.type ? null : adapter.type)}
-                              className="pointer-events-auto rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground hover:bg-accent"
-                            >
-                              Not Found
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                          {adapter.type === "antigravity_runtime" && !antigravityQualified && (
+                            <span className="text-xs text-muted-foreground">{antigravityCandidate ? "Candidate" : "Not available yet"}</span>
+                          )}
+                          {adapterType === adapter.type && (
+                            <Check className="absolute right-2 top-2 size-3.5" />
+                          )}
+                        </span>
+                      </label>
                     );
                   })}
                 </div>
-                {guideForType && availability.get(guideForType)?.deployed === false && (
-                  <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    <p>
-                      The {getAdapterDisplay(guideForType).label} CLI was not found in this
-                      server's environment, so local runs would fail. Install the CLI on this
-                      machine (or point the adapter's command setting at its path), then check
-                      again.
-                    </p>
-                    <button
-                      type="button"
-                      disabled={availabilityQuery.isFetching}
-                      onClick={() => {
-                        setProbeNonce((nonce) => nonce + 1);
-                      }}
-                      className="mt-1 font-medium text-foreground underline-offset-2 hover:underline disabled:opacity-50"
-                    >
-                      {availabilityQuery.isFetching ? "Checking…" : "Check again"}
-                    </button>
-                  </div>
-                )}
-                {selectedNotDeployed && (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    {getAdapterDisplay(adapterType).label} is not installed on this machine.
-                    Install it before creating this agent, or pick an installed harness.
-                  </p>
-                )}
-                {experimentalRunnerAvailable && <details className="space-y-3">
-                  <summary className="cursor-pointer text-sm text-muted-foreground">Advanced</summary>
-                  <div className="space-y-2">
-                    <label className="text-sm text-muted-foreground">Experimental harness</label>
-                    <SelectPopover aria-label="Experimental harness"
-                      value={adapterType === "pilibala_runner" ? runnerProvider : ""}
-                      placeholder="Choose a native harness…"
-                      onValueChange={provider => { setRunnerProvider(provider); setAdapterType("pilibala_runner"); }}
-                      options={[
-                        { value: "grok", label: "Grok Build (Pilibala Runner)" },
-                        { value: "opencode", label: "OpenCode (Pilibala Runner)" },
-                      ]} />
-                  </div>
-                </details>}
               </fieldset>
             )}
           </div>
@@ -413,7 +336,7 @@ export function AgentBasicsDialog({
             </Button>
             <Button
               type="submit"
-              disabled={saving || !name.trim() || (step === "adapter" && (!validAdapter || selectedNotDeployed))}
+              disabled={saving || !name.trim() || (step === "adapter" && !validAdapter)}
             >
               {saving ? "Saving…" : step === "name" ? "Choose adapter" : "Configure agent"}
               <ArrowRight className="size-4" />
