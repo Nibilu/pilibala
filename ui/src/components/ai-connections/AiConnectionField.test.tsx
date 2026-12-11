@@ -5,9 +5,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import type { AiManagedConnectionSummary } from "@pilibalaai/shared";
+import { isAiConnectionCompatible } from "@pilibalaai/shared";
 import type { AiProviderSetup } from "./AiProviderSetup";
 import { AiConnectionField, aiProviderForAdapter } from "./AiConnectionField";
 import { ApiError } from "@/api/client";
+import { aiConnectionCompatRequirement } from "@/lib/connection-model-linkage";
+import { isAiConnectionCompatibleForSelection } from "./model";
 import type { AiConnectionCredentialStep } from "./AiConnectionCredentialStep";
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), setDefault: vi.fn() }));
@@ -17,7 +20,9 @@ vi.mock("@/api/ai-connections", () => ({ aiConnectionsApi: mocks }));
 vi.mock("./AiConnectionCredentialStep", () => ({
   AiConnectionCredentialStep: (props: ComponentProps<typeof AiConnectionCredentialStep>) => {
     credentialProps = props;
-    return <div>Provider sign-in</div>;
+    // The merged dialog hands the company-wide access toggle to the credential
+    // step as the `defaults` slot — render it so the gating stays assertable.
+    return <div>Provider sign-in{props.defaults ?? null}</div>;
   },
 }));
 vi.mock("./AiProviderSetup", () => ({
@@ -26,7 +31,6 @@ vi.mock("./AiProviderSetup", () => ({
     return <div>Advanced provider setup</div>;
   },
 }));
-vi.mock("./AiProviderSetup", () => ({ AiProviderSetup: () => <div>Advanced provider setup</div> }));
 vi.mock("@/pages/apps/AppLogo", () => ({ AppLogo: () => null }));
 
 let root: Root;
@@ -74,6 +78,8 @@ beforeEach(() => {
   credentialProps = undefined;
   wizardProps = undefined;
   mocks.setDefault.mockResolvedValue({});
+  // The merged dialog animates its height via ResizeObserver — jsdom lacks it.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -81,10 +87,10 @@ beforeEach(() => {
 });
 afterEach(() => { flushSync(() => root.unmount()); client.clear(); container.remove(); });
 
-// TODO(port): upstream reworked the connect dialog into a multi-step
-// managed-connection flow; this fork preset test needs re-driving against
-// the new dialog tree (S4/S8 UI re-wiring). Component props preserved.
-it.skip("forwards the Hermes provider preset into the advanced wizard", async () => {
+// Re-driven for the merged dialog tree: hermes routes its connect affordance
+// through openrouter, so the wizard opens directly in advanced mode and the
+// fork preset chain lands on AiProviderSetup props (D15/T3 contract).
+it("forwards the Hermes provider preset into the advanced wizard", async () => {
   mocks.list.mockResolvedValue({ currentUserId: "owner", connections: [], canManageConnections: true });
   flushSync(() => root.render(<QueryClientProvider client={client}>
     <AiConnectionField companyId="company" agentId="agent" agentName="Nova" adapterType="hermes_local"
@@ -94,14 +100,22 @@ it.skip("forwards the Hermes provider preset into the advanced wizard", async ()
   await settle();
   await click("Connect another account");
   await settle();
-  // Upstream adds an intermediate provider list; the preset flows through "Advanced providers".
-  await click("Choose another provider or gateway");
   expect(document.body.textContent).toContain("Advanced provider setup");
   expect(wizardProps).toMatchObject({
     initialProvider: "gateway",
     initialProtocol: "chat",
     initialBaseUrl: "https://integrate.api.nvidia.com/v1",
   });
+  // Hermes has no wizard provider without the preset: fallback protocol only.
+  wizardProps = undefined;
+  flushSync(() => root.render(<QueryClientProvider client={client}>
+    <AiConnectionField companyId="company" agentId="agent" agentName="Nova" adapterType="hermes_local"
+      value={undefined} onChange={onChange} />
+  </QueryClientProvider>));
+  await settle();
+  await click("Connect another account");
+  await settle();
+  expect(wizardProps).toMatchObject({ initialProvider: undefined, initialProtocol: "chat", initialBaseUrl: undefined });
 });
 
 it("reconnects the unavailable personal default in place", async () => {
@@ -330,4 +344,45 @@ it("keeps harness-incompatible connections visible but disabled so a saved endpo
   expect(unsupported, "responses local endpoint should stay listed").toBeDefined();
   expect(unsupported?.getAttribute("aria-disabled")).toBe("true");
   expect(unsupported?.textContent).toContain("Not usable with this harness");
+});
+
+it.each([
+  ["pi_local", "openai/gpt-5", "openai"],
+  ["opencode_local", "google/gemini-2.5-flash", "google"],
+  ["opencode_local", "xai/grok-4", "xai"],
+] as const)("infers the %s connect wizard provider from the model prefix and pins the API-key method", async (adapterType, model, provider) => {
+  // Origin increment on the merged base: multi-provider harnesses steer the
+  // wizard by model prefix and cannot use subscriptions (apiKeyOnlyHarness).
+  mocks.list.mockResolvedValue({ currentUserId: "owner", connections: [], canManageConnections: true });
+  flushSync(() => root.render(<QueryClientProvider client={client}>
+    <AiConnectionField companyId="company" agentId="agent" agentName="Nova" adapterType={adapterType} model={model}
+      onChange={onChange} />
+  </QueryClientProvider>));
+  await settle();
+  await click("Connect another account");
+  await settle();
+  expect(document.body.textContent).toContain("Provider sign-in");
+  expect(credentialProps).toMatchObject({ provider, initialMethod: "api_key", fixedMethod: true });
+});
+
+it("judges gateway connections by resolved metadata, not the bare binding", async () => {
+  // Compat duality: origin's selection helper on the bare binding flags a
+  // false incompatible verdict for pi + gateway (bare model ids), while the
+  // fork's resolved-requirement chain passes. The merged field keeps fork.
+  const gateway = account({
+    id: "gateway-conn", grantId: "gateway-grant", ownership: "shared", ownerUserId: undefined,
+    provider: "openai", method: "api_key", name: "Company gateway", status: "connected", isDefault: false,
+    routing: { kind: "local", protocol: "chat", baseUrl: "https://gw.example.test/v1", auth: "bearer", models: [{ id: "deepseek-flash" }] },
+  });
+  const value = { provider: "openai" as const, method: "api_key" as const, mode: "delegated" as const, connectionId: "gateway-conn", grantId: "gateway-grant" };
+  expect(isAiConnectionCompatibleForSelection(value, "pi_local", "deepseek-flash")).toBe(false);
+  expect(isAiConnectionCompatible(aiConnectionCompatRequirement([gateway], value, "owner"), "pi_local", "deepseek-flash")).toBe(true);
+  mocks.list.mockResolvedValue({ currentUserId: "owner", connections: [gateway], canManageConnections: true });
+  flushSync(() => root.render(<QueryClientProvider client={client}>
+    <AiConnectionField companyId="company" agentId="agent" agentName="Pi" adapterType="pi_local" model="deepseek-flash"
+      value={value} onChange={onChange} />
+  </QueryClientProvider>));
+  await settle();
+  expect(container.textContent).not.toContain("does not support the current harness");
+  expect(container.textContent).toContain("Company gateway");
 });
