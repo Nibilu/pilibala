@@ -2970,7 +2970,12 @@ describe("TaskChatComposer", () => {
     };
     const waitForEffort = () => vi.waitFor(async () => {
       await flushAsync();
-      expect(container.querySelector('[aria-label="Select model and effort"]')?.textContent).toContain("High");
+      // Fork contract: the closed trigger shows only the provider/model name —
+      // the persisted effort hydrates invisibly (verified via getLastComposerEffort
+      // and the submit payload below), never as trigger text.
+      const label = container.querySelector('[data-testid="task-chat-composer-model-label"]')?.textContent ?? "";
+      expect(label).toContain("Claude Sonnet");
+      expect(label).not.toContain("High");
     });
     try {
       paint("first");
