@@ -103,9 +103,9 @@ export function AiConnectionSelect({
     selected && !compatible.some((c) => c.id === selected.id);
   const change = (id: string) => {
     if (id === "connect") return onConnect();
-      if (id === "default") { onClear?.(); return; }
-      if (id === "harness_auth") return onUseHarnessAuth?.();
-      if (id === "responsible_user" && canUseDefault)
+    if (id === "default") { onClear?.(); return; }
+    if (id === "harness_auth") return onUseHarnessAuth?.();
+    if (id === "responsible_user" && canUseDefault)
       return onChange({
         provider: requirement.provider,
         method: personal?.method ?? "api_key",
@@ -130,7 +130,7 @@ export function AiConnectionSelect({
         value={
           value?.mode === "responsible_user"
             ? "responsible_user"
-            : (value?.connectionId ?? (onClear ? "default" : ""))
+            : (value?.connectionId ?? (onClear ? "default" : onUseHarnessAuth ? "harness_auth" : ""))
         }
         onValueChange={change}
         disabled={readOnly || loading || Boolean(error)}
@@ -147,7 +147,9 @@ export function AiConnectionSelect({
                 ? "Responsible user’s default"
                 : !value && onClear
                   ? "Default connection"
-                  : value ? "Unavailable connection" : undefined}
+                  : !value && onUseHarnessAuth
+                    ? "Use harness sign-in"
+                    : value ? "Unavailable connection" : undefined}
           </SelectValue>
         </SelectTrigger>
         <SelectContent className={ANALYTICS_MASK_CLASS}>
@@ -157,6 +159,7 @@ export function AiConnectionSelect({
               Default connection
             </SelectItem>
           )}
+          {onUseHarnessAuth && <SelectItem value="harness_auth">Use harness sign-in</SelectItem>}
           {incompatible && selected && (
             <SelectItem value={selected.id} disabled>
               <ConnectionLabel connection={selected} label={`${aiConnectionDisplayLabel(selected)} · Incompatible with this harness and model`} wrap />

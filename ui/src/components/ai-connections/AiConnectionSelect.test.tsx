@@ -136,3 +136,57 @@ it("masks the selected connection in the trigger and the account labels in the o
   // Fork copy: the CTA is "Create a connection…" (upstream says "Connect an account…").
   expect(replayLeaks("Create a connection", document.body)).toEqual({ rendered: true, recorded: false });
 });
+
+it("co-renders Default connection and Use harness sign-in when both feeds are wired", async () => {
+  // Graft map §4-2: fork onClear and origin onUseHarnessAuth are independent
+  // feeds — the combined trigger mapping must keep BOTH options selectable.
+  const onClear = vi.fn();
+  const onUseHarnessAuth = vi.fn();
+  const options = await openConnections({ onClear, onUseHarnessAuth });
+  const defaultOption = options.find(option => option.textContent?.includes("Default connection"));
+  const harnessOption = options.find(option => option.textContent?.includes("Use harness sign-in"));
+  expect(Boolean(defaultOption)).toBe(true);
+  expect(Boolean(harnessOption)).toBe(true);
+  // Trigger shows Default connection (onClear wins the no-value mapping).
+  const trigger = container.querySelector<HTMLElement>('[role="combobox"][aria-label="Connection"]')!;
+  expect(trigger.textContent).toContain("Default connection");
+  flushSync(() => harnessOption!.click());
+  expect(onUseHarnessAuth).toHaveBeenCalledOnce();
+  expect(onClear).not.toHaveBeenCalled();
+});
+
+it("clears the binding when the Default connection option is picked", async () => {
+  const onClear = vi.fn();
+  const options = await openConnections({ onClear, value: { provider: "openrouter", method: "api_key", mode: "shared", connectionId: "router", grantId: "grant" }, connections: [{
+    id: "router", grantId: "grant", companyId: "company", provider: "openrouter", method: "api_key",
+    name: "Router account", ownership: "shared", status: "connected",
+  }] });
+  const defaultOption = options.find(option => option.textContent?.includes("Default connection"));
+  expect(Boolean(defaultOption)).toBe(true);
+  flushSync(() => defaultOption!.click());
+  expect(onClear).toHaveBeenCalledOnce();
+});
+
+it("revives Use harness sign-in for the NewAgentSetup multi-provider feed", async () => {
+  // AMB-452 dead-feed fix: NewAgentSetup passes onUseHarnessAuth (without
+  // onClear) — the fork-era Select accepted the prop but never rendered the
+  // option, so the create flow's harness sign-in affordance was unreachable.
+  const onUseHarnessAuth = vi.fn();
+  // Unbound: the trigger itself maps to the harness_auth state…
+  await openConnections({ onUseHarnessAuth });
+  const trigger = container.querySelector<HTMLElement>('[role="combobox"][aria-label="Connection"]')!;
+  expect(trigger.textContent).toContain("Use harness sign-in");
+  // …and bound: picking the option hands control back to the harness feed.
+  const options = await openConnections({
+    onUseHarnessAuth,
+    value: { provider: "openrouter", method: "api_key", mode: "shared", connectionId: "router", grantId: "grant" },
+    connections: [{
+      id: "router", grantId: "grant", companyId: "company", provider: "openrouter", method: "api_key",
+      name: "Router account", ownership: "shared", status: "connected",
+    }],
+  });
+  const harnessOption = options.find(option => option.textContent?.includes("Use harness sign-in"));
+  expect(Boolean(harnessOption)).toBe(true);
+  flushSync(() => harnessOption!.click());
+  expect(onUseHarnessAuth).toHaveBeenCalledOnce();
+});
