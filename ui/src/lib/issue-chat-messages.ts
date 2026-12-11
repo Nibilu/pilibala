@@ -47,6 +47,7 @@ export interface IssueChatComment extends IssueComment {
 }
 
 export interface IssueChatLinkedRun {
+  workPreview?: import("@/api/activity").RunWorkMark[];
   execution?: ExecutionProjection | null;
   runId: string;
   runtimeMode?: "legacy" | "native";
@@ -460,55 +461,17 @@ function isIssueChatRenderableTranscriptEntry(entry: IssueChatTranscriptEntry) {
     && entry.kind !== "run_terminal";
 }
 
-/**
- * Merge delta fragments of the same kind into single entries — AFTER dropping
- * non-renderable entries. Hermes-gateway-style adapters emit character-level
- * `message.delta` fragments interleaved with stdout echoes of the same text,
- * so fragments of one message are never adjacent in the raw stream. The naive
- * "last N entries" window otherwise renders only the tail fragments of one
- * message ("自带分", "片模式", ...) and silently drops the rest of that
- * message — and every earlier message — out of the chat thread.
- */
-function mergeRenderableDeltaEntries(
-  entries: readonly IssueChatTranscriptEntry[],
-): readonly IssueChatTranscriptEntry[] {
-  const merged: IssueChatTranscriptEntry[] = [];
-  for (const entry of entries) {
-    if (
-      (entry.kind === "assistant" || entry.kind === "thinking") &&
-      entry.delta === true
-    ) {
-      const last = merged[merged.length - 1];
-      if (last && last.kind === entry.kind && last.delta === true) {
-        merged[merged.length - 1] = {
-          ...last,
-          text: `${last.text ?? ""}${entry.text ?? ""}`,
-          ts: entry.ts,
-        };
-        continue;
-      }
-    }
-    merged.push(entry);
-  }
-  return merged;
-}
-
 function compactIssueChatTranscript(
   entries: readonly IssueChatTranscriptEntry[],
   maxVisibleEntries = ISSUE_CHAT_TRANSCRIPT_MAX_VISIBLE_ENTRIES,
 ): readonly IssueChatTranscriptEntry[] {
-  // Filter non-renderable entries FIRST (so delta fragments separated by
-  // stdout echoes become adjacent), then merge delta runs, then window.
-  const renderableSource = mergeRenderableDeltaEntries(
-    entries.filter(isIssueChatRenderableTranscriptEntry),
-  );
+  const renderable = entries
+    .map((entry, fullIndex) => ({ entry, fullIndex }))
+    .filter(({ entry }) => isIssueChatRenderableTranscriptEntry(entry));
 
-  if (renderableSource.length <= maxVisibleEntries) {
-    return renderableSource;
+  if (renderable.length <= maxVisibleEntries) {
+    return entries;
   }
-
-  const renderable = renderableSource
-    .map((entry, fullIndex) => ({ entry, fullIndex }));
 
   let startPos = Math.max(0, renderable.length - maxVisibleEntries);
   while (
@@ -543,7 +506,7 @@ function compactIssueChatTranscript(
     if (fullIndex !== undefined) keptFullIndices.add(fullIndex);
   }
 
-  const compactedEntries = renderableSource.filter((_entry, index) => keptFullIndices.has(index));
+  const compactedEntries = entries.filter((_entry, index) => keptFullIndices.has(index));
   return compactedEntries;
 }
 
@@ -584,6 +547,8 @@ function authorNameForComment(
   if (authorAgentId) {
     return agentMap?.get(authorAgentId)?.name ?? (options?.isSystemNotice ? "Pilibala" : authorAgentId.slice(0, 8));
   }
+  const actorProfile = comment.actorProfile?.trim();
+  if (actorProfile) return actorProfile;
   const authorUserId = comment.authorUserId ?? null;
   if (!authorUserId) return options?.isSystemNotice ? "Pilibala" : "You";
   const userLabel = userLabelMap?.get(authorUserId)?.trim();
@@ -624,6 +589,9 @@ function createCommentMessage(args: {
     authorType: effectiveCommentAuthorType(comment),
     authorAgentId,
     authorUserId: comment.authorUserId,
+    actorProfile: comment.actorProfile ?? null,
+    kvLabels: comment.kvLabels ?? null,
+    schemaBlocks: comment.schemaBlocks ?? null,
     // Responsible user this agent comment rode the authority of (the open cross-task write design (attribution)).
     onBehalfOfUserId: comment.onBehalfOfUserId ?? null,
     companyId: companyId ?? comment.companyId,
@@ -697,13 +665,8 @@ function createTimelineEventMessage(args: {
       : (formatAssigneeUserLabel(event.actorId, currentUserId, userLabelMap) ?? "Board");
 
   const lines: string[] = [
-    event.reconciliationAnalysis
-      ? `Reconciliation analysis executed by ${event.reconciliationAnalysis.agentName}`
-      : event.followUpRequested ? `${actorName} requested follow-up` : `${actorName} updated this issue`,
+    event.followUpRequested ? `${actorName} requested follow-up` : `${actorName} updated this issue`,
   ];
-  if (event.reconciliationAnalysis) {
-    lines.push(`Attempt: ${event.reconciliationAnalysis.attempt}`);
-  }
   if (event.statusChange) {
     lines.push(
       `Status: ${event.statusChange.from ?? "none"} -> ${event.statusChange.to ?? "none"}`,
@@ -740,7 +703,6 @@ function createTimelineEventMessage(args: {
         statusChange: event.statusChange ?? null,
         assigneeChange: event.assigneeChange ?? null,
         workspaceChange: event.workspaceChange ?? null,
-        reconciliationAnalysis: event.reconciliationAnalysis ?? null,
         followUpRequested: event.followUpRequested === true,
       },
     },

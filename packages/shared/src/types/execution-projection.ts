@@ -11,13 +11,13 @@ export interface ExecutionBlocker {
   canContinue?: boolean;
   /** Explicit Retry candidate; the server rechecks stop proof and execution gates. */
   canRetry?: boolean;
-  /** Whether replaying the stopped run is actually admitted by reconciliation safety. */
+  /** Fork blocker contract: whether replaying the stopped run is admitted by reconciliation safety. */
   replayDisposition?: "allowed" | "blocked_reconciliation";
-  /** Whether a new instruction may create a fresh run without replaying the stopped run. */
+  /** Fork blocker contract: whether a new instruction may create a fresh run without replaying. */
   freshContinuationDisposition?: "allowed" | "blocked_until_reconciliation" | "unsupported";
-  /** Structured blocker cause for UI recovery guidance. */
+  /** Fork blocker contract: structured blocker cause for UI recovery guidance. */
   blockedReason?: string | null;
-  /** Adapter associated with the stopped run, when known. */
+  /** Fork blocker contract: adapter associated with the stopped run, when known. */
   adapterType?: string | null;
   /** Required workspace files must be recovered before another provider turn. */
   workspaceRepairRequired?: boolean;
@@ -151,6 +151,7 @@ export interface ExecutionReconciliation {
 export interface TaskInterruptionPresentation {
   providerFailure?: import("../provider-failure.generated.js").ProviderFailure;
   workspaceFailure?: { message: string };
+  runtimeSecretFailure?: { body: string; nextAction: string };
   /**
    * A configured workspace setup command exited non-zero before the agent
    * started (`setup_failed`). Bounded and redacted: the step, the configured
@@ -182,6 +183,8 @@ export interface TaskInterruptionPresentation {
   projectAccess?: { agentId: string; projectId: string | null; ready: boolean };
   sourceRunIds: string[];
   observedRunId: string | null;
+  /** Run status when this interruption was projected. Run history can refresh independently. */
+  observedRunStatus?: string;
   /** The saved-work recovery step that must finish before the task continues. */
   recoveryStep?: "checking_previous_run" | "saving_previous_files" | "finishing_recovery";
 }

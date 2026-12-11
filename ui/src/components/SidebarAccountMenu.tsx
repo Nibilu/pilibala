@@ -31,8 +31,8 @@ import { SidebarServerInfo } from "./SidebarServerInfo";
 import { TruncatedText } from "./TruncatedText";
 
 const INVITES_PATH = "/company/settings/members?tab=invites";
-const DOCS_URL = "https://docs.pilibala.in/";
-const FEEDBACK_URL = "https://pilibala.in/feedback";
+const DOCS_URL = "https://docs.pilibala.ing/";
+const FEEDBACK_URL = "https://pilibala.ing/feedback";
 
 interface SidebarAccountMenuProps {
   deploymentMode?: DeploymentMode;

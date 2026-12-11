@@ -232,7 +232,7 @@ describe("AgentProviderConnection hosted Google sign-in gating", () => {
     });
     mocks.checkLocalLogin.mockResolvedValue({
       status: "ready",
-      accountLabel: "dotta@pilibala.in",
+      accountLabel: "dotta@pilibala.ing",
     });
     renderConnection("antigravity_runtime", false);
 

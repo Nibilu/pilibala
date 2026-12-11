@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Agent } from "@pilibalaai/shared";
 import {
-  composerCatalogProvider, composerDefaultModel, composerEfforts, composerFastAvailable, composerHermesCatalogProvider,
-  mergeComposerRunSettings, readComposerRunSettings, supportsComposerModel,
+  composerCatalogProvider, composerDefaultModel, composerEfforts, composerFastAvailable, mergeComposerRunSettings,
+  readComposerRunSettings, supportsComposerModel,
 } from "./composer-run-settings";
 
 const agent = (adapterType: Agent["adapterType"], provider?: string) => ({
@@ -44,6 +44,7 @@ describe("composer run settings", () => {
     expect(composerEfforts(agent("opencode_local"), "openrouter/x/y", ["openrouter/x/y"])).toEqual([]);
     expect(composerEfforts(agent("claude_local"), "claude-sonnet-5", ["claude-sonnet-5"])).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(composerEfforts(agent("claude_local"), "claude-haiku-4-5", ["claude-haiku-4-5"])).toEqual([]);
+    expect(composerEfforts(agent("claude_local"), "claude-haiku-5-5", ["claude-haiku-5-5"])).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(composerEfforts(agent("grok_local"), "grok-4.7", ["grok-4.7"])).toEqual(["low", "medium", "high", "xhigh"]);
     expect(composerEfforts(agent("grok_local"), "grok-4.7", [])).toEqual([]);
     expect(composerEfforts(agent("grok_local"), "", ["grok-build"])).toEqual(["low", "medium", "high"]);
@@ -55,18 +56,6 @@ describe("composer run settings", () => {
     expect(composerFastAvailable(agent("codex_local"), "custom-private-model")).toBe(false);
     expect(supportsComposerModel(agent("process"))).toBe(false);
     expect(composerCatalogProvider({ ...agent("opencode_local"), adapterConfig: { model: "openrouter/qwen/qwen3-coder-next" } })).toBe("openrouter");
-  });
-
-  it("scopes hermes model discovery by the agent's own provider only", () => {
-    // Without a provider the harness catalog is empty (the hermes adapter
-    // refuses an unscoped listing), so the composer must ask for the host's
-    // detected provider instead (AMB-408).
-    expect(composerHermesCatalogProvider(agent("hermes_local"))).toBeUndefined();
-    expect(composerHermesCatalogProvider(agent("hermes_local", "auto"))).toBeUndefined();
-    expect(composerHermesCatalogProvider(agent("hermes_local", "nvidia"))).toBe("nvidia");
-    expect(composerHermesCatalogProvider(agent("hermes_local", " nvidia "))).toBe("nvidia");
-    expect(composerHermesCatalogProvider(agent("codex_local", "nvidia"))).toBeUndefined();
-    expect(composerHermesCatalogProvider(undefined)).toBeUndefined();
   });
 
   it("preserves unrelated task overrides while changing or resetting run settings", () => {

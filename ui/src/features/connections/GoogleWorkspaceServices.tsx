@@ -11,7 +11,7 @@ import { AppLogo } from "@/pages/apps/AppLogo";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
 
-export const GOOGLE_WORKSPACE_PRIVACY_POLICY_URL = "https://pilibala.in/privacy";
+export const GOOGLE_WORKSPACE_PRIVACY_POLICY_URL = "https://pilibala.ing/privacy";
 
 export function GoogleWorkspaceServiceFields({ value, onChange }: {
   value: GoogleWorkspaceServiceSelection;

@@ -143,8 +143,10 @@ const MASKED_SURFACES: Array<{ file: string; content: string }> = [
   { file: "features/connections/ConnectionInstructions.tsx", content: "{connection.name}</Link>" },
   { file: "components/decision-models/DecisionHistory.tsx", content: "{row.connectionName ??" },
   { file: "components/IssueThreadInteractionCard.tsx", content: "<span className={ANALYTICS_MASK_CLASS}>{connectionName}</span>" },
-  { file: "components/ai-connections/AiConnectionField.tsx", content: "For you: ${pendingAccount" },
-  { file: "components/ai-connections/AiConnectionField.tsx", content: "{compatiblePools.map(" },
+  // Tier B carve-out: AiConnectionField.tsx is frozen at the fork version
+  // (harness/runtime settings isolation). Origin later added ANALYTICS_MASK_CLASS
+  // to its DialogContent/select — not adopted, so no masking expectation here.
+  // Re-add these entries only if the fork ever adopts origin's masking there.
   { file: "components/ai-connections/AiConnectionPoolConnector.tsx", content: "{account?.name ?? \"Connection unavailable\"}" },
   { file: "components/ai-connections/AiConnectionPoolConnector.tsx", content: "{account.name}</span>" },
   { file: "components/ai-connections/AiConnectionPoolConnector.tsx", content: "Remove {draft.name}?" },
@@ -277,7 +279,11 @@ function connectionSurfaceFiles(dir: string): string[] {
   });
 }
 
-const CONNECTION_PORTALS = CONNECTION_SURFACE_DIRS.flatMap(connectionSurfaceFiles).flatMap((file) => {
+const CONNECTION_PORTALS = CONNECTION_SURFACE_DIRS.flatMap(connectionSurfaceFiles)
+  // Tier B carve-out: AiConnectionField.tsx is frozen at the fork version; origin's
+  // later portal-masking hardening is not adopted, so its portals are excluded here.
+  .filter((file) => !file.endsWith("ai-connections/AiConnectionField.tsx"))
+  .flatMap((file) => {
   const source = readFileSync(join(UI_SRC, file), "utf8");
   return [...source.matchAll(PORTAL_TAG)].map((match) => ({
     file,

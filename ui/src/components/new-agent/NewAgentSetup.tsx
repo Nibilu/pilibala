@@ -1,4 +1,4 @@
-import { ACCOUNT_BOUND_MODEL_DISCOVERY_QUERY_OPTIONS } from "@/lib/native-model-catalog";
+import { ACCOUNT_BOUND_MODEL_DISCOVERY_QUERY_OPTIONS, antigravityModelGroup } from "@/lib/native-model-catalog";
 import { PILIBALA_RUNNER_ACPX_PROFILES } from "@pilibalaai/adapter-utils";
 import { ExternalAgentInviteDialog } from "./ExternalAgentInviteDialog";
 import { useConnectionModels } from "../ai-connections/useConnectionModels";
@@ -19,10 +19,10 @@ import { testAgentSetup } from "@/lib/test-agent-setup";
 import { needsClaudeSetupQualification, qualifyClaudeSetup } from "@/lib/qualify-claude-setup";
 import { useCloudInstance } from "@/hooks/useCloudInstance";
 import { isNewAgentAdapterAllowed } from "@/lib/new-agent-adapters";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCloudHarnessPolicy } from "@/hooks/useCloudHarnessPolicy";
 import { pendingAgentSetupChoice } from "@/lib/agent-setup-choice";
-import { hashKey } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { ArrowLeft, ArrowRight, Check, Settings2 } from "lucide-react";
 import type {
@@ -30,9 +30,10 @@ import type {
   Agent,
   EnvBinding,
 } from "@pilibalaai/shared";
-import { ADAPTER_AUTH_MISSING_CHECK_CODE, hasAgentSetupHold, isAgentStatusInvokable, pilibalaRunnerCreationLifecycle, pilibalaRunnerProfileForHarness } from "@pilibalaai/shared";
+import { ADAPTER_AUTH_MISSING_CHECK_CODE, preferredLoginEnvironmentId, environmentLoginRequiresAgent, environmentSupportsLoginPty, hasAgentSetupHold, isAgentStatusInvokable, pilibalaRunnerCreationLifecycle, pilibalaRunnerProfileForHarness } from "@pilibalaai/shared";
 import { useNavigate, useSearchParams } from "@/lib/router";
 import { agentsApi } from "@/api/agents";
+import { agentComputerHostsLogin, useAgentComputerLogin } from "@/lib/agent-computer-login";
 import { ApiError } from "@/api/client";
 import { adaptersApi } from "@/api/adapters";
 import { environmentsApi } from "@/api/environments";
@@ -45,7 +46,6 @@ import { useDialogActions } from "@/context/DialogContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn, agentUrl } from "@/lib/utils";
 import { getUIAdapter } from "@/adapters";
-import { SchemaConfigFields } from "@/adapters/schema-config-fields";
 import { getAdapterDisplay } from "@/adapters/adapter-display-registry";
 import {
   resolveAdapterTestEnvironmentId,
@@ -57,11 +57,14 @@ import { environmentDisplayLabel } from "@/lib/managed-sandbox-environment";
 import { buildNewAgentRuntimeConfig } from "@/lib/new-agent-runtime-config";
 import {
   PROVIDER_ENV_KEYS,
+  applySetupCredentialConfig,
+  resolveSetupCredentialBinding,
   storeProviderApiKey,
   storeOrganizationApiKey,
+  type SetupCredentialBinding,
 } from "@/lib/provider-credential";
 import { defaultCreateValues } from "../agent-config-defaults";
-import { ProviderModelLinkageConnection, ProviderModelLinkageModelSelect } from "../ai-connections/ProviderModelLinkageSelect";
+import { ModelDropdown } from "../AgentConfigForm";
 import { Field, ToggleField } from "../agent-config-primitives";
 import { SecretPicker } from "../environment-variables-editor/SecretPicker";
 import { Button } from "../ui/button";
@@ -79,7 +82,6 @@ import {
   type ProviderConnection,
 } from "./AgentProviderConnection";
 import { adapterCuratesModelOrder } from "../../lib/model-utils";
-import { createUuid } from "@/lib/uuid";
 
 const controlClass = nativeSelectClassName;
 const nativeSetupHarnesses: Record<string, string> = {
@@ -88,34 +90,20 @@ const nativeSetupHarnesses: Record<string, string> = {
 const blocking = (result: AdapterEnvironmentTestResult) =>
   result.status === "fail" ||
   result.checks.some((check) => check.code === ADAPTER_AUTH_MISSING_CHECK_CODE);
-// Creation-time adapterConfig keys a Runner draft carries before any
-// harness/runtime setting was saved: agentsApi.create writes these, while
-// saveDraft and configuration edits write more (AMB-329).
-const runnerCreationConfigKeys = new Set(["provider", "acpxAgent", "lifecycleMode"]);
-
-/** Whether a saved setup draft already holds completed harness/runtime settings. */
-function hasSavedSetupSettings(config: Record<string, unknown>): boolean {
-  return Object.entries(config).some(([key, value]) => {
-    if (runnerCreationConfigKeys.has(key)) return false;
-    if (value === undefined || value === null || value === "") return false;
-    if (key === "env" || key === "envBindings") {
-      return typeof value === "object" && Object.keys(value as Record<string, unknown>).length > 0;
-    }
-    return true;
-  });
-}
 
 export function NewAgentSetup() {
   const { selectedCompanyId } = useCompany();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const cloud = Boolean(useCloudInstance());
+  const harnessPolicy = useCloudHarnessPolicy();
   if (!selectedCompanyId)
     return (
       <p className="text-sm text-muted-foreground">
         Select an organization to create an agent.
       </p>
     );
-  if (params.get("adapterType") === "muse" || params.get("runnerProvider") === "muse") return <ExternalAgentInviteDialog companyId={selectedCompanyId} initialPreset="muse" initialMuseName={params.get("name") ?? ""} onClose={() => navigate("/agents/all")} onBack={() => navigate("/agents/all")} />;
+  if ((!cloud || harnessPolicy.isCloudRunnerProviderAllowed("muse")) && (params.get("adapterType") === "muse" || params.get("runnerProvider") === "muse")) return <ExternalAgentInviteDialog companyId={selectedCompanyId} initialPreset="muse" initialMuseName={params.get("name") ?? ""} onClose={() => navigate("/agents/all")} onBack={() => navigate("/agents/all")} />;
   return (
     <Setup
       key={`${selectedCompanyId}:${params.get("name")}:${params.get("adapterType")}:${params.get("runnerProvider") ?? "codex"}:${params.get("runner") ?? "auto"}`}
@@ -205,27 +193,16 @@ function Setup({
   const [runtimeAiBinding, setRuntimeAiBinding] = useState<AiConnectionBinding | undefined>(() =>
     brandType === "copilot_runtime"
       ? { provider: "github", method: "api_key", mode: "responsible_user" }
-      : brandType === "opencode_local"
-      ? { provider: "openrouter", method: "api_key", mode: "responsible_user" }
       : undefined,
   );
-  // Hermes provider choice. "" = Default — use the host Hermes config's
-  // provider/model as-is; anything else is an explicit provider override.
-  const [hermesProvider, setHermesProvider] = useState("");
-  const isHermesDefaultProvider = hermesProvider === "";
   const [connection, setConnection] = useState<ProviderConnection | null>(null);
   const [choosingAdapter, setChoosingAdapter] = useState(false);
   const aiBinding = runtimeAiBinding ?? connection?.aiConnection;
   const connectionModels = useConnectionModels(companyId, aiBinding, brandType);
-  // Hermes exposes its schema-driven fields (engine cli/acp + ACP-only options)
-  // in new-agent setup. SchemaConfigFields reads and writes these values.
-  const [adapterSchemaValues, setAdapterSchemaValues] = useState<
-    Record<string, unknown> | undefined
-  >(undefined);
   const [repository, setRepository] = useState("");
   const [branch, setBranch] = useState("");
   const [createdInSession, setCreated] = useState<Agent | null>(null);
-  const setupId = useRef(setupAgentId ?? createUuid());
+  const setupId = useRef(setupAgentId ?? crypto.randomUUID());
   if (setupAgentId) setupId.current = setupAgentId;
   const creating = useRef(false);
   const restored = useRef<string | null>(null);
@@ -240,7 +217,7 @@ function Setup({
       const agent = query.state.data;
       if (!agent || agent.lifecycleError) return false;
       return (agent.pauseReason === "setup" && ["preparing", "pausing"].includes(agent.lifecycleState ?? ""))
-        || (screen === "saved" && !isDot && ["preparing", "verifying", "resuming", "pausing"].includes(agent.lifecycleState ?? "")) ? 1000 : false;
+        || (screen === "saved" && !isDot && ["preparing", "verifying", "resuming", "pausing"].includes(agent.lifecycleState ?? "")) ? 500 : false;
     },
   });
   const created =
@@ -255,13 +232,6 @@ function Setup({
   const runtimeReady = Boolean(created && isAgentStatusInvokable(created.status)
     && (!created.lifecycleState || created.lifecycleState === "ready"));
   const finishingSetup = !isDot && ["preparing", "verifying", "resuming", "pausing"].includes(created?.lifecycleState ?? "");
-  useEffect(() => {
-    if (brandType !== "pi_local" || created?.adapterType !== "pilibala_runner"
-      || created.runtimeConfig.aiConnection) return;
-    const env = (created.adapterConfig.env ?? {}) as Record<string, unknown>;
-    if (Object.values(PROVIDER_ENV_KEYS).some(key => env[key] !== undefined)) return;
-    setRuntimeAiBinding(current => current ?? { provider: "openrouter", method: "api_key", mode: "responsible_user" });
-  }, [brandType, created?.id, created?.adapterType]);
   const savedNativeMultiProvider = multiProvider && (Boolean(setupAgentId) || runner === "legacy")
     && created?.adapterType === "pilibala_runner";
   const requestAdapterType = savedNativeMultiProvider || (preserveNativeHarness && runner === "pilibala")
@@ -324,96 +294,6 @@ function Setup({
     queryKey: queryKeys.environments.capabilities(companyId),
     queryFn: () => environmentsApi.capabilities(companyId),
   });
-  // Hermes setup reads its provider catalog from the adapter itself so the
-  // picker mirrors what the installed Hermes can actually route to. Falls
-  // back to the static HERMES_PROVIDER_KEYS list while loading or when the
-  // adapter exposes no catalog.
-  const hermesProviders = useQuery({
-    queryKey: ["agents", companyId, "adapter-providers", brandType],
-    queryFn: () => agentsApi.adapterProviders(companyId, brandType),
-    enabled: brandType === "hermes_local",
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-  // The provider behind the Default option: what the host's ~/.hermes/config.yaml
-  // routes to today. Used to fetch the Default model list and to preselect the
-  // matching entry in the Advanced connection wizard. (declared below, after
-  // the detection query it reads)
-  // Per-provider model discovery: re-queried whenever the user picks a
-  // non-default provider. Default keeps the unscoped (detected-model) list.
-  const providerModels = useQuery({
-    queryKey: queryKeys.agents.adapterModels(companyId, brandType, null, isHermesDefaultProvider ? undefined : hermesProvider),
-    queryFn: () => agentsApi.adapterModels(companyId, brandType, { provider: isHermesDefaultProvider ? undefined : hermesProvider }),
-    enabled: brandType === "hermes_local" && !isHermesDefaultProvider && !connectionModels,
-    retry: false,
-  });
-  // Host Hermes config summary for the Default option (read-only, no secrets).
-  const detectedHermesModel = useQuery({
-    queryKey: queryKeys.agents.detectModel(companyId, brandType),
-    queryFn: () => agentsApi.detectModel(companyId, brandType),
-    enabled: brandType === "hermes_local",
-    staleTime: 60_000,
-    retry: false,
-  });
-  // The provider behind the Default option: what the host's ~/.hermes/config.yaml
-  // routes to today. Used to fetch the Default model list and to preselect the
-  // matching entry in the Advanced connection wizard.
-  const detectedHermesProvider = detectedHermesModel.data?.provider ?? "";
-  // Default path: fetch the detected provider's live model list so the model
-  // dropdown mirrors what the host Hermes actually routes to. Falls back to
-  // the unscoped list when detection has no provider.
-  const hermesDefaultModels = useQuery({
-    queryKey: queryKeys.agents.adapterModels(companyId, brandType, null, detectedHermesProvider || undefined),
-    queryFn: () => agentsApi.adapterModels(companyId, brandType, { provider: detectedHermesProvider || undefined }),
-    enabled: brandType === "hermes_local" && isHermesDefaultProvider && Boolean(detectedHermesProvider) && !connectionModels,
-    staleTime: 60_000,
-    retry: false,
-  });
-  // Model list shown for the current Hermes provider selection. On Default it
-  // pins the host's configured default model to the top. On an explicit
-  // provider it pins that provider's first fallback model (the provider
-  // registry's own default) so the dropdown never opens on an arbitrary
-  // alphabetical entry.
-  const hermesModelList = useMemo(() => {
-    if (brandType !== "hermes_local") return null;
-    const detectedModel = isHermesDefaultProvider ? (detectedHermesModel.data?.model ?? "") : "";
-    const list = isHermesDefaultProvider
-      ? (hermesDefaultModels.data ?? (detectedHermesProvider ? [] : undefined))
-      : (providerModels.data ?? []);
-    if (list === undefined) return null;
-    const entries = [...list];
-    const pinned = detectedModel
-      || (!isHermesDefaultProvider
-        ? (hermesProviders.data?.find((item) => item.name === hermesProvider)?.fallbackModels?.[0]
-          ?? (entries[0]?.id ?? ""))
-        : "");
-    if (pinned) {
-      const at = entries.findIndex((entry) => entry.id === pinned);
-      if (at > 0) {
-        entries.splice(at, 1);
-        entries.unshift({ id: pinned, label: pinned });
-      } else if (at < 0) {
-        entries.unshift({ id: pinned, label: pinned });
-      }
-    }
-    return entries;
-  }, [brandType, isHermesDefaultProvider, detectedHermesProvider, hermesDefaultModels.data, providerModels.data, detectedHermesModel.data?.model, hermesProviders.data, hermesProvider]);
-  // Advanced connection wizard preselection (P3): mirror the host Hermes
-  // default into the Connections wizard. A managed-provider match preselects
-  // that account type; anything else preselects Custom gateway pre-filled
-  // with the detected provider's base URL. Chat Completions is the protocol
-  // Hermes itself speaks against registry providers.
-  const hermesWizardPreset = useMemo(() => {
-    if (brandType !== "hermes_local") return null;
-    const entry = hermesProviders.data?.find((item) => item.name === detectedHermesProvider);
-    if (entry && (entry.name === "openrouter" || entry.name === "openai" || entry.name === "anthropic" || entry.name === "google" || entry.name === "xai")) {
-      return { provider: entry.name as "openrouter" | "openai" | "anthropic" | "google" | "xai", protocol: undefined as "chat" | "responses" | "messages" | undefined, baseUrl: undefined as string | undefined };
-    }
-    if (entry?.baseUrl) {
-      return { provider: "gateway" as const, protocol: "chat" as const, baseUrl: entry.baseUrl };
-    }
-    return null;
-  }, [brandType, detectedHermesProvider, hermesProviders.data]);
   const companySecrets = useQuery({
     queryKey: queryKeys.secrets.list(companyId),
     queryFn: () => secretsApi.list(companyId),
@@ -452,10 +332,13 @@ function Setup({
       describeError(cause).body;
   }
   const accountBoundCatalog = brandType === "copilot_runtime" || brandType === "antigravity_runtime";
-  const accountCatalogAvailable = brandType === "copilot_runtime" || (brandType === "antigravity_runtime" && aiBinding?.method === "subscription");
+  // Google sign-in reads the account's catalog; a Gemini API key gets the
+  // catalog generated from the pinned runtime, on any environment.
+  const accountCatalogAvailable = brandType === "copilot_runtime" || (brandType === "antigravity_runtime" && (aiBinding?.method === "subscription" || aiBinding?.method === "api_key"));
   const requestAccountModels = accountCatalogAvailable && showModel && !connectionModels && Boolean(aiBinding)
     && envs.isSuccess && settings.isSuccess && experimental.isSuccess && general.isSuccess && !environmentError;
   const accountModelScope = JSON.stringify([companyId, environmentId, aiBinding]);
+  const antigravityPickerGroup = useMemo(() => antigravityModelGroup(aiBinding?.method), [aiBinding?.method]);
   const models = useQuery({
     queryKey: queryKeys.agents.adapterModels(companyId, brandType, environmentId, accountBoundCatalog ? JSON.stringify(aiBinding ?? null) : aiBinding?.provider),
     queryFn: () => agentsApi.adapterModels(companyId, isKimi || accountBoundCatalog ? "pilibala_runner" : brandType, isKimi
@@ -469,20 +352,6 @@ function Setup({
   useEffect(() => {
     if (requestAccountModels) void refreshAccountModels();
   }, [requestAccountModels, accountModelScope, refreshAccountModels]);
-  // Harness-config model detection (AMB-311 P2b): for local CLI harnesses with a
-  // detectModel registry entry, surface the harness's own default config in the
-  // model dropdown ("Detect from config" / promoted adopt row) while no
-  // connection is selected. Connection-selected model lists come from the
-  // connection routing instead, so detection is gated off there.
-  const harnessDetection = useQuery({
-    queryKey: queryKeys.agents.detectModel(companyId, brandType),
-    queryFn: () => agentsApi.detectModel(companyId!, brandType),
-    enabled: Boolean(
-      companyId && brandType && showModel && !connectionModels
-      && (brandType === "codex_local" || brandType === "claude_local"
-        || brandType === "grok_local" || brandType === "pi_local"),
-    ),
-  });
   const environment = envs.data?.find((env) => env.id === environmentId);
   const setupEnvironmentKey = JSON.stringify([companyId, environmentId, environment?.config]);
   const setupEnvironmentRef = useRef("");
@@ -505,67 +374,55 @@ function Setup({
       && transition.environmentId === environmentId && transition.runner === defaultRunner) return;
     resetTest();
   }, [companyId, environmentId, runner === "auto" ? defaultRunner : undefined]);
-  const sandboxProvider =
-    typeof environment?.config?.provider === "string"
-      ? environment.config.provider
-      : "";
-  const canLogin =
-    environment?.driver === "sandbox" &&
-    caps.data?.sandboxProviders?.[sandboxProvider]?.supportsLoginPty === true;
+  const ownLoginComputerReady = created && !environmentSaving &&
+    agentComputerHostsLogin(created, environmentId, settings.data?.defaultEnvironmentId ?? null);
+  const loginHostId = preferredLoginEnvironmentId(environment, connectionAdapter ?? adapterType, caps.data?.pluginLoginTargets,
+    { ownEnvironmentId: ownLoginComputerReady ? environmentId : null });
+  const loginHost = envs.data?.find(env => env.id === loginHostId);
+  const loginOnComputer = environmentLoginRequiresAgent(loginHost, caps.data);
+  const loginPluginKey = (loginHost?.pluginDriver ?? loginHost?.config)?.pluginKey;
+  const availableLoginComputer = loginOnComputer && typeof loginPluginKey === "string" &&
+    caps.data?.pluginLoginTargets?.[loginPluginKey]?.some(target => target.environmentId === loginHostId && target.automaticComputerAvailable);
+  const canLogin = environmentSupportsLoginPty(loginHost, caps.data, connectionAdapter ?? adapterType);
+  const loginComputer = useAgentComputerLogin({
+    required: loginOnComputer && loginHostId === environmentId,
+    agent: created,
+    environmentId: loginHostId,
+    instanceDefaultEnvironmentId: settings.data?.defaultEnvironmentId ?? null,
+    settled: !environmentSaving,
+    holdKey: connectionAdapter ?? adapterType,
+  });
   const envKey =
     isKimi ? "KIMI_API_KEY" : SETUP_CREDENTIAL_KEYS[adapterType] ?? providerKeys[provider] ?? "API_KEY";
-  // Hermes: the credential key follows the chosen provider (e.g. NVIDIA_API_KEY
-  // for nvidia), not the legacy openrouter default.
-  const hermesProviderEntry = hermesProviders.data?.find((item) => item.name === hermesProvider);
-  const hermesEnvKey = brandType === "hermes_local" && !isHermesDefaultProvider
-    ? (hermesProviderEntry?.envVars[0] ?? providerKeys[hermesProvider] ?? "API_KEY")
-    : null;
-  const activeEnvKey = hermesEnvKey ?? envKey;
   const savedKey = userSecrets.data?.find(
     (entry) => entry.definition.key === envKey && entry.secret,
   );
   const savedOrganizationKey = companySecrets.data?.find(
     (entry) => entry.key === envKey && entry.status === "active",
   );
-  const selectedBinding =
-    adapterType === "cursor_cloud"
-      ? nativeCursorCloud ? providerBinding : null
-      : (providerBinding ??
-        (savedOrganizationKey
-          ? {
-              type: "secret_ref" as const,
-              secretId: savedOrganizationKey.id,
-              version: "latest" as const,
-            }
-          : savedKey
-            ? {
-                type: "user_secret_ref" as const,
-                key: envKey,
-                version: "latest" as const,
-              }
-            : null));
-  // Credentials auto-generated for AI connections are internal plumbing
-  // (key === name === "ai-<uuid>"); they are managed through the connection,
-  // not hand-picked, so hide them from the manual credential picker unless
-  // the current binding already points at one (AMB-311).
-  const manualOrgSecrets = useMemo(() => {
-    const boundSecretId =
-      selectedBinding && typeof selectedBinding === "object" && selectedBinding.type === "secret_ref"
-        ? selectedBinding.secretId
-        : "";
-    return (companySecrets.data ?? []).filter(
-      (secret) => !/^ai-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(secret.key)
-        || secret.id === boundSecretId,
-    );
-  }, [companySecrets.data, selectedBinding]);
+  const selectedBinding = resolveSetupCredentialBinding({
+    adapterType,
+    nativeCursorCloud,
+    apiKey,
+    providerBinding:
+      providerBinding && typeof providerBinding === "object" && "type" in providerBinding
+        && (providerBinding.type === "secret_ref" || providerBinding.type === "user_secret_ref")
+        ? (providerBinding as SetupCredentialBinding)
+        : null,
+    savedOrganizationSecretId: savedOrganizationKey?.id ?? null,
+    hasSavedUserKey: Boolean(savedKey),
+    envKey,
+  });
   const usingKimiApi =
     adapterType === "kimi_local" && Boolean(apiKey.trim() || selectedBinding);
   const cloud = Boolean(useCloudInstance());
+  const harnessPolicy = useCloudHarnessPolicy();
   const available =
     (!nativeCursorCloud || experimental.data?.enableNativeRunner === true) &&
     (!cloud || adapterType !== "cursor_cloud" || nativeCursorCloud) &&
     isNewAgentAdapterAllowed(adapterType, {
       cloud,
+      harnessPolicy,
       nativeRunnerEnabled: experimental.data?.enableNativeRunner === true,
       openAiDotEnabled: experimental.data?.enableOpenAiDot === true,
       runnerProvider,
@@ -578,7 +435,7 @@ function Setup({
         !adapter.disabled &&
         !getAdapterDisplay(adapterType).comingSoon,
     ) && (requestAdapterType !== "pilibala_runner" || adapterType === "pilibala_runner" || adapterInventory.data?.some(adapter => adapter.type === "pilibala_runner" && adapter.loaded && !adapter.disabled));
-  const configurationAvailable = available || (pendingAntigravity && adapterInventory.data?.some(
+  const configurationAvailable = available || ((!cloud || harnessPolicy.isCloudRunnerProviderAllowed("antigravity")) && pendingAntigravity && adapterInventory.data?.some(
     adapter => adapter.type === "pilibala_runner" && adapter.loaded && !adapter.disabled,
   ));
   const connectionSettingsReady = Boolean(
@@ -604,13 +461,14 @@ function Setup({
   const environmentSelectionSaved = nativeCursorCloud
     || (!environmentOverride && created?.defaultEnvironmentId == null)
       || (created?.defaultEnvironmentId ?? null) === (environmentOverride || (forced.forced || managedOnly ? environmentId : null));
-  const ready = (pendingAntigravity || Boolean(created) && environmentSelectionSaved) && !environmentSaving && !preparingComputer && connectionSettingsReady && (!needsCurrentSetup || (
+  const connectionReady = (pendingAntigravity || Boolean(created) && environmentSelectionSaved) && !environmentSaving && connectionSettingsReady && (!needsCurrentSetup || (
     envs.isSuccess && !envs.isFetching
     && settings.isSuccess && !settings.isFetching
     && experimental.isSuccess && !experimental.isFetching
     && general.isSuccess && !general.isFetching
     && (runner !== "auto" || (adapters.isSuccess && !adapters.isFetching))
   ));
+  const ready = connectionReady && !preparingComputer;
   const busy = testState === "running" || saving || environmentSaving;
 
   function buildConfig(
@@ -618,13 +476,6 @@ function Setup({
     binding = selectedBinding,
     setupRunner?: AgentRunner,
   ): Record<string, unknown> {
-    // Explicit Hermes provider choice becomes the adapter's provider field.
-    // Default keeps provider unset so execute.ts resolves it from the host's
-    // ~/.hermes/config.yaml at runtime.
-    const hermesSchemaPatch =
-      brandType === "hermes_local" && !isHermesDefaultProvider
-        ? { provider: hermesProvider }
-        : {};
     const values = {
       ...defaultCreateValues,
       adapterType,
@@ -635,9 +486,6 @@ function Setup({
       thinkingEffort: effort,
       dangerouslyBypassSandbox: adapterType === "codex_local" && runner === "legacy",
       envBindings: nextConnection?.env ?? {},
-      ...(brandType === "hermes_local" && (adapterSchemaValues || Object.keys(hermesSchemaPatch).length)
-        ? { adapterSchemaValues: { ...adapterSchemaValues, ...hermesSchemaPatch } }
-        : {}),
       ...(isRunner
         ? {
             adapterSchemaValues: {
@@ -681,10 +529,20 @@ function Setup({
       config.model = model;
       config.env = { ...((saved.env as object) ?? {}), ...((config.env as object) ?? {}) };
     }
-    if (!aiBinding && !nextConnection?.aiConnection && hasCredentialField && binding) {
-      if (adapterType === "hermes_gateway") config.apiKey = binding;
-      else
-        config.env = { ...((config.env as object) ?? {}), [activeEnvKey]: binding };
+    if (!aiBinding && !nextConnection?.aiConnection && hasCredentialField) {
+      applySetupCredentialConfig(config, {
+        adapterType,
+        envKey,
+        apiKey,
+        binding:
+          binding && typeof binding === "object" && "type" in binding
+            && (binding.type === "secret_ref" || binding.type === "user_secret_ref")
+            ? (binding as SetupCredentialBinding)
+            : null,
+        multiProvider,
+        isSetupDraft: created?.pauseReason === "setup",
+        providerEnvKeys: providerKeys,
+      });
     }
     if (adapterType === "cursor_cloud")
       Object.assign(config, {
@@ -712,7 +570,7 @@ function Setup({
   function preparedConfig(nextConnection = connection, setupRunner?: AgentRunner) {
     if (nativeCursorCloud && !model.trim()) throw new Error("Enter the exact Cursor Cloud model ID.");
     if (isKimi && !model.trim()) throw new Error("Enter the exact Kimi model ID.");
-    if (isKimi && !apiKey.trim() && !selectedBinding) throw new Error("Enter KIMI_API_KEY or select a company secret.");
+    if (isKimi && !apiKey.trim() && !selectedBinding) throw new Error("Enter KIMI_API_KEY or select an organization secret.");
     if (brandType === "antigravity_runtime" && (!model.trim() || model !== model.trim() || /\s/.test(model) || ["auto", "default"].includes(model.toLowerCase())))
       throw new Error("Choose or enter an exact Google Antigravity model ID.");
     if (brandType === "copilot_runtime" && !models.data?.some(candidate => candidate.id === model))
@@ -733,7 +591,7 @@ function Setup({
       throw new Error(
         adapterType === "cursor_cloud"
           ? "Enter a Cursor API key."
-          : `Enter ${envKey} or select a company secret.`,
+          : `Enter ${envKey} or select an organization secret.`,
       );
     if (adapterType === "hermes_gateway") {
       try {
@@ -752,7 +610,7 @@ function Setup({
     return {
       ...nextConnection?.credentials,
       ...(hasCredentialField && apiKey.trim()
-        ? { [activeEnvKey]: apiKey.trim() }
+        ? { [envKey]: apiKey.trim() }
         : {}),
     };
   }
@@ -815,16 +673,14 @@ function Setup({
     const binding = agent.runtimeConfig.aiConnection as AiConnectionBinding | undefined;
     if (binding && connectionAdapter) setConnection({ env: {}, aiConnection: binding });
     else if (binding) setRuntimeAiBinding(binding);
-    // Resume where the draft left off: a draft whose harness/runtime settings
-    // were already completed and saved opens on Configure (a saved connection
-    // is restored above); only a pristine draft restarts at Connect (AMB-329).
-    setScreen(binding || hasSavedSetupSettings(config) || !connectionAdapter ? "runtime" : "connect");
+    setScreen(binding || !connectionAdapter ? "runtime" : "connect");
   }, [savedAgent.data, companyId, connectionAdapter, brandType]);
 
   async function saveDraft(nextConnection = connection, exit = false, testedConfig?: Record<string, unknown>, selectedEnvironment = environmentOverride) {
     if (pendingAntigravity) return;
     if (!created || completed) return;
     const binding = runtimeAiBinding ?? nextConnection?.aiConnection;
+    const { aiConnection: _previousBinding, ...runtimeConfig } = created.runtimeConfig;
     const config = testedConfig ?? buildConfig(nextConnection);
     const staged: Array<{ remove: () => Promise<unknown> }> = [];
     let submitted = false;
@@ -844,7 +700,7 @@ function Setup({
       const agent = await agentsApi.update(created.id, {
         adapterType: requestAdapterType, runner, adapterConfig: config,
         defaultEnvironmentId: nativeCursorCloud ? null : selectedEnvironment || (forced.forced || managedOnly ? environmentId : null),
-        runtimeConfig: { ...created.runtimeConfig, ...(binding ? { aiConnection: binding } : {}) },
+        runtimeConfig: { ...runtimeConfig, ...(binding ? { aiConnection: binding } : {}) },
         ...(antigravityCandidate ? { metadata: { ...created.metadata, setupAdapterPending: false, setupAdapterChoice: undefined } } : {}),
         ...(nextConnection?.applyStoredClaudeLogin ? { applyStoredClaudeLogin: true } : {}),
       }, companyId);
@@ -907,6 +763,12 @@ function Setup({
         cache.setQueryData(queryKeys.adapters.availability(companyId, environmentId), qualified.adapters);
       }
       const config = preparedConfig(nextConnection, qualified?.runner);
+      // A saved setup draft would otherwise supply its old managed binding to
+      // the probe when this request intentionally uses harness authentication.
+      if (created?.runtimeConfig.aiConnection && !runtimeAiBinding && !nextConnection?.aiConnection) {
+        await saveDraft(nextConnection, false, config);
+        if (run !== generation.current || setupEnvironmentRef.current !== setupEnvironment) return null;
+      }
       const tested = await testAgentSetup({
         companyId,
         agentId: created?.id,
@@ -926,7 +788,7 @@ function Setup({
         (tested.checks.some(check => check.code === "environment_agent_approval_required") || !connectionAdapter ||
           tested.checks.some((check) =>
             check.code.endsWith("hello_probe_passed") || check.code === "ai_connection_api_key_reverified"
-            || (brandType === "antigravity_runtime" && check.code === "antigravity_metadata_verified"),
+            || (brandType === "antigravity_runtime" && (check.code === "antigravity_metadata_verified" || check.code === "antigravity_remote_runtime_ready")),
           ))
       ) ? config : null;
     } catch (cause) {
@@ -1056,6 +918,12 @@ function Setup({
         }}
       />
     );
+  if (cloud && !(adapterType === "pilibala_runner"
+    ? harnessPolicy.isCloudRunnerProviderAllowed(runnerProvider)
+    : harnessPolicy.isCloudHarnessAllowed(adapterType))) return <div className="space-y-4">
+    <p role="alert">This adapter is unavailable. Choose an enabled adapter.</p>
+    <Button onClick={() => setChoosingAdapter(true)}>Change adapter</Button>
+  </div>;
   if (!created && connectionSettingsReady && !pendingAntigravity) return <div className="space-y-4">
     <p role={error ? "alert" : "status"}>{error ?? "Creating your agent…"}</p>
     {error && <Button onClick={() => setCreationAttempt(value => value + 1)}>Retry</Button>}
@@ -1134,7 +1002,7 @@ function Setup({
             {environmentError}
           </p>
         )}
-        {preparingComputer && <p role="status" className="text-sm text-muted-foreground">Preparing your agent computer…</p>}
+        {preparingComputer && <p role="status" className="text-sm text-muted-foreground">Preparing your agent's computer…</p>}
         {created?.lifecycleError && <div className="space-y-2">
           <p role="alert" className="text-sm text-destructive">{created.lifecycleError}</p>
           <Button disabled={busy} onClick={() => {
@@ -1223,12 +1091,16 @@ function Setup({
                         center
                       />
                     </div>
-                    {connectionSettingsReady ? <fieldset disabled={!ready} className="contents"><AgentProviderConnection
-                      key={environmentId ?? "local"}
+                    {connectionSettingsReady ? <fieldset disabled={!connectionReady} className="contents"><AgentProviderConnection
+                      key={JSON.stringify([companyId, connectionAdapter, environmentId])}
                       companyId={companyId}
                       adapterType={connectionAdapter}
-                      environmentId={environmentId}
+                      environmentId={loginHostId}
                       canLogin={canLogin}
+                      requiresAgent={loginOnComputer}
+                      agentId={loginOnComputer && loginComputer.ownComputer ? created?.id : undefined}
+                      loginHostPending={!loginComputer.ready && !availableLoginComputer}
+                      testConnectionPending={preparingComputer}
                       localEnvironment={environment?.driver === "local"}
                       advancedConnection={{
                         value: aiBinding,
@@ -1353,133 +1225,38 @@ function Setup({
                       <section className="space-y-5">
                         {isDot && <>
                           <p className="text-sm text-muted-foreground">Create this agent, then copy its pairing prompt to your Dot.</p>
-                          {experimental.data?.enablePublicMcp !== true && <p className="text-sm text-muted-foreground">Enable Assistant connections (MCP) in Experimental settings before pairing.</p>}
                           <ToggleField label="Allow externally billed provider" hint="Dot does not report token usage or cost. Pilibala cannot enforce a provider spend ceiling; known company and agent budget limits still apply."
                             checked={allowUnmeteredProvider} onChange={value => { setAllowUnmeteredProvider(value); resetTest(); }} />
                         </>}
                         {!connectionAdapter && aiProviderForAdapter(brandType) && (
-                          // Hermes default path needs no managed connection.
-                          // The Connections flow (account binding, shared
-                          // credentials, gateway/local endpoints) stays
-                          // reachable but collapsed under Advanced. The shared
-                          // field also explains when no managed connection is
-                          // compatible with this harness (AMB-311).
-                          <ProviderModelLinkageConnection
-                            companyId={companyId}
-                            agentName={name}
-                            harness={brandType}
-                            environmentId={environmentId ?? undefined}
-                            binding={aiBinding}
-                            model={model}
-                            advancedConnection={brandType === "hermes_local"}
-                            wizardPresets={brandType === "hermes_local" ? {
-                              provider: hermesWizardPreset?.provider,
-                              protocol: hermesWizardPreset?.protocol,
-                              baseUrl: hermesWizardPreset?.baseUrl,
-                            } : undefined}
-                            connectionDetailsExtra={brandType === "hermes_local" && detectedHermesModel.data ? (
-                              <p className="text-xs text-muted-foreground">
-                                Hermes default: {detectedHermesModel.data.model}
-                                {detectedHermesProvider ? ` · provider ${detectedHermesProvider}` : ""}
-                                {detectedHermesModel.data.hasApiKey ? " · credential configured" : " · no credential in ~/.hermes/.env"}
-                              </p>
-                            ) : undefined}
-                            onBindingChange={binding => { binding.mode !== "router" && setRuntimeAiBinding(binding); resetTest();
-                              if (accountCatalogAvailable && hashKey([aiBinding ?? null]) === hashKey([binding ?? null])) void refreshAccountModels(); }}
-                            // Expose "Default connection" in the wizard too (the
-                            // Harness/Runtime tab has it): clearing the binding
-                            // means the harness's own local config serves runs
-                            // and harness-config detection drives the model list.
-                            onBindingClear={() => { setRuntimeAiBinding(undefined); resetTest(); }}
-                          />
+                          <AiConnectionField companyId={companyId} agentName={name} adapterType={brandType} model={model} environmentId={environmentId ?? undefined} value={aiBinding}
+                            onUseHarnessAuth={multiProvider ? () => { setRuntimeAiBinding(undefined); setConnection(null); resetTest(); } : undefined}
+                            onChange={binding => { binding.mode !== "router" && setRuntimeAiBinding(binding); resetTest();
+                              if (accountCatalogAvailable && hashKey([aiBinding ?? null]) === hashKey([binding ?? null])) void refreshAccountModels();
+                            }} />
                         )}
-                        {brandType === "hermes_local" && (
-                          <SchemaConfigFields
-                            adapterType="hermes_local"
-                            isCreate
-                            mode="create"
-                            onlyKeys={["engine"]}
-                            values={{
-                              ...defaultCreateValues,
-                              adapterType,
-                              runner,
-                              model,
-                              thinkingEffort: effort,
-                              adapterSchemaValues,
-                            }}
-                            set={(patch) => {
-                              if (patch.adapterSchemaValues) {
-                                setAdapterSchemaValues(patch.adapterSchemaValues);
-                                resetTest();
-                              }
-                            }}
-                            config={{}}
-                            eff={(_, __, original) => original}
-                            mark={() => {}}
-                            models={[]}
-                          />
-                        )}
-                        {(connectionModels ? connectionModels.error : (brandType === "hermes_local" ? (isHermesDefaultProvider ? (detectedHermesProvider && hermesDefaultModels.error ? hermesDefaultModels.error : null) : providerModels.error) : models.error)) && <p role="alert" className="text-sm text-destructive">Could not load models. Retry or enter a model ID manually.</p>}
-                        {brandType === "hermes_local" && !aiBinding && (
-                          <Field
-                            label="Model provider"
-                            hint="Default uses the provider and model already configured in the host's Hermes. Pick a provider only to route elsewhere."
-                          >
-                            <select
-                              aria-label="Model provider"
-                              className={controlClass}
-                              value={hermesProvider}
-                              onChange={(event) => {
-                                setHermesProvider(event.target.value);
-                                setModel("");
-                                setApiKey("");
-                                setProviderBinding(null);
-                                resetTest();
-                              }}
-                            >
-                              <option value="">Default (Hermes config){detectedHermesProvider ? ` — ${detectedHermesProvider}` : ""}</option>
-                              {(hermesProviders.data?.length
-                                ? hermesProviders.data
-                                : Object.keys(providerKeys).map((key) => ({
-                                    name: key,
-                                    label: ({ openrouter: "OpenRouter", openai: "OpenAI", anthropic: "Anthropic" } as Record<string, string>)[key] ?? key,
-                                    envVars: [providerKeys[key]],
-                                    fallbackModels: [],
-                                  }))
-                              ).map((entry) => (
-                                <option key={entry.name} value={entry.name}>
-                                  {entry.label}
-                                </option>
-                              ))}
-                            </select>
-                          </Field>
-                        )}
+                        {(connectionModels ? connectionModels.error : models.error) && <p role="alert" className="text-sm text-destructive">Could not load models. Retry or enter a model ID manually.</p>}
                         {((showModel && !usingKimiApi) ||
                           efforts.length > 0) && (
                           <div className="grid items-start gap-5 sm:grid-cols-2">
                             {showModel && !usingKimiApi && (
-                              <ProviderModelLinkageModelSelect
-                                companyId={companyId}
-                                harness={brandType}
-                                onAutoRebind={(_connectionName, rebind) => { setRuntimeAiBinding(rebind); resetTest(); }}
-                                modelValue={model}
-                                binding={aiBinding}
-                                fallbackModels={brandType === "hermes_local" ? (hermesModelList ?? (models.data ?? [])) : (models.data ?? [])}
-                                fallbackModelsLoading={brandType === "hermes_local"
-                                  ? (isHermesDefaultProvider
-                                    ? (detectedHermesProvider ? hermesDefaultModels.isLoading : models.isLoading)
-                                    : providerModels.isLoading)
-                                  : models.isLoading}
-                                onModelSelect={(resolvedId, rawId) => {
-                                  setModel(resolvedId);
+                              <ModelDropdown
+                                presentation={brandType === "codex_local" || multiProvider || connectionModels ? "searchable" : "native"}
+                                models={connectionModels?.models ?? models.data ?? []}
+                                loadingModels={connectionModels?.isLoading ?? models.isLoading}
+                                onRefreshModels={connectionModels?.refreshModels ?? (accountCatalogAvailable ? async () => { await models.refetch(); } : undefined)}
+                                refreshingModels={connectionModels?.refreshing ?? (accountCatalogAvailable ? models.isFetching : undefined)}
+                                value={model}
+                                onChange={(value) => {
+                                  setModel(connectionModels?.resolveModel(value) ?? value);
                                   if (
                                     effort &&
-                                    !setupEfforts(adapterType, rawId).includes(
+                                    !setupEfforts(adapterType, value).includes(
                                       effort,
                                     )
                                   )
                                     setEffort("");
-                                  const nextProvider = rawId.split("/")[0];
+                                  const nextProvider = value.split("/")[0];
                                   if (
                                     multiProvider &&
                                     PROVIDER_ENV_KEYS[nextProvider] &&
@@ -1491,31 +1268,14 @@ function Setup({
                                   }
                                   resetTest();
                                 }}
-                                onRefreshModels={accountCatalogAvailable ? async () => { await models.refetch(); } : undefined}
-                                modelDropdownProps={connectionModels ? {
-                                  presentation: brandType === "codex_local" ? "searchable" : "native",
-                                  allowDefault: !isKimi && !multiProvider && !accountBoundCatalog && !nativeCursorCloud,
-                                  required: isKimi || multiProvider || accountBoundCatalog || nativeCursorCloud,
-                                  creatable: brandType !== "copilot_runtime",
-                                  groupByProvider: false,
-                                  preserveOrder: Boolean(connectionModels) || adapterCuratesModelOrder(brandType) || brandType === "hermes_local",
-                                } : {
-                                  presentation: brandType === "codex_local" ? "searchable" : "native",
-                                  allowDefault: !isKimi && !multiProvider && !accountBoundCatalog && !nativeCursorCloud,
-                                  required: isKimi || multiProvider || accountBoundCatalog || nativeCursorCloud,
-                                  creatable: brandType !== "copilot_runtime",
-                                  // Provider-grouped catalogs are only for the host default; a chosen connection must serve a single-connection list.
-                                  groupByProvider: multiProvider && !connectionModels && !aiBinding,
-                                  preserveOrder: Boolean(connectionModels) || adapterCuratesModelOrder(brandType) || brandType === "hermes_local",
-                                  // AMB-311 P2b: harness-config detection (adopt row + Detect button)
-                                  detectedModel: harnessDetection.data?.model || undefined,
-                                  detectedModelCandidates: harnessDetection.data?.candidates,
-                                  onDetectModel: async () => {
-                                    const result = await harnessDetection.refetch();
-                                    return result.data?.model || null;
-                                  },
-                                }}
-                                suppressModelError
+                                open={modelOpen}
+                                onOpenChange={setModelOpen}
+                                allowDefault={!isKimi && !multiProvider && !accountBoundCatalog && !nativeCursorCloud}
+                                required={isKimi || multiProvider || accountBoundCatalog || nativeCursorCloud}
+                                creatable={brandType !== "copilot_runtime"}
+                                groupByProvider={multiProvider && !connectionModels}
+                                preserveOrder={Boolean(connectionModels) || adapterCuratesModelOrder(brandType) || brandType === "antigravity_runtime"}
+                                groupModel={brandType === "antigravity_runtime" && !connectionModels ? antigravityPickerGroup : undefined}
                               />
                             )}
                             {efforts.length > 0 && (
@@ -1546,65 +1306,7 @@ function Setup({
                             {SETUP_LOGIN_HINTS[adapterType]}
                           </p>
                         )}
-                        {brandType === "hermes_local" && (
-                          <details className="space-y-3">
-                            <summary className="cursor-pointer text-sm text-muted-foreground">
-                              Custom Parameters
-                            </summary>
-                            <SchemaConfigFields
-                              adapterType="hermes_local"
-                              isCreate
-                              mode="create"
-                              onlyKeys={[
-                                "agentCommand",
-                                "mode",
-                                "nonInteractivePermissions",
-                                "stateDir",
-                                "warmHandleIdleMs",
-                                "maxTurnsPerRun",
-                                "toolsets",
-                                "worktreeMode",
-                                "checkpoints",
-                                "quiet",
-                                "verbose",
-                                "pilibalaApiUrl",
-                                "promptTemplate",
-                                "timeoutSec",
-                                "graceSec",
-                              ]}
-                              values={{
-                                ...defaultCreateValues,
-                                adapterType,
-                                runner,
-                                model,
-                                thinkingEffort: effort,
-                                adapterSchemaValues,
-                              }}
-                              set={(patch) => {
-                                if (patch.adapterSchemaValues) {
-                                  setAdapterSchemaValues(patch.adapterSchemaValues);
-                                  resetTest();
-                                }
-                              }}
-                              config={{}}
-                              eff={(_, __, original) => original}
-                              mark={() => {}}
-                              models={[]}
-                            />
-                          </details>
-                        )}
-                        {brandType === "hermes_local" && isHermesDefaultProvider && detectedHermesModel.data && (
-                          <p className="text-xs text-muted-foreground">
-                            Hermes default: {detectedHermesModel.data.model}
-                            {detectedHermesModel.data.provider ? ` · provider ${detectedHermesModel.data.provider}` : ""}
-                            {detectedHermesModel.data.hasApiKey ? " · credential configured" : ""}
-                          </p>
-                        )}
-                        {hasCredentialField && !aiBinding && !(
-                          brandType === "hermes_local"
-                        ) && (
-                          <details className="rounded-lg border border-border p-4">
-                            <summary className="cursor-pointer text-sm font-medium">Advanced: manual API key</summary>
+                        {hasCredentialField && !aiBinding && (
                           <div className="grid gap-5 sm:grid-cols-2">
                             {chooseProvider && (
                               <Field label="API key provider">
@@ -1688,7 +1390,7 @@ function Setup({
                                   chooseProvider ? "sm:col-span-2" : undefined
                                 }
                               >
-                                <Field label="Use a company secret">
+                                <Field label="Or use an organization secret">
                                   <SecretPicker
                                     secretId={
                                       selectedBinding &&
@@ -1697,7 +1399,7 @@ function Setup({
                                         ? selectedBinding.secretId
                                         : ""
                                     }
-                                    secrets={manualOrgSecrets}
+                                    secrets={companySecrets.data ?? []}
                                     disabled={busy}
                                     onSelect={(secretId) => {
                                       setProviderBinding({
@@ -1718,34 +1420,8 @@ function Setup({
                               {isKimi && " Use a Kimi Code API key for this runner."}
                               {multiProvider && ` Use a ${provider}/model ID.`}
                             </p>
-                            </div>
-                            </details>
-                            )}
-                            {brandType === "hermes_local" && !isHermesDefaultProvider && !aiBinding && (() => {
-                          const entry = hermesProviders.data?.find((item) => item.name === hermesProvider);
-                          const hermesEnvKey = entry?.envVars[0] ?? providerKeys[hermesProvider] ?? "API_KEY";
-                          const hermesSavedKey = userSecrets.data?.find((item) => item.definition.key === hermesEnvKey && item.secret);
-                          const hermesSavedOrgKey = companySecrets.data?.find((item) => item.key === hermesEnvKey && item.status === "active");
-                          return (
-                            <Field
-                              label={hermesEnvKey}
-                              hint={`${entry?.label ?? hermesProvider} needs a credential. Skip this if the host's ~/.hermes/.env already has ${hermesEnvKey}.`}
-                            >
-                              <Input
-                                aria-label={hermesEnvKey}
-                                type="password"
-                                autoComplete="off"
-                                value={apiKey}
-                                onChange={(event) => {
-                                  setApiKey(event.target.value);
-                                  setProviderBinding(null);
-                                  resetTest();
-                                }}
-                                placeholder={hermesSavedKey || hermesSavedOrgKey ? "Using saved key" : "Optional if already configured"}
-                              />
-                            </Field>
-                          );
-                        })()}
+                          </div>
+                        )}
                         {adapterType === "hermes_gateway" && (
                           <Field label="Hermes API base URL">
                             <Input
@@ -1896,7 +1572,7 @@ function Setup({
                       </div>
                       {connectionAdapter && !connection ? <Button
                         type="button"
-                        disabled={!ready || busy}
+                        disabled={!connectionReady || busy}
                         onClick={() => setScreen("connect")}
                       >
                         Connect model

@@ -2006,6 +2006,7 @@ export {
 } from "./validators/instance.js";
 
 export {
+  secretRuntimeBindingPath,
   instanceSettingsSchema,
   instanceGeneralSettingsSchema,
   patchInstanceGeneralSettingsSchema,

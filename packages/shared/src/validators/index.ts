@@ -717,6 +717,7 @@ export {
 } from "./attention.js";
 
 export {
+  secretRuntimeBindingPath,
   ENV_VAR_NAME_RE,
   looksLikeCredentialToken,
   SECRET_SHAPED_ENV_NAME_ERROR,
