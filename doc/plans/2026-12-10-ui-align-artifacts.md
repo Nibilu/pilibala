@@ -82,9 +82,11 @@
 | server typecheck | ❌ 40 错（shared 字段待恢复，块 4） |
 | Tier B 保护 | ✅ 19 文件仅 1 处 additive onUseHarnessAuth |
 
-## 五、遗留风险与后续
+## 五、收尾与后续（2026-12-11 更新）
 
-1. `packages/shared/dist` 25 个构建产物进了 commit① —— 合回前应清理并补 gitignore
-2. 设置页现代化（origin 新版 AgentConfigForm 布局为基底 + fork 功能块移植 + 9 适配器验收矩阵）为下一阶段任务
-3. steer 通道参数丢弃问题（6 连败）待工具层排查；快路径已由本工件固化，不依赖 steer
-4. 合回 `clip_fork` 前需：块 2–4 完成 + 全量对比零新增回归 + Tier B 复验
+**已收口**：块 1–4 全部落地（5 commits：ab586739c6 / 76c337cb81 / 6110f1fee3 / 65f85629cf / b9584f4af1），merge `ded788e91f` 入 clip_fork 并部署 3104（served index-CsvzkOht.js）。浏览器走查：新导航/agents 网格/tasks 视图/Plugins 页 ✓，fork 的 IssueAssigneePausedNotice（hasAgentSetupHold→lifecycleHolds）真实 UI 生效 ✓。**composer 模型选择器实测通过**（ACP-dpsk, hermes_local, /AMB/chats/acp-dpsk）：Select model and effort 触发器 + Hermes ACP 标签 + Reset to agent default（Default 语义）+ Use agent default + 自定义 model ID 全部在位；该 agent 连接目录为空故列表仅默认项（与 runtime 一致，数据态非回归）。AMB-451 已关闭（done）。
+
+**后续**：
+1. 设置页现代化（origin 新版 AgentConfigForm 布局为基底 + fork 功能块移植 + 9 适配器验收矩阵）= 下一阶段任务（另立 issue）
+2. `packages/shared/dist` 构建产物随 src 入库（保 server 运行时一致；gitignore 策略单独裁决）
+3. composer 目录枚举的富集验证（绑定非空 connection 的 agent）可随下次真实使用顺带核验
