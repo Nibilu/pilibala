@@ -1,5 +1,7 @@
 import { z } from "zod";
 export declare const ENV_VAR_NAME_RE: RegExp;
+/** JSON path for a secret reference stored in editable runtime settings. */
+export declare function secretRuntimeBindingPath(targetType: string, configPath: string): string[] | null;
 export declare function looksLikeCredentialToken(value: string): boolean;
 export declare const SECRET_SHAPED_ENV_NAME_ERROR = "Environment variable name looks like a secret or API token. Put the variable name (for example GH_TOKEN) in Name and store the token in Value as a secret.";
 export declare const SECRET_SHAPED_ACCESS_ALIAS_ERROR = "Secret access alias looks like a secret or API token. Put an alias name (for example GH_TOKEN) in Alias, not the token itself.";

@@ -49,6 +49,7 @@ export type OnboardingOAuthStage = (typeof ONBOARDING_OAUTH_STAGES)[number];
 export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     event: z.ZodLiteral<"onboarding_workspace_loaded">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     hasCompany: z.ZodBoolean;
     hasAgent: z.ZodBoolean;
     willAutoOpen: z.ZodBoolean;
@@ -62,6 +63,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_opened">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     step: z.ZodOptional<z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -81,6 +83,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_step_viewed">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     step: z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -95,6 +98,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_step_submitted">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     step: z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -109,6 +113,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_step_completed">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     step: z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -129,6 +134,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_step_failed">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     step: z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -156,6 +162,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_step_navigated">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     fromStep: z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -181,6 +188,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_dismissed">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     step: z.ZodOptional<z.ZodEnum<{
         connect_model: "connect_model";
         create_agent: "create_agent";
@@ -199,6 +207,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_mobile_handoff_action">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     action: z.ZodEnum<{
         copy_link: "copy_link";
         copy_link_manual: "copy_link_manual";
@@ -209,12 +218,14 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_trial_cta_clicked">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     surface: z.ZodDefault<z.ZodEnum<{
         onboarding_wizard: "onboarding_wizard";
     }>>;
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_model_source_selected">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     adapterType: z.ZodString;
     provider: z.ZodOptional<z.ZodString>;
     credentialMode: z.ZodEnum<{
@@ -224,6 +235,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_credential_mode_switched">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     fromMode: z.ZodEnum<{
         api_key: "api_key";
         subscription: "subscription";
@@ -236,6 +248,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_oauth_progress">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     stage: z.ZodEnum<{
         abandoned: "abandoned";
         auth_link_opened: "auth_link_opened";
@@ -250,17 +263,20 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_api_key_submitted">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     provider: z.ZodOptional<z.ZodString>;
     adapterType: z.ZodOptional<z.ZodString>;
     usedSavedKey: z.ZodBoolean;
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_advanced_toggled">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     adapterType: z.ZodOptional<z.ZodString>;
     open: z.ZodBoolean;
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"onboarding_launch_clicked">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     adapterType: z.ZodOptional<z.ZodString>;
     provider: z.ZodOptional<z.ZodString>;
     outcome: z.ZodOptional<z.ZodEnum<{
@@ -273,6 +289,7 @@ export declare const onboardingTelemetryEventSchema: z.ZodDiscriminatedUnion<[z.
 }, z.core.$strict>, z.ZodObject<{
     event: z.ZodLiteral<"agent_chat_message_sent">;
     companyId: z.ZodOptional<z.ZodString>;
+    occurredAt: z.ZodOptional<z.ZodString>;
     surface: z.ZodEnum<{
         agent_chat: "agent_chat";
         onboarding_chat: "onboarding_chat";
