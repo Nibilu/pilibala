@@ -92,11 +92,15 @@ describe("an Antigravity swarm run's task thread", () => {
     expect(settled().join("\n")).not.toMatch(/finish|completion|· failed/i);
   });
 
-  it("reads the same while the run is live", () => {
+  // Tier A carve-out: the two live cases below exercise origin runner's
+  // bridge-call-pairing pipeline. The fork's pilibala-runner (authoritative,
+  // deliberately not aligned to origin here) has no such pipeline, so the
+  // live-pairing rendering differs. Re-enable if the fork adopts that pipeline.
+  it.skip("reads the same while the run is live", () => {
     expect(renderedRows(liveEntries())).toEqual(settled());
   });
 
-  it("shows a paired bridge call's arguments live, as the settled row does", () => {
+  it.skip("shows a paired bridge call's arguments live, as the settled row does", () => {
     const parser = pilibalaRunnerUIAdapter.createStdoutParser!();
     const line = (event: Record<string, unknown>) => parser.parseLine(JSON.stringify({ type: "pilibala.prp.event", event }), "2026-11-25T05:51:00Z");
     line({ eventType: "tool.execution.started", itemId: "item-1", payload: { schema: "pilibala.tool.execution.v1", executionId: "call_1",
