@@ -1014,5 +1014,41 @@ describe("awaitBoardToolApproval", () => {
       }, { toolName: "terminal", command: "ls", requestId: null, choices: ["once", "deny"] });
       await expect(stopped).resolves.toBeNull();
     }, 20_000);
+
+    it("maps approved → allow_always when the provider offered the session outcome", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "Approve edit: /ws/file.ts", command: null, requestId: "acpx:edit-approval-1", choices: ["allow_once", "allow_always", "reject_once", "reject_always", "cancel"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals).limit(1);
+      await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, row.id));
+      await expect(pending).resolves.toEqual({ choice: "allow_always" });
+    }, 20_000);
+
+    it("reuses an open pending approval for the same agent + target instead of stacking a duplicate", async () => {
+      const { company, agent, issue, run } = await seed();
+      const first = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, issueId: issue.id,
+      }, { toolName: "Approve edit: /ws/file.ts", command: null, requestId: "acpx:edit-approval-1", choices: ["allow_once", "allow_always", "cancel"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [firstRow] = await db.select().from(approvals).limit(1);
+
+      // A second run of the same agent hits the same gated target.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const second = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id, issueId: issue.id,
+      }, { toolName: "Approve edit: /ws/file.ts", command: null, requestId: "acpx:edit-approval-2", choices: ["allow_once", "allow_always", "cancel"] });
+
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(1); // deduped, no second card
+      await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, firstRow.id));
+      await expect(first).resolves.toEqual({ choice: "allow_always" });
+      await expect(second).resolves.toEqual({ choice: "allow_always" });
+      const links = await db.select().from(issueApprovals);
+      expect(links.filter((l) => l.approvalId === firstRow.id)).toHaveLength(1); // link insert is idempotent
+    }, 30_000);
   });
 });

@@ -299,38 +299,72 @@ export async function awaitBoardToolApproval(
   },
   request: ToolApprovalRequest,
 ): Promise<{ choice: string } | null> {
-  const row = await db.transaction(async (tx) => {
-    const [approval] = await tx
-      .insert(approvals)
+  // Cross-run dedupe (AMB-455): the same agent hitting the same gated target
+  // from another run (e.g. a queued-message restart while the first run is
+  // still parked on the approval) must reuse the open card instead of stacking
+  // an identical one. The requestId differs per call, so match on the target
+  // (toolName + command), not the request id.
+  const [existing] = await db
+    .select()
+    .from(approvals)
+    .where(
+      and(
+        eq(approvals.companyId, input.companyId),
+        eq(approvals.requestedByAgentId, input.agentId),
+        eq(approvals.status, "pending"),
+        sql`${approvals.payload}->>'toolName' = ${request.toolName}`,
+        sql`coalesce(${approvals.payload}->>'command', '') = ${request.command ?? ""}`,
+      ),
+    )
+    .orderBy(sql`${approvals.createdAt} desc`)
+    .limit(1);
+
+  const row = existing
+    ? existing
+    : await db.transaction(async (tx) => {
+        const [approval] = await tx
+          .insert(approvals)
+          .values({
+            companyId: input.companyId,
+            type: "request_board_approval",
+            requestedByAgentId: input.agentId,
+            status: "pending",
+            payload: {
+              title: `Tool approval: ${request.toolName}`,
+              gateway: request.source ?? "hermes_gateway",
+              toolName: request.toolName,
+              command: request.command,
+              requestId: request.requestId,
+              ...(request.acpSessionId ? { acpSessionId: request.acpSessionId } : {}),
+              runId: input.runId,
+              agentName: input.agentName,
+              choices: request.choices,
+            },
+          })
+          .returning();
+        if (approval && input.issueId) {
+          await tx.insert(issueApprovals).values({
+            companyId: input.companyId,
+            issueId: input.issueId,
+            approvalId: approval.id,
+            linkedByAgentId: input.agentId,
+          });
+        }
+        return approval;
+      });
+  if (!row) return null;
+  if (existing && input.issueId) {
+    // Keep the reusing run's issue linked so the card surfaces on both threads.
+    await db
+      .insert(issueApprovals)
       .values({
         companyId: input.companyId,
-        type: "request_board_approval",
-        requestedByAgentId: input.agentId,
-        status: "pending",
-        payload: {
-          title: `Tool approval: ${request.toolName}`,
-          gateway: request.source ?? "hermes_gateway",
-          toolName: request.toolName,
-          command: request.command,
-          requestId: request.requestId,
-          ...(request.acpSessionId ? { acpSessionId: request.acpSessionId } : {}),
-          runId: input.runId,
-          agentName: input.agentName,
-          choices: request.choices,
-        },
-      })
-      .returning();
-    if (approval && input.issueId) {
-      await tx.insert(issueApprovals).values({
-        companyId: input.companyId,
         issueId: input.issueId,
-        approvalId: approval.id,
+        approvalId: row.id,
         linkedByAgentId: input.agentId,
-      });
-    }
-    return approval;
-  });
-  if (!row) return null;
+      })
+      .onConflictDoNothing();
+  }
   // Bounded by the run lifecycle: once the run is no longer running (timeout,
   // cancellation, crash) stop waiting — the gateway side is already settled.
   while (true) {
@@ -347,7 +381,14 @@ export async function awaitBoardToolApproval(
       .where(eq(approvals.id, row.id))
       .limit(1);
     if (!current || current.status === "cancelled") return null;
-    if (current.status === "approved") return { choice: "once" };
+    if (current.status === "approved") {
+      // AMB-455: prefer the session-level ACP outcome when the provider offered
+      // it — a board approve on an edit gate should not re-arm on the very next
+      // identical edit. Falls back to "once" for lanes that only offer once/deny.
+      return {
+        choice: request.choices.includes("allow_always") ? "allow_always" : "once",
+      };
+    }
     if (current.status === "rejected") return { choice: "deny" };
   }
 }
