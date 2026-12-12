@@ -1,0 +1,59 @@
+#!/bin/bash
+# Last-resort gate (AMB-455): GitHub rejects blobs >100MB, but only AFTER the
+# pack is built — and a rejected push means the whole branch stays unpushable
+# until history is rewritten. Check the outgoing range here and fail fast.
+set -euo pipefail
+
+max_blob_bytes=$((90 * 1024 * 1024))  # 90 MB, under GitHub's 100 MB limit
+
+zero="0000000000000000000000000000000000000000"
+fail=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Deletions are fine.
+  [ "$local_sha" = "$zero" ] && continue
+
+  if [ "$remote_sha" = "$zero" ]; then
+    range="$local_sha"
+    roots=1
+  else
+    range="$remote_sha..$local_sha"
+    roots=0
+  fi
+
+  # New blobs introduced by this push (dedup across history: only blobs that
+  # are new relative to the remote tip).
+  if [ "$roots" = "1" ]; then
+    blobs=$(git rev-list --objects --all 2>/dev/null | head -0) # new branch push: fall through to full check below
+    blobs=$(git cat-file --batch-check --batch-all-objects --unordered 2>/dev/null \
+      | awk -v m="$max_blob_bytes" '$3 > m && $2 != "tree" && $2 != "commit" && $2 != "tag" {print $1" "$3" "$2}')
+    # For a brand-new branch we can't cheaply diff against remote history;
+    # only flag the biggest offenders (same size class GitHub will reject).
+    threshold=$((100 * 1024 * 1024))
+    blobs=$(git cat-file --batch-check --batch-all-objects --unordered 2>/dev/null \
+      | awk -v m="$threshold" '$3 > m && $2 != "tree" && $2 != "commit" && $2 != "tag" {print $1" "$3}')
+  else
+    blobs=$(git rev-list --objects "$range" \
+      | git cat-file --batch-check='%(objectname) %(objecttype) %(objectsize) %(rest)' \
+      | awk -v m="$max_blob_bytes" '$2 == "blob" && $3 > m {print $1" "$3" "$4}')
+  fi
+
+  if [ -n "$blobs" ]; then
+    echo "PUSH REJECTED [hard rule]: outgoing commits contain oversized blobs (GitHub limit 100 MB):" >&2
+    while IFS= read -r b; do
+      sha=$(echo "$b" | awk '{print $1}')
+      size=$(echo "$b" | awk '{print $2}')
+      path=$(echo "$b" | cut -d' ' -f3-)
+      commit=$(git log --all --format='%h' --find-object="$sha" -1 2>/dev/null || echo "?")
+      printf '  %s  %12s bytes  %s  (first added in %s)\n' "$sha" "$size" "$path" "$commit" >&2
+    done <<< "$blobs"
+    echo "Strip them from history (git filter-repo) before pushing; do NOT commit build payloads." >&2
+    fail=1
+  fi
+done
+
+if [ "$fail" -ne 0 ]; then
+  echo "Push aborted by scripts/githooks/pre-push (AMB-455 hard rule)." >&2
+  exit 1
+fi
+exit 0

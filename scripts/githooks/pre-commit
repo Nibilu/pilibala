@@ -1,0 +1,56 @@
+#!/bin/bash
+# Hard gate (AMB-455 class incidents): never commit node_modules payloads or
+# oversized blobs into the fork history. .gitignore only guards untracked
+# paths — `git add -f` bypasses it, which is exactly how 111k+ node_modules
+# files (incl. 160-355MB agent binaries) entered the upstream-sync squash
+# merge TWICE. Size is enforced at push time by pre-push; this gate blocks
+# at commit time so bad trees never exist to be merged.
+#
+# Intentional exceptions:
+#  - node_modules symlinks (120000 mode, pnpm .bin shims) stay allowed —
+#    they are deliberately tracked post-install.
+#  - packages/*/dist build outputs are tracked on purpose (shared/dist etc.);
+#    only their size is limited by the blob gate below.
+
+set -euo pipefail
+
+max_blob_bytes=$((8 * 1024 * 1024))   # 8 MB per staged blob
+fail=0
+
+while IFS= read -r entry; do
+  mode="${entry%% *}"                 # 100644 | 100755 | 120000
+  path="${entry#* }"
+  case "$mode" in
+    120000) continue ;;               # symlink: fine everywhere
+  esac
+  case "$path" in
+    node_modules/*|*/node_modules/*)
+      if [ "$mode" = "100644" ] || [ "$mode" = "100755" ]; then
+        echo "COMMIT REJECTED [hard rule]: regular file under node_modules is not committable:" >&2
+        echo "  $path" >&2
+        echo "  (pnpm .bin symlinks are allowed; real payloads are not. Use an explicit path list, never 'git add -A -f'.)" >&2
+        fail=1
+      fi
+      continue
+      ;;
+  esac
+  # Size gate for everything else (covers dist/, binaries, vendored payloads).
+  blob=$(git rev-parse --verify -q ":$path" 2>/dev/null || true)
+  if [ -n "$blob" ]; then
+    size=$(git cat-file -s "$blob" 2>/dev/null || echo 0)
+    if [ "$size" -gt "$max_blob_bytes" ]; then
+      echo "COMMIT REJECTED [hard rule]: staged blob exceeds 8 MB:" >&2
+      printf '  %s (%d bytes)\n' "$path" "$size" >&2
+      echo "  Build artifacts and vendor binaries do not belong in git history." >&2
+      fail=1
+    fi
+  fi
+done < <(git diff --cached --name-only -z --diff-filter=ACMR | while IFS= read -r -d '' p; do
+  printf '%s %s\n' "$(git ls-files -s -- "$p" | awk '{print $1}')" "$p"
+done)
+
+if [ "$fail" -ne 0 ]; then
+  echo "Commit aborted by scripts/githooks/pre-commit (AMB-455 hard rule)." >&2
+  exit 1
+fi
+exit 0
