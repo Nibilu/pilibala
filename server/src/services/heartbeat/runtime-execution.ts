@@ -510,7 +510,11 @@ async function autoApproveReversibleEdit(
           choices: request.choices,
           ...(approvalNo ? { approvalNo } : {}),
           summary,
-          decision: "auto_reversible",
+          // Revised design (AMB-462): reversible-edit auto-consent is scoped to
+          // the deciding run's session — the board grant dies with the run, so
+          // the next session re-records one visible auto-approval instead of
+          // inheriting a persistent allow_always.
+          decision: "this_session",
           autoApproved: true,
           classifierReason: "reversible_edit",
         },
@@ -543,6 +547,7 @@ async function autoApproveReversibleEdit(
       approvalNo: readPayloadString(approval.payload, "approvalNo"),
       summary,
       reason: "reversible_edit",
+      scope: "this_session",
       toolName: request.toolName,
       command: request.command ?? null,
     },
@@ -609,7 +614,16 @@ export async function awaitBoardToolApproval(
     if (classification.kind === "reversible_edit") {
       const autoApproved = await autoApproveReversibleEdit(db, input, request);
       if (autoApproved) {
-        return { choice: request.choices.includes("allow_always") ? "allow_always" : "once" };
+        // Revised design: the provider outcome is the lowest-persistence
+        // option that releases this call — the board's session grant covers
+        // repeats within the run, so nothing persists beyond it.
+        return {
+          choice: request.choices.includes("allow_once")
+            ? "allow_once"
+            : request.choices.includes("allow_always")
+              ? "allow_always"
+              : "once",
+        };
       }
     }
   }

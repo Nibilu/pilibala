@@ -1155,16 +1155,27 @@ describe("awaitBoardToolApproval", () => {
           companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
           issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
         }, { toolName: "Approve edit: src/a.ts", command: null, requestId: "acpx:edit-approval-1", choices: ["allow_once", "allow_always", "cancel"] });
-        expect(reversible).toEqual({ choice: "allow_always" });
+        // Revised design: the auto-consent is session-scoped — the provider
+        // gets the lowest-persistence outcome that releases this call.
+        expect(reversible).toEqual({ choice: "allow_once" });
         const rows = await db.select().from(approvals);
         expect(rows).toHaveLength(1);
         expect(rows[0].status).toBe("approved");
         expect(rows[0].payload).toMatchObject({
-          decision: "auto_reversible", autoApproved: true, classifierReason: "reversible_edit", approvalNo: "APR-1_1",
+          decision: "this_session", autoApproved: true, classifierReason: "reversible_edit", approvalNo: "APR-1_1",
         });
         const activities = await db.select().from(activityLog).where(eq(activityLog.action, "agent.tool_approval_auto_approved"));
         expect(activities).toHaveLength(1);
-        expect(activities[0].details).toMatchObject({ reason: "reversible_edit", approvalNo: "APR-1_1" });
+        expect(activities[0].details).toMatchObject({ reason: "reversible_edit", approvalNo: "APR-1_1", scope: "this_session" });
+
+        // A repeat of the same target inside the deciding run is answered by
+        // the session grant — no second record, no provider re-ask.
+        const repeat = await awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        }, { toolName: "Approve edit: src/a.ts", command: null, requestId: "acpx:edit-approval-2", choices: ["allow_once", "allow_always", "cancel"] });
+        expect(repeat).toEqual({ choice: "allow_always" });
+        await expect(db.select().from(approvals)).resolves.toHaveLength(1);
 
         // rm and its friends stay with a person.
         const manual = awaitBoardToolApproval(db, {

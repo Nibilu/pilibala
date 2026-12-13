@@ -164,7 +164,9 @@ export function ApprovalCard({
                     onClick={onReject}
                     disabled={actionPending}
                   >
-                    {pendingAction === "reject" ? "Rejecting..." : "Reject"}
+                    {/* AMB-462 revised design: deny is the fourth explicit
+                    scope beside once / this_session / allow_always. */}
+                    {pendingAction === "reject" ? "Denying..." : "Deny"}
                   </Button>
                 )}
               </>

@@ -238,7 +238,7 @@ import {
   visibleRunTokenTotal,
 } from "../lib/utils";
 import { liveBlueBadge } from "../lib/status-colors";
-import { ApprovalTimelineRow } from "../components/ApprovalTimelineRow";
+import { LinkedApprovalsStrip } from "../components/LinkedApprovalsStrip";
 import { ProjectTile } from "../components/ProjectTile";
 import { InlineEditor } from "../components/InlineEditor";
 import { useDesignSandbox } from "../context/DesignSandboxContext";
@@ -1361,6 +1361,13 @@ type IssueDetailChatTabProps = {
   tryAgainNoLiveExecutionPathPending?: boolean;
   externalReferences?: MarkdownExternalReferenceMap;
   linkCaseReferences?: boolean;
+  /** AMB-462 revised design: approval operation records surface on the chat shell too. */
+  pendingApprovalAction?: {
+    approvalId: string;
+    action: "approve" | "reject";
+    choice?: ApprovalDecisionChoice;
+  } | null;
+  onApprovalAction?: (approvalId: string, action: "approve" | "reject", choice?: ApprovalDecisionChoice) => void;
 };
 
 const DesignSandboxTaskThread = lazy(() => import("../components/design-sandbox/DesignSandboxTaskThread"));
@@ -1478,6 +1485,8 @@ const IssueDetailChatTab = memo(function IssueDetailChatTab({
   tryAgainNoLiveExecutionPathPending,
   externalReferences,
   linkCaseReferences,
+  pendingApprovalAction = null,
+  onApprovalAction,
 }: IssueDetailChatTabProps) {
   const welcome = useContext(OnboardingWelcomeContext);
   const welcomeChoice = welcome ? interactions.find(isOnboardingWelcomeChoice) : undefined;
@@ -2620,6 +2629,18 @@ const IssueDetailChatTab = memo(function IssueDetailChatTab({
     ],
   );
 
+  // AMB-462 revised design: the approval operation records render on the chat
+  // shell too (same cache the Activity tab reads — the decision mutation
+  // invalidates this key on success).
+  const { data: chatLinkedApprovals } = useQuery({
+    queryKey: queryKeys.issues.approvals(issueId),
+    queryFn: () => issuesApi.listApprovals(issueId),
+    placeholderData:
+      keepPreviousDataForSameQueryTail<
+        Awaited<ReturnType<typeof issuesApi.listApprovals>>
+      >(issueId),
+  });
+
   const timelineEvents = useMemo(
     () => extractIssueTimelineEvents(resolvedActivity),
     [resolvedActivity],
@@ -2676,6 +2697,23 @@ const IssueDetailChatTab = memo(function IssueDetailChatTab({
             restore: scrollNavigationType === "POP",
           }}
         >
+          {!classicTaskInterfaceEnabled && (
+            <LinkedApprovalsStrip
+              approvals={chatLinkedApprovals ?? []}
+              agentMap={agentMap}
+              onDecide={
+                onApprovalAction
+                  ? (approvalId, choice) => onApprovalAction(approvalId, "approve", choice)
+                  : undefined
+              }
+              onReject={
+                onApprovalAction
+                  ? (approvalId) => onApprovalAction(approvalId, "reject")
+                  : undefined
+              }
+              pendingApprovalAction={pendingApprovalAction}
+            />
+          )}
           <EmailThreadProvider companyId={companyId} issueId={issueId}>
           <TaskTranscriptAgents.Provider value={conversationMode ? null : agentMap}>
           <ThreadComponent
@@ -3240,29 +3278,13 @@ function IssueDetailActivityTab({
         externalReferences={externalReferences}
       />
       {linkedApprovals && linkedApprovals.length > 0 && (
-        <div className="mb-3 space-y-1">
-          {linkedApprovals.map((approval) => (
-            <ApprovalTimelineRow
-              key={approval.id}
-              approval={approval}
-              requesterAgent={
-                approval.requestedByAgentId
-                  ? (agentMap.get(approval.requestedByAgentId) ?? null)
-                  : null
-              }
-              onDecide={(choice) => onApprovalAction(approval.id, "approve", choice)}
-              decidePending={
-                pendingApprovalAction?.approvalId === approval.id && pendingApprovalAction.action === "approve"
-                  ? pendingApprovalAction.choice ?? null
-                  : null
-              }
-              onReject={() => onApprovalAction(approval.id, "reject")}
-              rejectPending={
-                (pendingApprovalAction?.approvalId === approval.id && pendingApprovalAction.action === "reject") || false
-              }
-            />
-          ))}
-        </div>
+        <LinkedApprovalsStrip
+          approvals={linkedApprovals}
+          agentMap={agentMap}
+          onDecide={(approvalId, choice) => onApprovalAction(approvalId, "approve", choice)}
+          onReject={(approvalId) => onApprovalAction(approvalId, "reject")}
+          pendingApprovalAction={pendingApprovalAction}
+        />
       )}
       <IssueScheduledRetryCard
         issueId={issue.id}
@@ -8840,6 +8862,10 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   interruption={issue.interruption}
                   retryPreparing={taskRetry.optimistic}
                   queryIssueId={issueId ?? issue.id}
+                  pendingApprovalAction={pendingApprovalAction}
+                  onApprovalAction={(approvalId, action, choice) => {
+                    approvalDecision.mutate({ approvalId, action, choice });
+                  }}
                   hasLiveConnection={hasLiveConnection}
                   onOpenSkill={handleOpenSkill}
                   browsers={browserQuery.data}

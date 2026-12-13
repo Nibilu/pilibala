@@ -103,9 +103,9 @@ describe("ApprovalTimelineRow (AMB-462)", () => {
     expect(labels).toContain("Allow once");
     expect(labels).toContain("This session");
     expect(labels).toContain("Always");
-    expect(labels).toContain("Reject");
+    expect(labels).toContain("Deny");
 
-    const allowOnce = Array.from(dialog!.querySelectorAll("button")).find((button) => button.textContent === "Allow once")!;
+    const allowOnce = Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent === "Allow once")!;
     await act(async () => allowOnce.click());
     expect(onDecide).toHaveBeenCalledWith("once");
   });
@@ -137,7 +137,7 @@ describe("ApprovalTimelineRow (AMB-462)", () => {
     expect(labels).not.toContain("Allow once");
     expect(labels).not.toContain("This session");
     expect(labels).not.toContain("Always");
-    expect(labels).not.toContain("Reject");
+    expect(labels).not.toContain("Deny");
     expect(onDecide).not.toHaveBeenCalled();
   });
 });
