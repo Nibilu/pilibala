@@ -143,6 +143,11 @@ type ProjectionState = {
   waitingContinuation?: { queuedAt: number; personRequested: boolean };
   recoveryHandedToPerson?: boolean;
   agentBlockerNeedsPerson?: boolean;
+  /** Fork blocker contract (execution-blocker.ts): the issue's execution
+   * blocker replay disposition. A blocked_reconciliation hold bars replaying
+   * the stopped run, so the failed attempt must not offer the Retry that
+   * dispatch would refuse. */
+  replayDisposition?: "allowed" | "blocked_reconciliation";
 };
 
 // A task read reports the change that made a task fail, not every later read of
@@ -463,6 +468,14 @@ function projectTaskInterruptionState(issue: ProjectionIssue, input: ProjectionS
   if (run.status === "failed" && run.errorCode === ANTIGRAVITY_SWARM_UNAVAILABLE
       && providerFailure?.provider === "antigravity" && providerFailure.retryability === "requires_action")
     return { ...base, state: "failed", canRetry: false };
+  // A reconciliation hold (automaticRecovery.replay = blocked; fork blocker
+  // contract) carries no systemRecovery evidence, so it reaches this plain
+  // failed fallback. Replaying the stopped run is barred: no Retry (dispatch
+  // would refuse it), and the typed userAction hands the task to the
+  // reconciliation panel instead of a stale check.
+  if (input.replayDisposition === "blocked_reconciliation")
+    return { ...base, state: "failed", canRetry: false, userAction: "reconcile",
+      ...(projectAccess ? { projectAccess } : {}) };
   return { ...base, state: "failed", canRetry: true, ...(projectAccess ? { projectAccess } : {}) };
 }
 
@@ -910,6 +923,31 @@ export async function taskInterruptionPresentations(
         }
       },
       { "pilibala.issue_list.issue_count": offered.length },
+    );
+  }
+  // A reconciliation hold on the task's stopped run bars replaying it (fork
+  // blocker contract). automaticRecovery holds carry no systemRecovery
+  // evidence, so their failed attempts reach the plain retryable fallback.
+  // Consult the authoritative blocker projection (it already excludes holds a
+  // later operator reconciliation superseded) and strip the Retry dispatch
+  // would refuse, naming the reconciliation panel as the userAction instead.
+  const reconciliationCandidates = [...result].flatMap(([issueId, presentation]) =>
+    presentation?.state === "failed" ? [issueId] : []);
+  if (reconciliationCandidates.length) {
+    await observe(
+      "reconciliation_holds",
+      async () => {
+        const { listExecutionBlockersForIssues } = await import("./execution-blocker.js");
+        const blockers = await listExecutionBlockersForIssues(db, companyId, reconciliationCandidates);
+        for (const [issueId, blocker] of blockers) {
+          if (blocker?.replayDisposition !== "blocked_reconciliation") continue;
+          const presentation = result.get(issueId);
+          if (!presentation || presentation.state !== "failed" || presentation.userAction) continue;
+          presentation.canRetry = false;
+          presentation.userAction = "reconcile";
+        }
+      },
+      { "pilibala.issue_list.issue_count": reconciliationCandidates.length },
     );
   }
   // Redact each explanation with the registry of the run that recorded it: the

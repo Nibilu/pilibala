@@ -42,6 +42,7 @@ import { useOnboardingReplyDisplay } from "@/hooks/useOnboardingReplyDisplay";
 import { captureAgentChatMessageSent } from "@/lib/analytics/onboarding-analytics";
 import { trackRecentProject } from "@/lib/recent-projects";
 import { ExecutionBlockerNotice } from "../components/ExecutionBlockerNotice";
+import { ExecutionReconciliationPanel } from "../components/ExecutionReconciliationPanel";
 import type { TaskComposerPause } from "../components/task-chat/TaskChatPausedTakeover";
 import { TaskDetailTasksPanel } from "@/components/task-detail/TaskDetailTasksPanel";
 import { IssueCreatedFromNote } from "@/components/task-detail/IssueCreatedFromNote";
@@ -436,6 +437,7 @@ import {
   type WorkspaceFileRef,
   workspaceFileRefSchema,
   isUuidLike,
+  requiresExecutionReconciliation,
   type ExecutionAgentQueue,
 } from "@pilibalaai/shared";
 import { AgentQueueWaitChip } from "@/components/AgentQueueWait";
@@ -3903,6 +3905,31 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     selectedCompanyId,
     boardAccess,
   );
+  // A blocked_reconciliation hold (fork blocker contract) bars replaying the
+  // stopped run, so the failed attempt must not offer the Retry that dispatch
+  // would refuse. The reconciliation panel is that task's only continuation
+  // path: mount it for operators who can resolve recovery actions.
+  const reconciliationBlocker = issue?.executionBlocker ?? null;
+  const reconciliationGate = Boolean(
+    reconciliationBlocker
+    && reconciliationBlocker.replayDisposition === "blocked_reconciliation"
+    && requiresExecutionReconciliation(reconciliationBlocker.cause)
+    && canResolveBoardRecoveryAction,
+  );
+  const reconciliationActionsQuery = useQuery({
+    queryKey: queryKeys.issues.allRecoveryActions(issue?.id ?? ""),
+    queryFn: () => issuesApi.recoveryActions(reconciliationBlocker ? issue!.id : ""),
+    enabled: reconciliationGate && !!issue,
+  });
+  const reconciliationAction = reconciliationGate
+    ? reconciliationActionsQuery.data?.actions?.find(entry => entry.id === reconciliationBlocker?.recoveryActionId) ?? null
+    : null;
+  const onReconciliationResolved = useCallback(() => {
+    if (!issue) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.issues.detail(issue.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.issues.allRecoveryActions(issue.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.issues.runs(issue.id) });
+  }, [issue, queryClient]);
   const canConfirmOwnerStop = canBoardConfirmOwnerStop(selectedCompanyId, boardAccess);
   // Retained-file recovery reports whether it offers its own control. The task's
   // Retry stays visible whenever it does not, so a retryable hold never dead-ends.
@@ -8483,6 +8510,13 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
               canRetry={canResolveBoardRecoveryAction && !(issue.executionBlocker?.workspaceRepairRequired
                 && isRetainedWorkspaceExportCause(issue.executionBlocker.cause) && retainedRecoveryOwnsRetry)} onRetry={taskRetry.retry}
               optimistic={taskRetry.optimistic} takingLonger={taskRetry.takingLonger} error={taskRetry.error} />
+          )}
+          {resolvedDetailTab === "chat" && reconciliationGate && reconciliationBlocker && reconciliationAction && (
+            <div className={cn(shellSectionClass, "max-h-[45vh] overflow-y-auto")}>
+              <ExecutionReconciliationPanel issueId={issue.id} issueStatus={issue.status}
+                blocker={reconciliationBlocker} action={reconciliationAction}
+                onResolved={onReconciliationResolved} />
+            </div>
           )}
 
           {issue.status === "in_review" && issue.externalConversationState === "waiting" && (

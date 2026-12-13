@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { contextCompactionService } from "../context-compaction.js";
 import { claimNativeSessionResumptions } from "../native-runtime/native-finalization-reconciler.js";
 import type { Db } from "@pilibalaai/db";
-import { authUsers, agents, agentTaskSessions, agentWakeupRequests, budgetIncidents, budgetPolicies, caseHandoffs, cases, chatCompletionDeliveries, companies, companyMemberships, costEvents, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, environmentLeases, heartbeatRuns, issueComments, issueRecoveryActions, issueThreadInteractions, issues, nativeRunFinalizations, routines, routineRuns } from "@pilibalaai/db";
+import { authUsers, agents, agentTaskSessions, agentWakeupRequests, budgetIncidents, budgetPolicies, caseHandoffs, cases, chatCompletionDeliveries, companies, companyMemberships, costEvents, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, environmentLeases, heartbeatRunEvents, heartbeatRuns, issueComments, issueRecoveryActions, issueThreadInteractions, issues, nativeRunFinalizations, routines, routineRuns } from "@pilibalaai/db";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveExternalTestDatabaseUrl } from "../../__tests__/helpers/external-test-database.js";
@@ -11,6 +11,7 @@ import { createFreshIssueRunStore, createPostgresWakeQueueAdapter, createWakeAdm
 import { createReleaseIssueExecution } from "../../modules/wake-queue/application/use-cases.js";
 import { closeProcessRunAdmission, resetProcessRunAdmissionForTests } from "./run-admission.js";
 import { createHeartbeatQueue, DEFERRED_WAKE_CONTEXT_KEY, notifyOtherAgentsQueuedOnSettledIssue, shouldDeferFollowupWakeForSameIssue, shouldQueueFollowupForRunningIssueWake, type HeartbeatQueueDependencies } from "./queue.js";
+import { getExecutionBlocker } from "../execution-blocker.js";
 import { createWakeQueue } from "../../modules/wake-queue/index.js";
 import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot } from "./run-preparation.js";
 import { withQueuedCommentIdsInWakePayload, withQueuedCommentIdsInRunContext } from "../issue-queued-comment-queue.js";
@@ -979,6 +980,128 @@ describe.skipIf(!support.supported)("heartbeat queue database wiring", () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it("cancels the previous owner's due scheduled retry when the reassigned task's next wake is admitted", async () => {
+    // AMB-455 scope: ownership changes away from a scheduled retry's owner must
+    // cancel that retry (not promote it) when the task's next wake is admitted.
+    const [company] = await db.insert(companies).values({ name: "Stale retry", issuePrefix: "SR" }).returning();
+    const [user] = await db.insert(authUsers).values({ id: "queue-stale-retry-owner", name: "Task owner",
+      email: "stale-retry-owner@pilibala.test", createdAt: new Date(), updatedAt: new Date() })
+      .onConflictDoUpdate({ target: authUsers.id, set: { name: "Task owner" } }).returning();
+    const [previousAgent] = await db.insert(agents).values({ companyId: company.id, name: "Previous owner",
+      role: "engineer", status: "idle", adapterType: "process", adapterConfig: {} }).returning();
+    const [nextAgent] = await db.insert(agents).values({ companyId: company.id, name: "Current owner",
+      role: "engineer", status: "idle", adapterType: "process", adapterConfig: {} }).returning();
+    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Reassigned task",
+      status: "todo", assigneeAgentId: nextAgent.id, responsibleUserId: user.id }).returning();
+    const [staleWake] = await db.insert(agentWakeupRequests).values({ companyId: company.id,
+      agentId: previousAgent.id, source: "automation", status: "claimed", claimedAt: new Date() }).returning();
+    const [stale] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: previousAgent.id,
+      status: "scheduled_retry", scheduledRetryAt: new Date(Date.now() - 60_000),
+      invocationSource: "assignment", wakeupRequestId: staleWake.id,
+      contextSnapshot: { issueId: issue.id, wakeReason: "issue_assigned" } }).returning();
+    await db.update(issues).set({ executionRunId: stale.id, executionAgentNameKey: previousAgent.name,
+      executionLockedAt: new Date() }).where(eq(issues.id, issue.id));
+
+    const deps = callbacks(db);
+    deps.getAgent.mockResolvedValue(nextAgent);
+    const queue = createHeartbeatQueue(db, deps);
+    const run = await queue.enqueueWakeup(nextAgent.id, {
+      source: "assignment", triggerDetail: "system", reason: "issue_assigned", requestedByActorType: "system",
+      payload: { issueId: issue.id }, contextSnapshot: { issueId: issue.id },
+    });
+
+    expect(run).toMatchObject({ agentId: nextAgent.id, status: "queued", invocationSource: "assignment" });
+    // The stale retry is cancelled, not promoted, and its own wake closes with it.
+    expect((await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, stale.id)))[0])
+      .toMatchObject({ status: "cancelled", errorCode: "issue_reassigned" });
+    expect((await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, staleWake.id)))[0])
+      .toMatchObject({ status: "cancelled" });
+    const [event] = await db.select().from(heartbeatRunEvents)
+      .where(eq(heartbeatRunEvents.runId, stale.id));
+    expect(event).toMatchObject({ eventType: "lifecycle",
+      payload: { previousRetryAgentId: previousAgent.id, currentAssigneeAgentId: nextAgent.id } });
+    // The stale lock is not left pinned to the cancelled run (execution-semantics L447):
+    // it is released, and at worst already re-acquired by the new owner's run.
+    expect((await db.select().from(issues).where(eq(issues.id, issue.id)))[0].executionRunId).not.toBe(stale.id);
+    // The new owner's run takes the execution lock when claimed.
+    await queue.startNextQueuedRunForAgent(nextAgent.id);
+    expect((await db.select().from(issues).where(eq(issues.id, issue.id)))[0].executionRunId).toBe(run!.id);
+  });
+
+  it("revives a wake parked by a settled reconciliation hold once the operator's reconciliation supersedes it", async () => {
+    // AMB-455 scope: the settled replay=blocked hold gates the task until an
+    // operator reconciliation supersedes it; the next sweep then admits the
+    // parked wake (closing the row) and the new run takes the execution lock.
+    const [company] = await db.insert(companies).values({ name: "Hold revival", issuePrefix: "HR" }).returning();
+    const [user] = await db.insert(authUsers).values({ id: "queue-hold-revival-operator", name: "Hold operator",
+      email: "hold-revival-operator@pilibala.test", createdAt: new Date(), updatedAt: new Date() })
+      .onConflictDoUpdate({ target: authUsers.id, set: { name: "Hold operator" } }).returning();
+    const [agent] = await db.insert(agents).values({ companyId: company.id, name: "Revival agent",
+      role: "engineer", status: "idle", adapterType: "process", adapterConfig: {} }).returning();
+    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Held task",
+      status: "todo", assigneeAgentId: agent.id, responsibleUserId: user.id, executionRunId: null }).returning();
+    const [failedRun] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id,
+      status: "failed", runtimeMode: "legacy", startedAt: new Date(Date.now() - 3_600_000),
+      finishedAt: new Date(Date.now() - 3_500_000), errorCode: "adapter_failed",
+      resultJson: { executionRecovery: { kind: "bootstrap", providerWorkStarted: false } },
+      contextSnapshot: { issueId: issue.id, wakeReason: "issue_assigned" } }).returning();
+    const [hold] = await db.insert(issueRecoveryActions).values({ companyId: company.id,
+      sourceIssueId: issue.id, kind: "active_run_watchdog", cause: "legacy_execution_requires_reconciliation",
+      fingerprint: failedRun.id, status: "resolved", outcome: "blocked", nextAction: "Inspect the source run.",
+      evidence: { runId: failedRun.id,
+        automaticRecovery: { policy: "preserve_without_replay_v1", replay: "blocked" } } }).returning();
+    const [comment] = await db.insert(issueComments).values({ companyId: company.id, issueId: issue.id,
+      authorType: "user", authorUserId: "hold-revival-operator", body: "Continue after the hold." }).returning();
+    const [parked] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id,
+      source: "automation", reason: "issue_commented", status: "deferred_issue_execution",
+      requestedByActorType: "user", requestedByActorId: "hold-revival-operator",
+      payload: { issueId: issue.id, commentId: comment.id,
+        executionWait: { reason: "source_unavailable",
+          message: "The previous execution has not finished or its owner changed. Your message is saved.",
+          recoveryActionId: hold.id },
+        _pilibalaWakeContext: { wakeCommentIds: [comment.id] } } }).returning();
+
+    const held = await getExecutionBlocker(db, company.id, issue.id);
+    expect(held).toMatchObject({ recoveryActionId: hold.id, replayDisposition: "blocked_reconciliation" });
+
+    const deps = callbacks(db);
+    deps.getAgent.mockResolvedValue(agent);
+    const queue = createHeartbeatQueue(db, deps);
+    const controlDeps = runControlCallbacks(db);
+    vi.mocked(controlDeps.enqueueWakeup).mockImplementation(queue.enqueueWakeup);
+    const control = createHeartbeatRunControl(db, controlDeps);
+    // While the hold stands, the revival re-parks the wake and starts no run.
+    deps.getSchedulingSuppression.mockResolvedValueOnce({ suppressed: false, reason: null });
+    await control.resumeSavedLegacyComments(company.id, parked.id);
+    expect((await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, parked.id)))[0])
+      .toMatchObject({ status: "deferred_issue_execution" });
+    expect(await db.select().from(heartbeatRuns)).toHaveLength(1);
+
+    // The operator's reconciliation supersedes the hold: the settled no-replay
+    // marker is replaced by recorded reconciliation evidence (the resolve
+    // route's write shape), so no blocker remains.
+    await db.update(issueRecoveryActions).set({ outcome: "restored", evidence: { runId: failedRun.id,
+      executionReconciliation: { runId: failedRun.id, providerStopped: true, actionOutcome: "not_performed",
+        outcomeEvidence: "Verified the provider stopped and no external action remained pending." } } })
+      .where(eq(issueRecoveryActions.id, hold.id));
+    expect(await getExecutionBlocker(db, company.id, issue.id)).toBeNull();
+
+    // The revival admits the parked wake: the receipt is coalesced into the
+    // delivery wake and backlinked to the admitted run (no stranded deferred
+    // row — the wake-closure contract).
+    deps.getSchedulingSuppression.mockResolvedValueOnce({ suppressed: false, reason: null });
+    await control.resumeSavedLegacyComments(company.id, parked.id);
+    const revived = (await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, parked.id)))[0];
+    expect(revived).toMatchObject({ status: "coalesced" });
+    expect(revived.runId).not.toBeNull();
+    const [revivalRun] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, revived.runId!));
+    expect(revivalRun).toMatchObject({ agentId: agent.id,
+      contextSnapshot: expect.objectContaining({ issueId: issue.id, wakeCommentIds: [comment.id] }) });
+    // The admitted run owns the execution lock (a queued run takes it at claim).
+    await queue.startNextQueuedRunForAgent(agent.id);
+    expect((await db.select().from(issues).where(eq(issues.id, issue.id)))[0].executionRunId).toBe(revivalRun.id);
   });
 
   it("keeps a retry queued after failed cleanup and until its local executor releases", async () => {
