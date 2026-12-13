@@ -773,3 +773,42 @@ describe("hand-off of a run that failed before any provider work", () => {
       .toMatchObject({ state: "failed", canRetry: true });
   });
 });
+
+describe("reconciliation hold projection (fork blocker contract)", () => {
+  // An automaticRecovery hold (replay = blocked) carries no systemRecovery
+  // evidence, so the failed attempt reaches the plain retryable fallback —
+  // where the blocker's replayDisposition must bar Retry and name reconcile.
+  const failed = { ...run, errorCode: "native_session_interrupted", resultJson: null };
+  const input = { run: failed, agent, paused: false, approval: false };
+
+  it("bars Retry and names reconcile for a blocked_reconciliation hold", () => {
+    for (const status of ["todo", "blocked", "in_progress"] as const) {
+      expect(projectTaskInterruption({ ...issue, status },
+        { ...input, replayDisposition: "blocked_reconciliation" }))
+        .toMatchObject({ state: "failed", canRetry: false, userAction: "reconcile" });
+    }
+  });
+
+  it("keeps the ordinary failed attempt retryable without the hold", () => {
+    expect(projectTaskInterruption(issue, input))
+      .toMatchObject({ state: "failed", canRetry: true, userAction: null });
+    expect(projectTaskInterruption(issue, { ...input, replayDisposition: "allowed" }))
+      .toMatchObject({ state: "failed", canRetry: true, userAction: null });
+  });
+
+  it("keeps other userAction semantics authoritative over the hold", () => {
+    for (const [gate, userAction] of [[{ approval: true }, "approval"], [{ paused: true }, "resume"],
+      [{ ownerStopRequired: true }, "confirm_owner_stop"]] as const)
+      expect(projectTaskInterruption(issue, { ...input, replayDisposition: "blocked_reconciliation", ...gate }))
+        .toMatchObject({ state: "waiting_for_user", userAction });
+    expect(projectTaskInterruption(issue, { ...input, replayDisposition: "blocked_reconciliation", question: true }))
+      .toMatchObject({ state: "waiting_for_user", userAction: "question" });
+  });
+
+  it("keeps live and terminal states ahead of the hold", () => {
+    expect(projectTaskInterruption(issue, { ...input, run: { ...failed, status: "running", errorCode: null },
+      replayDisposition: "blocked_reconciliation" })).toMatchObject({ state: "working" });
+    expect(projectTaskInterruption({ ...issue, status: "done" },
+      { ...input, replayDisposition: "blocked_reconciliation" })).toMatchObject({ state: "resolved" });
+  });
+});
