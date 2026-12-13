@@ -8515,6 +8515,12 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
             <div className={cn(shellSectionClass, "max-h-[45vh] overflow-y-auto")}>
               <ExecutionReconciliationPanel issueId={issue.id} issueStatus={issue.status}
                 blocker={reconciliationBlocker} action={reconciliationAction}
+                sourceRunAgentName={reconciliationBlocker.agentId
+                  ? agentMap.get(reconciliationBlocker.agentId)?.name ?? reconciliationBlocker.agentId
+                  : null}
+                currentAssigneeAgentName={issue.assigneeAgentId
+                  ? agentMap.get(issue.assigneeAgentId)?.name ?? issue.assigneeAgentId
+                  : null}
                 onResolved={onReconciliationResolved} />
             </div>
           )}

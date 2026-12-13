@@ -174,6 +174,27 @@ describe("ExecutionReconciliationPanel", () => {
     expect(submit.disabled).toBe(false);
   });
 
+  it("announces a cross-ownership reconcile: source run owner differs from the current assignee", async () => {
+    vi.mocked(issuesApi.resolveRecoveryAction).mockResolvedValue({} as never);
+    const renderPanel = (props: { sourceRunAgentName?: string | null; currentAssigneeAgentName?: string | null }) =>
+      act(async () => root.render(<QueryClientProvider client={client}>
+        <ExecutionReconciliationPanel issueId="issue-1" issueStatus="todo"
+          blocker={blocker} action={action} onResolved={onResolved} {...props} />
+      </QueryClientProvider>));
+
+    await renderPanel({ sourceRunAgentName: "Hermi", currentAssigneeAgentName: "ACP-dpsk" });
+    const note = container.querySelector("[data-testid=reconciliation-cross-owner-note]");
+    expect(note).not.toBeNull();
+    expect(note!.textContent).toContain("Source run belongs to Hermi");
+    expect(note!.textContent).toContain("continuation will start on ACP-dpsk");
+
+    // Same owner (or names unknown): no note.
+    await renderPanel({ sourceRunAgentName: "ACP-dpsk", currentAssigneeAgentName: "ACP-dpsk" });
+    expect(container.querySelector("[data-testid=reconciliation-cross-owner-note]")).toBeNull();
+    await renderPanel({});
+    expect(container.querySelector("[data-testid=reconciliation-cross-owner-note]")).toBeNull();
+  });
+
   it("shows the diagnosis state while the agent draft is missing and when diagnosis is unavailable", async () => {
     const pendingAction = { ...action, evidence: { runId: "run-1", reconciliationAnalysis: { status: "requested" } } } as unknown as IssueRecoveryAction;
     await act(async () => root.render(<QueryClientProvider client={client}>

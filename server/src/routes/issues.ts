@@ -11156,6 +11156,10 @@ export function issueRoutes(
         if (executionReconciliation) {
           // The authorized chat retry is the sole durable delivery owner.
           // Never also enqueue a generic successor that lacks chat provenance.
+          // AMB-457B (fork divergence): a cross-ownership reconcile rebinds the
+          // pending continuation to the CURRENT locked assignee, so the wake
+          // follows the task's present owner instead of the source run's
+          // original agent (which may have lost the task to a reassignment).
           await markExecutionReconciliation(
             tx as unknown as Db,
             activeRecoveryAction,
@@ -11164,7 +11168,9 @@ export function issueRoutes(
             chatRetry
               ? { kind: "chat_failed_run_retry", actionId: chatRetry.actionId }
               : undefined,
-            controllerContainment ? { controllerContainmentOnly: true } : undefined,
+            controllerContainment
+              ? { controllerContainmentOnly: true }
+              : { continuationOwnerAgentId: lockedIssue.assigneeAgentId! },
           );
         }
         let issue = lockedIssue;
