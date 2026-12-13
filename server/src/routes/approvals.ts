@@ -468,7 +468,9 @@ export function approvalRoutes(
     const decidedByUserId = req.actor.userId ?? "board";
     // Who the card was for, read before the decision (PAP-749 plan §6).
     const handledFor = await approvalHandledFor(id, req.actor.userId);
-    const { approval, applied } = await svc.approve(id, decidedByUserId, req.body.decisionNote);
+    // AMB-462: the explicit scope (once / this_session / allow_always) chosen
+    // on the card is recorded on the payload for the run's decision mapping.
+    const { approval, applied } = await svc.approve(id, decidedByUserId, req.body.decisionNote, req.body.choice);
 
     if (applied) {
       const linkedIssues = await issueApprovalsSvc.listIssuesForApproval(approval.id);

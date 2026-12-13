@@ -27,6 +27,7 @@ export function approvalResolutionRecords(db: Db) {
     decidedByUserId: string,
     decisionNote: string | null | undefined,
     database: Db = db,
+    options: { choice?: string | null } = {},
   ): Promise<ResolutionResult> {
     const existing = await getExistingApproval(id, database);
     if (!canResolveStatuses.has(existing.status)) {
@@ -39,11 +40,18 @@ export function approvalResolutionRecords(db: Db) {
     }
 
     const now = new Date();
+    // AMB-462: the board's explicit scope (once / this_session / allow_always)
+    // rides on the card payload, so the requesting run and later identical
+    // requests can map it back to the provider outcome.
+    const payload = options.choice
+      ? { ...existing.payload, decision: options.choice }
+      : existing.payload;
     const updated = await writeApprovalChange(database, existing.companyId, async tx => {
       await notifyToolReviewChange(tx, existing.companyId);
       return tx.update(approvals)
       .set({
         status: targetStatus,
+        ...(options.choice ? { payload } : {}),
         decidedByUserId,
         decisionNote: decisionNote ?? null,
         decidedAt: now,

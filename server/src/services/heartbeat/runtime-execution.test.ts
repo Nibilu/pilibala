@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agents, agentWakeupRequests, approvals, companies, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, heartbeatRuns, issueApprovals, issues, nativeRunFinalizations, runUsageReceipts, workspaceOperations, type Db, budgetPolicies, completionContracts, nativeRunResults, costEvents, executionWorkspaces, environmentLeases, environments, plugins } from "@pilibalaai/db";
+import { activityLog, agents, agentWakeupRequests, approvals, companies, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, heartbeatRuns, issueApprovals, issues, nativeRunFinalizations, runUsageReceipts, workspaceOperations, type Db, budgetPolicies, completionContracts, nativeRunResults, costEvents, executionWorkspaces, environmentLeases, environments, plugins } from "@pilibalaai/db";
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -1050,5 +1050,136 @@ describe("awaitBoardToolApproval", () => {
       const links = await db.select().from(issueApprovals);
       expect(links.filter((l) => l.approvalId === firstRow.id)).toHaveLength(1); // link insert is idempotent
     }, 30_000);
+
+    it("numbers the card <taskIdentifier>_<n>, keeps the number on reuse, and maps an explicit once decision (AMB-462)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+        issueId: issue.id, issueIdentifier: issue.identifier,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-11", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals);
+      expect(row.payload).toMatchObject({ approvalNo: "APR-1_1" });
+      expect(String((row.payload as Record<string, unknown>).summary).length).toBeLessThanOrEqual(30);
+
+      // A second run hits the same gate: same card, same number, refreshed request.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const second = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+        issueId: issue.id, issueIdentifier: issue.identifier,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-12", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].payload).toMatchObject({ approvalNo: "APR-1_1", reuseCount: 1 });
+
+      // An explicit once decision releases exactly this call, even on once/deny lanes.
+      await db.update(approvals).set({
+        status: "approved", decidedAt: new Date(),
+        payload: { ...(rows[0].payload as Record<string, unknown>), decision: "once" },
+      }).where(eq(approvals.id, rows[0].id));
+      await expect(pending).resolves.toEqual({ choice: "once" });
+      await expect(second).resolves.toEqual({ choice: "once" });
+    }, 40_000);
+
+    it("auto-answers a repeat request from an explicit allow_always decision without a new card (AMB-462)", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-21", choices: ["once", "allow_always", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals);
+      await db.update(approvals).set({
+        status: "approved", decidedAt: new Date(),
+        payload: { ...(row.payload as Record<string, unknown>), decision: "allow_always" },
+      }).where(eq(approvals.id, row.id));
+      await expect(pending).resolves.toEqual({ choice: "allow_always" });
+
+      // A later run on the same target is answered by the recorded grant — no new card.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-22", choices: ["once", "allow_always", "deny"] });
+      await expect(repeat).resolves.toEqual({ choice: "allow_always" });
+      await expect(db.select().from(approvals)).resolves.toHaveLength(1);
+    }, 40_000);
+
+    it("bounds a this_session grant to the deciding run's lifetime (AMB-462)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+        issueId: issue.id, issueIdentifier: issue.identifier,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-31", choices: ["once", "allow_always", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals);
+      await db.update(approvals).set({
+        status: "approved", decidedAt: new Date(),
+        payload: { ...(row.payload as Record<string, unknown>), decision: "this_session", runId: run.id },
+      }).where(eq(approvals.id, row.id));
+      await expect(pending).resolves.toEqual({ choice: "allow_always" });
+
+      // While the deciding run lives, the session grant answers a repeat request.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-32", choices: ["once", "allow_always", "deny"] });
+      await expect(repeat).resolves.toEqual({ choice: "allow_always" });
+      await expect(db.select().from(approvals)).resolves.toHaveLength(1);
+
+      // The deciding run ends → the grant dies and a fresh card opens.
+      await db.update(heartbeatRuns).set({ status: "timed_out" }).where(eq(heartbeatRuns.id, run.id));
+      const [wake3] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run3] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake3.id, status: "running", runtimeMode: "legacy" }).returning();
+      const after = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run3.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-33", choices: ["once", "allow_always", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rowsAfter = await db.select().from(approvals);
+      expect(rowsAfter).toHaveLength(2);
+      const openCard = rowsAfter.find((candidate) => candidate.id !== row.id);
+      expect(openCard?.status).toBe("pending");
+      await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, openCard!.id));
+      await expect(after).resolves.toEqual({ choice: "allow_always" });
+    }, 40_000);
+
+    it("auto-approves a reversible git-tracked edit and leaves irreversible commands to a person (AMB-462 B2)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-b2-"));
+      const { execSync } = await import("node:child_process");
+      execSync("git init -q && git config user.email t@t.local && git config user.name t && mkdir -p src && echo hi > src/a.ts && git add src/a.ts && git commit -qm init", { cwd: repo, stdio: "ignore" });
+      try {
+        const reversible = await awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        }, { toolName: "Approve edit: src/a.ts", command: null, requestId: "acpx:edit-approval-1", choices: ["allow_once", "allow_always", "cancel"] });
+        expect(reversible).toEqual({ choice: "allow_always" });
+        const rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].status).toBe("approved");
+        expect(rows[0].payload).toMatchObject({
+          decision: "auto_reversible", autoApproved: true, classifierReason: "reversible_edit", approvalNo: "APR-1_1",
+        });
+        const activities = await db.select().from(activityLog).where(eq(activityLog.action, "agent.tool_approval_auto_approved"));
+        expect(activities).toHaveLength(1);
+        expect(activities[0].details).toMatchObject({ reason: "reversible_edit", approvalNo: "APR-1_1" });
+
+        // rm and its friends stay with a person.
+        const manual = awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        }, { toolName: "terminal", command: "rm -rf build", requestId: "appr-41", choices: ["once", "deny"] });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const afterManual = await db.select().from(approvals);
+        expect(afterManual).toHaveLength(2);
+        expect(afterManual.find((candidate) => candidate.id !== rows[0].id)?.status).toBe("pending");
+        await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.status, "pending"));
+        await expect(manual).resolves.toEqual({ choice: "deny" });
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 40_000);
   });
 });

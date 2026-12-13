@@ -11,8 +11,19 @@ export const createApprovalSchema = z.object({
 
 export type CreateApproval = z.infer<typeof createApprovalSchema>;
 
+/**
+ * Explicit approval scope a person may choose when resolving a board tool
+ * approval (AMB-462). `once` releases a single gated call, `this_session`
+ * holds for the deciding run only, `allow_always` persists for the target.
+ */
+export const approvalDecisionChoices = ["once", "this_session", "allow_always"] as const;
+
+export type ApprovalDecisionChoice = (typeof approvalDecisionChoices)[number];
+
 export const resolveApprovalSchema = z.object({
   decisionNote: multilineTextSchema.optional().nullable(),
+  // AMB-462: optional explicit scope; absent keeps the legacy plain approve.
+  choice: z.enum(approvalDecisionChoices).optional(),
 });
 
 export type ResolveApproval = z.infer<typeof resolveApprovalSchema>;

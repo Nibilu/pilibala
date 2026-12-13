@@ -16,6 +16,8 @@ import { environmentService } from "../environments.js";
 import { writeExecutionControl } from "../execution-control-notifications.js";
 import { inspectPluginWorkspaceForFinalization } from "../native-runtime/native-plugin-workspace-finalization.js";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { drainRunPreparationPhases, measureRunPhase } from "../execution-preparation-timing.js";
 import { parseNativeSessionGoalControl } from "./scheduling.js";
@@ -59,7 +61,7 @@ import { withAdapterExecutionPhase } from "@pilibalaai/adapter-utils/execution-p
 import { remoteExecutionHasStopped } from "../remote-execution-termination.js";
 import { registerAdapterExecutionControl } from "../adapter-execution-control.js";
 import { resolveManagedOpenAiBilling } from "@pilibalaai/adapter-utils";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { approvals, heartbeatRuns, issueApprovals, nativeRunFinalizations, workspaceOperations } from "@pilibalaai/db";
 import { conflict } from "../../errors.js";
 import { getStartupTraceContext } from "../../instrumentation.js";
@@ -103,6 +105,8 @@ import type { createHeartbeatLifecycle } from "./run-lifecycle.js";
 import type { createHeartbeatRunControl } from "./run-control.js";
 import type { createHeartbeatQueue } from "./queue.js";
 import { secretOutputForms, type createAgentIdentityRedactor } from "../agent-identity-redaction.js";
+import { logActivity } from "../activity-log.js";
+import { writeApprovalChange } from "../approval-work-notifications.js";
 import { createRunOutputSecretStore } from "../run-secret-redaction.js";
 import type { createAdapterExecutionControl } from "../adapter-execution-control.js";
 import type { executionWorkspaceService } from "../execution-workspaces.js";
@@ -118,6 +122,8 @@ import type { RealizedExecutionWorkspace } from "../workspace-runtime.js";
 import type { reserveWarmNativeInstructionDirectory } from "../native-runtime/index.js";
 
 const MANAGED_AI_HOME_ENV_KEYS = ["CODEX_HOME", "GROK_HOME", "GEMINI_HOME", "CLAUDE_CONFIG_DIR", "HERMES_HOME"] as const;
+
+const execFileP = promisify(execFile);
 
 export function resolveManagedAiCredentialHome(
   managedAiRuntime: Pick<NonNullable<HeartbeatRuntimeExecutionInput["config"]["managedAiRuntime"]>, "config"> & { home?: unknown } | undefined,
@@ -282,11 +288,275 @@ type ToolApprovalRequest = NonNullable<
 
 const APPROVAL_RESOLUTION_POLL_MS = 2_000;
 
+/** AMB-462: distill toolName + command into a ≤30-char human summary. */
+export function buildToolApprovalSummary(
+  toolName: string,
+  command: string | null | undefined,
+): string {
+  const parts = [toolName, command]
+    .map((part) => (typeof part === "string" ? part.replace(/\s+/g, " ").trim() : ""))
+    .filter(Boolean);
+  const raw = parts.join(" · ");
+  if (!raw) return "tool approval";
+  if (raw.length <= 30) return raw;
+  return `${raw.slice(0, 29).trimEnd()}…`;
+}
+
+function readPayloadString(payload: unknown, key: string): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const value = (payload as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+/**
+ * AMB-462 (B2) tool-approval classifier: decide from toolName + parameters
+ * whether a gated call is a reversible in-repo edit (auto-agree) or anything
+ * with irreversible/external side effects (a person decides). The classifier is
+ * conservative by construction — anything it cannot positively verify as a
+ * git-tracked, in-repo file edit stays with a human.
+ */
+export type ToolApprovalClassification =
+  | { kind: "reversible_edit"; reason: "reversible_edit" }
+  | {
+      kind: "manual";
+      reason: "irreversible_operation" | "outside_workspace" | "untracked_target" | "unverifiable";
+    };
+
+const FILE_EDIT_TOOL_RE =
+  /^(write|edit|multi_?edit|notebook_?edit|str_replace|str_replace_based_edit|create_file|edit_file|write_file|apply_patch|search_replace|insert_content|replace_file_content)\b/i;
+/** ACP lanes freeform the target into the tool title, e.g. "Approve edit: /ws/file.ts". */
+const EDIT_TITLE_TARGET_RE = /^(?:approve\s+)?(?:edit|write|create|multi_?edit|notebook_?edit|str_replace)\b[^:]*:\s*(.+)$/i;
+/** In-place shell writes whose file target can still be extracted. */
+const IN_PLACE_PATCH_RE = /^\s*(?:sudo\s+)?(?:git\s+apply|patch\b|sed\s[^|;&]*-i\b)/;
+/** rm / force-push / network or publish-deploy side effects stay with a person. */
+const IRREVERSIBLE_SHELL_RE =
+  /(?:^|[;&|]\s*|\b(?:sudo|nohup)\s+)(?:rm|rmdir)\b|(?:^|[;&|]\s*)git\s+push\b|\b(?:npm|pnpm|yarn|bun)\s+(?:publish|deploy)\b|\bdocker\s+push\b|\b(?:curl|wget)\b|\bterraform\s+(?:apply|destroy)\b/i;
+
+async function isGitTrackedFile(repoRoot: string, relativePath: string): Promise<boolean> {
+  try {
+    await execFileP(
+      "git",
+      ["ls-files", "--error-unmatch", "--", relativePath],
+      { cwd: repoRoot, timeout: 5_000, windowsHide: true },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Pull the most path-like trailing token out of a tool title or command. */
+function extractPathCandidate(value: string): string | null {
+  const tokens = value.trim().split(/\s+/);
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index]!.replace(/^['"]+|['"],?$/g, "");
+    if (!token || token.startsWith("-") || token.startsWith("$")) continue;
+    if (/[:*?]/.test(token) && !token.includes("/")) continue;
+    if (/[/\\.]/.test(token) && /^[~\w./-]+$/.test(token)) return token;
+  }
+  return null;
+}
+
+async function classifyFileEditTarget(
+  target: string,
+  workspaceCwd: string | null | undefined,
+): Promise<ToolApprovalClassification> {
+  const candidate = extractPathCandidate(target);
+  if (!candidate || !workspaceCwd) return { kind: "manual", reason: "unverifiable" };
+  const absolute = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceCwd, candidate);
+  const relative = path.relative(workspaceCwd, absolute);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    return { kind: "manual", reason: "outside_workspace" };
+  }
+  if (await isGitTrackedFile(workspaceCwd, relative)) {
+    return { kind: "reversible_edit", reason: "reversible_edit" };
+  }
+  return { kind: "manual", reason: "untracked_target" };
+}
+
+export async function classifyToolApprovalRequest(
+  request: { toolName: string; command: string | null | undefined },
+  workspaceCwd: string | null | undefined,
+): Promise<ToolApprovalClassification> {
+  const toolName = request.toolName.trim();
+  const command = typeof request.command === "string" ? request.command.trim() : "";
+  const titleTarget = EDIT_TITLE_TARGET_RE.exec(toolName)?.[1] ?? null;
+  if (FILE_EDIT_TOOL_RE.test(toolName) || titleTarget) {
+    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd);
+  }
+  if (!command) return { kind: "manual", reason: "unverifiable" };
+  if (IRREVERSIBLE_SHELL_RE.test(command)) return { kind: "manual", reason: "irreversible_operation" };
+  if (IN_PLACE_PATCH_RE.test(command)) {
+    return classifyFileEditTarget(command, workspaceCwd);
+  }
+  return { kind: "manual", reason: "unverifiable" };
+}
+
+/**
+ * AMB-462: how many approvals are already linked to an issue. Evaluated inside
+ * the caller's transaction so numbering lands atomically with creation.
+ */
+async function countIssueApprovals(
+  tx: Db,
+  companyId: string,
+  issueId: string | null | undefined,
+): Promise<number> {
+  if (!issueId) return 0;
+  const [row] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(issueApprovals)
+    .where(and(eq(issueApprovals.companyId, companyId), eq(issueApprovals.issueId, issueId)));
+  return row?.count ?? 0;
+}
+
+/**
+ * AMB-462: the task-scoped card number `<taskIdentifier>_<n>` where n counts
+ * the approvals already linked to the issue plus one.
+ */
+async function nextApprovalNumber(
+  tx: Db,
+  companyId: string,
+  issueId: string | null | undefined,
+  taskIdentifier: string | null | undefined,
+): Promise<string | null> {
+  if (!issueId || !taskIdentifier) return null;
+  return `${taskIdentifier}_${(await countIssueApprovals(tx, companyId, issueId)) + 1}`;
+}
+
+type ToolApprovalScopeInput = {
+  companyId: string;
+  agentId: string;
+};
+
+/**
+ * AMB-462: an earlier explicit decision on the same agent + target answers a
+ * new request without a fresh card. This is the session-level map ("键 =
+ * agent + toolName + command，值 = choice + runId") persisted in the approval
+ * payload itself: `allow_always` is persistent, `this_session` is valid only
+ * while its deciding run is still running. A later deny on the same target is
+ * the newest human signal and stops the auto-answer.
+ */
+export async function readActiveToolApprovalGrant(
+  db: Db,
+  input: ToolApprovalScopeInput,
+  target: { toolName: string; command: string | null | undefined },
+): Promise<{ kind: "allow_always" | "this_session" } | null> {
+  const [latestResolved] = await db
+    .select({ status: approvals.status, payload: approvals.payload })
+    .from(approvals)
+    .where(
+      and(
+        eq(approvals.companyId, input.companyId),
+        eq(approvals.requestedByAgentId, input.agentId),
+        inArray(approvals.status, ["approved", "rejected"]),
+        sql`${approvals.payload}->>'toolName' = ${target.toolName}`,
+        sql`coalesce(${approvals.payload}->>'command', '') = ${target.command ?? ""}`,
+      ),
+    )
+    .orderBy(desc(sql`coalesce(${approvals.decidedAt}, ${approvals.createdAt})`))
+    .limit(1);
+  if (!latestResolved) return null;
+  if (latestResolved.status === "rejected") return null;
+  const decision = readPayloadString(latestResolved.payload, "decision");
+  if (decision === "allow_always") return { kind: "allow_always" };
+  if (decision !== "this_session") return null;
+  // Session scope is bounded by the deciding run's lifetime.
+  const runId = readPayloadString(latestResolved.payload, "runId");
+  if (!runId) return null;
+  const [runRow] = await db
+    .select({ status: heartbeatRuns.status })
+    .from(heartbeatRuns)
+    .where(eq(heartbeatRuns.id, runId))
+    .limit(1);
+  return runRow?.status === "running" ? { kind: "this_session" } : null;
+}
+
+/**
+ * AMB-462 (B2): a reversible in-repo edit is decided automatically as
+ * allow_always. The decision still lands as a real approval row (numbered,
+ * summarised, payload.decision = "auto_reversible") plus a task-history
+ * activity, so auto-agreed edits remain auditable without interrupting anyone.
+ */
+async function autoApproveReversibleEdit(
+  db: Db,
+  input: ToolApprovalScopeInput & {
+    agentName: string;
+    runId: string;
+    issueId?: string | null;
+    issueIdentifier?: string | null;
+  },
+  request: ToolApprovalRequest,
+): Promise<boolean> {
+  const decidedAt = new Date();
+  const summary = buildToolApprovalSummary(request.toolName, request.command);
+  const approval = await writeApprovalChange(db, input.companyId, async (tx) => {
+    const approvalNo = await nextApprovalNumber(tx, input.companyId, input.issueId, input.issueIdentifier);
+    const [row] = await tx
+      .insert(approvals)
+      .values({
+        companyId: input.companyId,
+        type: "request_board_approval",
+        requestedByAgentId: input.agentId,
+        status: "approved",
+        payload: {
+          title: `Tool approval: ${request.toolName}`,
+          gateway: request.source ?? "hermes_gateway",
+          toolName: request.toolName,
+          command: request.command,
+          requestId: request.requestId,
+          ...(request.acpSessionId ? { acpSessionId: request.acpSessionId } : {}),
+          runId: input.runId,
+          agentName: input.agentName,
+          choices: request.choices,
+          ...(approvalNo ? { approvalNo } : {}),
+          summary,
+          decision: "auto_reversible",
+          autoApproved: true,
+          classifierReason: "reversible_edit",
+        },
+        decidedAt,
+        updatedAt: decidedAt,
+      })
+      .returning();
+    if (row && input.issueId) {
+      await tx.insert(issueApprovals).values({
+        companyId: input.companyId,
+        issueId: input.issueId,
+        approvalId: row.id,
+        linkedByAgentId: input.agentId,
+      });
+    }
+    return row ?? null;
+  }, { issueIds: input.issueId ? [input.issueId] : [] });
+  if (!approval) return false;
+  await logActivity(db, {
+    companyId: input.companyId,
+    actorType: "agent",
+    actorId: input.agentId,
+    agentId: input.agentId,
+    runId: input.runId,
+    issueId: input.issueId ?? null,
+    action: "agent.tool_approval_auto_approved",
+    entityType: "approval",
+    entityId: approval.id,
+    details: {
+      approvalNo: readPayloadString(approval.payload, "approvalNo"),
+      summary,
+      reason: "reversible_edit",
+      toolName: request.toolName,
+      command: request.command ?? null,
+    },
+  });
+  return true;
+}
+
 /**
  * Surface a remote engine's tool-approval request to the board as a real
  * Pilibala approval, then wait for the user's decision. Adapter-neutral:
- * approved → "once", rejected → "deny". Returns null when the run ends or the
- * decision never arrives (the caller treats that as an unresolved gate).
+ * the board's recorded decision scope maps back to the provider choice
+ * ("once" stays single-shot; a plain approve keeps the AMB-455 allow_always
+ * mapping), rejected → "deny". Returns null when the run ends or the decision
+ * never arrives (the caller treats that as an unresolved gate).
  */
 export async function awaitBoardToolApproval(
   db: Db,
@@ -296,9 +566,23 @@ export async function awaitBoardToolApproval(
     agentName: string;
     runId: string;
     issueId?: string | null;
+    /** Issue identifier (e.g. "AMB-455"); names the card's approvalNo (AMB-462). */
+    issueIdentifier?: string | null;
+    /** Execution workspace root used to verify reversible in-repo edits (AMB-462). */
+    workspaceCwd?: string | null;
   },
   request: ToolApprovalRequest,
 ): Promise<{ choice: string } | null> {
+  // AMB-462: an explicit earlier decision on this target answers directly —
+  // `allow_always` persists and `this_session` holds while its run lives. Only
+  // lanes that actually offer the session outcome can consume the grant.
+  if (
+    request.choices.includes("allow_always") &&
+    (await readActiveToolApprovalGrant(db, input, request))
+  ) {
+    return { choice: "allow_always" };
+  }
+
   // Cross-run dedupe (AMB-455): the same agent hitting the same gated target
   // from another run (e.g. a queued-message restart while the first run is
   // still parked on the approval) must reuse the open card instead of stacking
@@ -319,9 +603,22 @@ export async function awaitBoardToolApproval(
     .orderBy(sql`${approvals.createdAt} desc`)
     .limit(1);
 
+  if (!existing) {
+    // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
+    const classification = await classifyToolApprovalRequest(request, input.workspaceCwd);
+    if (classification.kind === "reversible_edit") {
+      const autoApproved = await autoApproveReversibleEdit(db, input, request);
+      if (autoApproved) {
+        return { choice: request.choices.includes("allow_always") ? "allow_always" : "once" };
+      }
+    }
+  }
+
   const row = existing
     ? existing
     : await db.transaction(async (tx) => {
+        // Same transaction-to-Db narrowing writeApprovalChange applies to its callbacks.
+        const approvalNo = await nextApprovalNumber(tx as unknown as Db, input.companyId, input.issueId, input.issueIdentifier);
         const [approval] = await tx
           .insert(approvals)
           .values({
@@ -339,6 +636,10 @@ export async function awaitBoardToolApproval(
               runId: input.runId,
               agentName: input.agentName,
               choices: request.choices,
+              // AMB-462: stable task-scoped number + ≤30-char summary, shown
+              // uniformly on the Inbox row, the Approvals list and the timeline.
+              ...(approvalNo ? { approvalNo } : {}),
+              summary: buildToolApprovalSummary(request.toolName, request.command),
             },
           })
           .returning();
@@ -353,17 +654,52 @@ export async function awaitBoardToolApproval(
         return approval;
       });
   if (!row) return null;
-  if (existing && input.issueId) {
-    // Keep the reusing run's issue linked so the card surfaces on both threads.
-    await db
-      .insert(issueApprovals)
-      .values({
-        companyId: input.companyId,
-        issueId: input.issueId,
-        approvalId: row.id,
-        linkedByAgentId: input.agentId,
-      })
-      .onConflictDoNothing();
+  if (existing) {
+    if (input.issueId) {
+      // Keep the reusing run's issue linked so the card surfaces on both threads.
+      await db
+        .insert(issueApprovals)
+        .values({
+          companyId: input.companyId,
+          issueId: input.issueId,
+          approvalId: row.id,
+          linkedByAgentId: input.agentId,
+        })
+        .onConflictDoNothing();
+    }
+    // AMB-462: a reuse is a fresh request behind the same gate. Refresh the
+    // card's payload for the new request and bump updatedAt through the
+    // approval-change pipeline: the changed fingerprint re-arms dismissed
+    // Inbox cards (PAP-749 Rule 9) and the sidebar approval badge re-counts
+    // the row. The card keeps its number (复用时不变); legacy rows without one
+    // are backfilled here.
+    const reusedAt = new Date();
+    await writeApprovalChange(db, input.companyId, async (tx) => {
+      const reuseCount = typeof row.payload.reuseCount === "number" ? row.payload.reuseCount + 1 : 1;
+      // Legacy rows predate numbering: backfill with the count of cards already
+      // linked to the issue (the reused card itself included), so the ordinal
+      // never exceeds the number of linked cards.
+      const approvalNo = readPayloadString(row.payload, "approvalNo") ??
+        (input.issueId && input.issueIdentifier
+          ? `${input.issueIdentifier}_${await countIssueApprovals(tx, input.companyId, input.issueId)}`
+          : null);
+      await tx
+        .update(approvals)
+        .set({
+          payload: {
+            ...row.payload,
+            requestId: request.requestId,
+            runId: input.runId,
+            choices: request.choices,
+            ...(approvalNo ? { approvalNo } : {}),
+            ...(readPayloadString(row.payload, "summary") ? {} : { summary: buildToolApprovalSummary(request.toolName, request.command) }),
+            reuseCount,
+            lastRequestedAt: reusedAt.toISOString(),
+          },
+          updatedAt: reusedAt,
+        })
+        .where(and(eq(approvals.id, row.id), eq(approvals.status, "pending")));
+    }, { approvalId: row.id, issueIds: input.issueId ? [input.issueId] : [] });
   }
   // Bounded by the run lifecycle: once the run is no longer running (timeout,
   // cancellation, crash) stop waiting — the gateway side is already settled.
@@ -376,15 +712,18 @@ export async function awaitBoardToolApproval(
       .limit(1);
     if (!runRow || runRow.status !== "running") return null;
     const [current] = await db
-      .select({ status: approvals.status })
+      .select({ status: approvals.status, payload: approvals.payload })
       .from(approvals)
       .where(eq(approvals.id, row.id))
       .limit(1);
     if (!current || current.status === "cancelled") return null;
     if (current.status === "approved") {
-      // AMB-455: prefer the session-level ACP outcome when the provider offered
-      // it — a board approve on an edit gate should not re-arm on the very next
-      // identical edit. Falls back to "once" for lanes that only offer once/deny.
+      // AMB-462: an explicit "once" scope releases exactly this call. Every
+      // other recorded decision — and the legacy plain approve — keeps the
+      // AMB-455 mapping to the provider's session outcome when it was offered.
+      if (readPayloadString(current.payload, "decision") === "once") {
+        return { choice: "once" };
+      }
       return {
         choice: request.choices.includes("allow_always") ? "allow_always" : "once",
       };
@@ -1117,6 +1456,8 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
                   agentName: agent.name,
                   runId: run.id,
                   issueId: issueRef?.id ?? null,
+                  issueIdentifier: issueRef?.identifier ?? null,
+                  workspaceCwd: executionWorkspace.cwd ?? null,
                 }, request),
               onExternalRunCreated: async (info) => {
                 // AMB-16: persist the provider-side run id as soon as it

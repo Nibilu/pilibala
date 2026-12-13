@@ -6,6 +6,7 @@ import { Link, useLocation } from "react-router-dom";
 import type {
   Agent,
   Approval,
+  ApprovalDecisionChoice,
   FeedbackDataSharingPreference,
   FeedbackVote,
   FeedbackVoteValue,
@@ -20,7 +21,7 @@ import { InlineEntitySelector, type InlineEntityOption } from "./InlineEntitySel
 import { MarkdownBody, type MarkdownExternalReferenceMap } from "./MarkdownBody";
 import { MarkdownEditor, type MarkdownEditorRef, type MentionOption } from "./MarkdownEditor";
 import { OutputFeedbackButtons } from "./OutputFeedbackButtons";
-import { ApprovalCard } from "./ApprovalCard";
+import { ApprovalTimelineRow } from "./ApprovalTimelineRow";
 import {
   ActorProfileIdentity,
   CommentKvLabelsBar,
@@ -87,11 +88,13 @@ interface CommentThreadProps {
   timelineEvents?: IssueTimelineEvent[];
   companyId?: string | null;
   projectId?: string | null;
-  onApproveApproval?: (approvalId: string) => Promise<void>;
+  /** AMB-462: explicit scope decision (once / this_session / allow_always). */
+  onDecideApproval?: (approvalId: string, choice: ApprovalDecisionChoice) => Promise<void>;
   onRejectApproval?: (approvalId: string) => Promise<void>;
   pendingApprovalAction?: {
     approvalId: string;
     action: "approve" | "reject";
+    choice?: ApprovalDecisionChoice;
   } | null;
   onVote?: (
     commentId: string,
@@ -580,7 +583,7 @@ const TimelineList = memo(function TimelineList({
   currentUserId,
   companyId,
   projectId,
-  onApproveApproval,
+  onDecideApproval,
   onRejectApproval,
   pendingApprovalAction,
   feedbackVoteByTargetId,
@@ -597,11 +600,12 @@ const TimelineList = memo(function TimelineList({
   currentUserId?: string | null;
   companyId?: string | null;
   projectId?: string | null;
-  onApproveApproval?: (approvalId: string) => Promise<void>;
+  onDecideApproval?: (approvalId: string, choice: ApprovalDecisionChoice) => Promise<void>;
   onRejectApproval?: (approvalId: string) => Promise<void>;
   pendingApprovalAction?: {
     approvalId: string;
     action: "approve" | "reject";
+    choice?: ApprovalDecisionChoice;
   } | null;
   feedbackVoteByTargetId?: Map<string, FeedbackVoteValue>;
   feedbackDataSharingPreference?: FeedbackDataSharingPreference;
@@ -636,16 +640,17 @@ const TimelineList = memo(function TimelineList({
         if (item.kind === "approval") {
           const approval = item.approval;
           const isPending = pendingApprovalAction?.approvalId === approval.id;
+          // AMB-462: compact `number · summary · status` row; the full card
+          // (with decision buttons while pending) opens in the overlay.
           return (
             <div id={`approval-${approval.id}`} key={`approval:${approval.id}`} className="py-1.5">
-              <ApprovalCard
+              <ApprovalTimelineRow
                 approval={approval}
                 requesterAgent={approval.requestedByAgentId ? agentMap?.get(approval.requestedByAgentId) ?? null : null}
-                onApprove={onApproveApproval ? () => void onApproveApproval(approval.id) : undefined}
-                onReject={onRejectApproval ? () => void onRejectApproval(approval.id) : undefined}
-                detailLink={`/approvals/${approval.id}`}
-                isPending={isPending}
-                pendingAction={isPending ? pendingApprovalAction?.action ?? null : null}
+                onDecide={onDecideApproval ? (choice) => onDecideApproval(approval.id, choice) : undefined}
+                decidePending={isPending && pendingApprovalAction?.action === "approve" ? pendingApprovalAction?.choice ?? null : null}
+                onReject={onRejectApproval ? () => onRejectApproval(approval.id) : undefined}
+                rejectPending={isPending && pendingApprovalAction?.action === "reject"}
               />
             </div>
           );
@@ -759,7 +764,7 @@ export function CommentThread({
   timelineEvents = [],
   companyId,
   projectId,
-  onApproveApproval,
+  onDecideApproval,
   onRejectApproval,
   pendingApprovalAction = null,
   onVote,
@@ -1004,7 +1009,7 @@ export function CommentThread({
         currentUserId={currentUserId}
         companyId={companyId}
         projectId={projectId}
-        onApproveApproval={onApproveApproval}
+        onDecideApproval={onDecideApproval}
         onRejectApproval={onRejectApproval}
         pendingApprovalAction={pendingApprovalAction}
         feedbackVoteByTargetId={feedbackVoteByTargetId}

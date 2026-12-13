@@ -7,8 +7,16 @@ export const createApprovalSchema = z.object({
     payload: z.record(z.string(), z.unknown()),
     issueIds: z.array(z.string().guid()).optional(),
 });
+/**
+ * Explicit approval scope a person may choose when resolving a board tool
+ * approval (AMB-462). `once` releases a single gated call, `this_session`
+ * holds for the deciding run only, `allow_always` persists for the target.
+ */
+export const approvalDecisionChoices = ["once", "this_session", "allow_always"];
 export const resolveApprovalSchema = z.object({
     decisionNote: multilineTextSchema.optional().nullable(),
+    // AMB-462: optional explicit scope; absent keeps the legacy plain approve.
+    choice: z.enum(approvalDecisionChoices).optional(),
 });
 export const requestApprovalRevisionSchema = z.object({
     decisionNote: multilineTextSchema.optional().nullable(),

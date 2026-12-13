@@ -695,12 +695,14 @@ export {
 } from "./onboarding-seed.js";
 
 export {
+  approvalDecisionChoices,
   createApprovalSchema,
   resolveApprovalSchema,
   requestApprovalRevisionSchema,
   cancelApprovalSchema,
   resubmitApprovalSchema,
   addApprovalCommentSchema,
+  type ApprovalDecisionChoice,
   type CreateApproval,
   type ResolveApproval,
   type RequestApprovalRevision,
