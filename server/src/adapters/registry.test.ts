@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertValidAdapterLoginCapability } from "@pilibalaai/adapter-utils";
-import { listServerAdapters, requireServerAdapter } from "./registry.js";
+import { listAdapterModels, listServerAdapters, requireServerAdapter } from "./registry.js";
 import * as executionTarget from "@pilibalaai/adapter-utils/execution-target";
 import { BUILTIN_ADAPTER_TYPES } from "./builtin-adapter-types.js";
 import { QUALIFIED_ACPX_PROFILES, KIMI_DISTRIBUTION_CLOSURE_SHA256 } from "../vendor/pilibala-runner/index.js";
@@ -384,6 +384,39 @@ function authorizeKimi(model: string) {
     platform: "linux", architecture: "x64", nativeClosureDigest: `sha256:${KIMI_DISTRIBUTION_CLOSURE_SHA256["linux-x64"]}`,
     expiresAt: Date.now() + 60_000 }));
 }
+
+describe("provider-scoped adapter model catalogs", () => {
+  // 2026-12 sync-seam regression guard: the merged upstream registry dropped
+  // the provider argument at the adapter.listModels() call site, so every
+  // provider-scoped model catalog (hermes_local provider registry, the
+  // connection/provider/model linkage) degraded to an empty list. The fork's
+  // models route passes the user's chosen provider through
+  // listAdapterModels(type, provider) — lock the threading here.
+  it("listAdapterModels threads the chosen provider into adapter.listModels", async () => {
+    const adapter = requireServerAdapter("hermes_local");
+    expect(adapter.listModels).toBeDefined();
+    const spy = vi.spyOn(adapter, "listModels").mockResolvedValue([{ id: "prov/model-x", label: "model-x" }]);
+    try {
+      const models = await listAdapterModels("hermes_local", "prov");
+      expect(spy).toHaveBeenCalledWith("prov");
+      expect(models.some(model => model.id === "prov/model-x")).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("listAdapterModels still discovers without a provider for adapters that ignore it", async () => {
+    const adapter = requireServerAdapter("hermes_local");
+    const spy = vi.spyOn(adapter, "listModels").mockResolvedValue([{ id: "plain/model", label: "plain/model" }]);
+    try {
+      const models = await listAdapterModels("hermes_local");
+      expect(spy).toHaveBeenCalledWith(undefined);
+      expect(models.map(model => model.id)).toContain("plain/model");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
 
 describe("plugin Runner-task environment checks", () => {
   it.each([

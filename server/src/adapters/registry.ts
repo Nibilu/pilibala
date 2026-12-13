@@ -1260,7 +1260,7 @@ export function canRefreshAdapterModels(type: string): boolean {
   return Boolean(adapter?.refreshModels || adapter?.listModels);
 }
 
-export async function listAdapterModels(type: string): Promise<{ id: string; label: string }[]> {
+export async function listAdapterModels(type: string, provider?: string): Promise<{ id: string; label: string }[]> {
   const declaredModels = declaredModelsForAdapter(type);
   if (declaredModels) return declaredModels;
   const adapter = findActiveServerAdapter(type);
@@ -1270,7 +1270,13 @@ export async function listAdapterModels(type: string): Promise<{ id: string; lab
   // models above and custom adapter discovery remain authoritative.
   if (adapter === codexLocalAdapter) return adapter.models ?? [];
   if (adapter.listModels) {
-    const discovered = await adapter.listModels();
+    // Fork (pre-2026-12-sync) semantics: the models route threads the user's
+    // chosen provider through to adapter.listModels(provider) so per-provider
+    // catalogs (hermes_local provider registry, AMB-311/AMB-431 linkage) keep
+    // working. Adapters that ignore the provider are unaffected. The 12-08
+    // sync dropped this argument at the call site, which made every
+    // provider-scoped catalog degrade to an empty list.
+    const discovered = await adapter.listModels(provider);
     if (discovered.length > 0) return discovered;
   }
   return adapter.models ?? [];
