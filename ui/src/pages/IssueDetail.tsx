@@ -238,7 +238,7 @@ import {
   visibleRunTokenTotal,
 } from "../lib/utils";
 import { liveBlueBadge } from "../lib/status-colors";
-import { ApprovalCard } from "../components/ApprovalCard";
+import { ApprovalTimelineRow } from "../components/ApprovalTimelineRow";
 import { ProjectTile } from "../components/ProjectTile";
 import { InlineEditor } from "../components/InlineEditor";
 import { useDesignSandbox } from "../context/DesignSandboxContext";
@@ -413,6 +413,7 @@ import {
   isClosedIsolatedExecutionWorkspace,
   ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
   ONBOARDING_FIRST_TASK_ORIGIN_KIND,
+  type ApprovalDecisionChoice,
   type AskUserQuestionsAnswer,
   type AskUserQuestionsInteraction,
   type ActivityEvent,
@@ -2920,8 +2921,10 @@ type IssueDetailActivityTabProps = {
   pendingApprovalAction: {
     approvalId: string;
     action: "approve" | "reject";
+    choice?: ApprovalDecisionChoice;
   } | null;
-  onApprovalAction: (approvalId: string, action: "approve" | "reject") => void;
+  /** AMB-462: `choice` carries the explicit scope (once / this_session / allow_always). */
+  onApprovalAction: (approvalId: string, action: "approve" | "reject", choice?: ApprovalDecisionChoice) => void;
   handoffFocusSignal?: number;
   externalReferences?: MarkdownExternalReferenceMap;
 };
@@ -3237,9 +3240,9 @@ function IssueDetailActivityTab({
         externalReferences={externalReferences}
       />
       {linkedApprovals && linkedApprovals.length > 0 && (
-        <div className="mb-3 space-y-3">
+        <div className="mb-3 space-y-1">
           {linkedApprovals.map((approval) => (
-            <ApprovalCard
+            <ApprovalTimelineRow
               key={approval.id}
               approval={approval}
               requesterAgent={
@@ -3247,14 +3250,15 @@ function IssueDetailActivityTab({
                   ? (agentMap.get(approval.requestedByAgentId) ?? null)
                   : null
               }
-              onApprove={() => onApprovalAction(approval.id, "approve")}
-              onReject={() => onApprovalAction(approval.id, "reject")}
-              detailLink={`/approvals/${approval.id}`}
-              isPending={pendingApprovalAction?.approvalId === approval.id}
-              pendingAction={
-                pendingApprovalAction?.approvalId === approval.id
-                  ? pendingApprovalAction.action
+              onDecide={(choice) => onApprovalAction(approval.id, "approve", choice)}
+              decidePending={
+                pendingApprovalAction?.approvalId === approval.id && pendingApprovalAction.action === "approve"
+                  ? pendingApprovalAction.choice ?? null
                   : null
+              }
+              onReject={() => onApprovalAction(approval.id, "reject")}
+              rejectPending={
+                (pendingApprovalAction?.approvalId === approval.id && pendingApprovalAction.action === "reject") || false
               }
             />
           ))}
@@ -3352,6 +3356,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
   const [pendingApprovalAction, setPendingApprovalAction] = useState<{
     approvalId: string;
     action: "approve" | "reject";
+    choice?: ApprovalDecisionChoice;
   } | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentDragActive, setAttachmentDragActive] = useState(false);
@@ -5149,17 +5154,21 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     mutationFn: async ({
       approvalId,
       action,
+      choice,
     }: {
       approvalId: string;
       action: "approve" | "reject";
+      choice?: ApprovalDecisionChoice;
     }) => {
       if (action === "approve") {
-        return approvalsApi.approve(approvalId);
+        // AMB-462: the explicit scope (once / this_session / allow_always)
+        // rides on the decision so the run maps it to the provider outcome.
+        return approvalsApi.approve(approvalId, undefined, choice);
       }
       return approvalsApi.reject(approvalId);
     },
-    onMutate: ({ approvalId, action }) => {
-      setPendingApprovalAction({ approvalId, action });
+    onMutate: ({ approvalId, action, choice }) => {
+      setPendingApprovalAction({ approvalId, action, choice });
       return { targetIssue: loadedIssue };
     },
     onSuccess: (_approval, variables, context) => {
@@ -9142,8 +9151,8 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                   userProfileMap={userProfileMap}
                   pendingApprovalAction={pendingApprovalAction}
                   handoffFocusSignal={handoffFocusSignal}
-                  onApprovalAction={(approvalId, action) => {
-                    approvalDecision.mutate({ approvalId, action });
+                  onApprovalAction={(approvalId, action, choice) => {
+                    approvalDecision.mutate({ approvalId, action, choice });
                   }}
                   externalReferences={
                     externalObjectsState.isEnabled

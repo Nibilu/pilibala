@@ -1,4 +1,5 @@
 import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck } from "lucide-react";
+import type { ApprovalDecisionChoice } from "@pilibalaai/shared";
 import { MarkdownBody } from "./MarkdownBody";
 import { formatCents } from "../lib/utils";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
@@ -37,6 +38,36 @@ export function approvalLabel(type: string, payload?: Record<string, unknown> | 
     return `${base}: ${subject}`;
   }
   return base;
+}
+
+/**
+ * AMB-462: the explicit decision scope the board may choose. Three levels when
+ * the provider offered its session outcome (`allow_always`), otherwise only
+ * the single-shot choice.
+ */
+export function approvalDecisionOptions(payload?: Record<string, unknown> | null): ApprovalDecisionChoice[] {
+  const choices = Array.isArray(payload?.choices)
+    ? (payload?.choices as unknown[]).filter((value): value is string => typeof value === "string")
+    : [];
+  return choices.includes("allow_always")
+    ? ["once", "this_session", "allow_always"]
+    : ["once"];
+}
+
+export const approvalDecisionChoiceLabel: Record<ApprovalDecisionChoice, string> = {
+  once: "Allow once",
+  this_session: "This session",
+  allow_always: "Always",
+};
+
+/** AMB-462: the stable task-scoped card number, e.g. "AMB-455_3". */
+export function approvalNumber(payload?: Record<string, unknown> | null): string | null {
+  return firstNonEmptyString(payload?.approvalNo);
+}
+
+/** AMB-462: the ≤30-char distillation of toolName + command written by the server. */
+export function approvalSummaryLine(payload?: Record<string, unknown> | null): string | null {
+  return firstNonEmptyString(payload?.summary);
 }
 
 export const typeIcon: Record<string, typeof UserPlus> = {

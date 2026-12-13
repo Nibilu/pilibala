@@ -11,8 +11,20 @@ export declare const createApprovalSchema: z.ZodObject<{
     issueIds: z.ZodOptional<z.ZodArray<z.ZodString>>;
 }, z.core.$strip>;
 export type CreateApproval = z.infer<typeof createApprovalSchema>;
+/**
+ * Explicit approval scope a person may choose when resolving a board tool
+ * approval (AMB-462). `once` releases a single gated call, `this_session`
+ * holds for the deciding run only, `allow_always` persists for the target.
+ */
+export declare const approvalDecisionChoices: readonly ["once", "this_session", "allow_always"];
+export type ApprovalDecisionChoice = (typeof approvalDecisionChoices)[number];
 export declare const resolveApprovalSchema: z.ZodObject<{
     decisionNote: z.ZodNullable<z.ZodOptional<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>>>;
+    choice: z.ZodOptional<z.ZodEnum<{
+        allow_always: "allow_always";
+        once: "once";
+        this_session: "this_session";
+    }>>;
 }, z.core.$strip>;
 export type ResolveApproval = z.infer<typeof resolveApprovalSchema>;
 export declare const requestApprovalRevisionSchema: z.ZodObject<{

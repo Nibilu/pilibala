@@ -1,4 +1,4 @@
-import type { Approval, ApprovalComment, Issue } from "@pilibalaai/shared";
+import type { Approval, ApprovalComment, ApprovalDecisionChoice, Issue } from "@pilibalaai/shared";
 import { api, type RequestOptions } from "./client";
 
 export const approvalsApi = {
@@ -10,8 +10,9 @@ export const approvalsApi = {
   create: (companyId: string, data: Record<string, unknown>) =>
     api.post<Approval>(`/companies/${companyId}/approvals`, data),
   get: (id: string) => api.get<Approval>(`/approvals/${id}`),
-  approve: (id: string, decisionNote?: string) =>
-    api.post<Approval>(`/approvals/${id}/approve`, { decisionNote }),
+  /** AMB-462: `choice` records the explicit scope (once / this_session / allow_always). */
+  approve: (id: string, decisionNote?: string, choice?: ApprovalDecisionChoice) =>
+    api.post<Approval>(`/approvals/${id}/approve`, { decisionNote, choice }),
   reject: (id: string, decisionNote?: string) =>
     api.post<Approval>(`/approvals/${id}/reject`, { decisionNote }),
   requestRevision: (id: string, decisionNote?: string) =>

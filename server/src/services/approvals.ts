@@ -190,18 +190,24 @@ export function approvalService(db: Db) {
     return result;
   }
 
-  async function decide(id: string, status: "approved" | "rejected", userId: string, note?: string | null) {
+  async function decide(
+    id: string,
+    status: "approved" | "rejected",
+    userId: string,
+    note?: string | null,
+    choice?: string | null,
+  ) {
     const approval = await getExistingApproval(id);
     if (approval.type === "hire_agent") {
       const result = await decideHire({ approvalId: id }, status, userId, note);
       return { approval: result!.approval!, applied: result!.applied };
     }
-    return resolveApproval(id, status, userId, note);
+    return resolveApproval(id, status, userId, note, db, { choice });
   }
   return { ...records,
     approveHire: (agentId: string, userId: string, note?: string | null) => decideHire(agentId, "approved", userId, note),
     rejectHire: (agentId: string, userId: string, note?: string | null) => decideHire(agentId, "rejected", userId, note),
-    approve: (id: string, userId: string, note?: string | null) => decide(id, "approved", userId, note),
+    approve: (id: string, userId: string, note?: string | null, choice?: string | null) => decide(id, "approved", userId, note, choice),
     reject: (id: string, userId: string, note?: string | null) => decide(id, "rejected", userId, note),
   };
 }

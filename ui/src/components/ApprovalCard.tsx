@@ -5,6 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Identity } from "./Identity";
 import {
+  approvalDecisionChoiceLabel,
+  approvalDecisionOptions,
+  approvalNumber,
   approvalSubject,
   typeIcon,
   defaultTypeIcon,
@@ -12,7 +15,7 @@ import {
   typeLabel,
 } from "./ApprovalPayload";
 import { timeAgo } from "../lib/timeAgo";
-import type { Approval, Agent } from "@pilibalaai/shared";
+import type { Approval, Agent, ApprovalDecisionChoice } from "@pilibalaai/shared";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
 
@@ -29,6 +32,8 @@ export function ApprovalCard({
   requesterAgent,
   onApprove,
   onReject,
+  onDecide,
+  decidePending = null,
   onOpen,
   detailLink,
   isPending = false,
@@ -38,6 +43,10 @@ export function ApprovalCard({
   requesterAgent: Agent | null;
   onApprove?: () => void;
   onReject?: () => void;
+  /** AMB-462: explicit three-level decision; renders the scope buttons when provided. */
+  onDecide?: (choice: ApprovalDecisionChoice) => void;
+  /** The scope currently being submitted, so its button shows progress. */
+  decidePending?: ApprovalDecisionChoice | null;
   onOpen?: () => void;
   detailLink?: string;
   isPending?: boolean;
@@ -47,11 +56,20 @@ export function ApprovalCard({
   const Icon = typeIcon[approval.type] ?? defaultTypeIcon;
   const kindLabel = typeLabel[approval.type] ?? approval.type;
   const subject = approvalSubject(payload);
+  const approvalNo = approvalNumber(payload);
+  const decisionOptions = approvalDecisionOptions(payload);
+  const actionPending = isPending || decidePending !== null;
+  // With onDecide the card offers the explicit scope buttons (AMB-462); the
+  // legacy plain Approve/Reject pair stays for callers that do not pass one.
+  const showDecisionButtons = Boolean(onDecide) &&
+    approval.type !== "budget_override_required" &&
+    (approval.status === "pending" || approval.status === "revision_requested");
   const showResolutionButtons =
+    !showDecisionButtons &&
     Boolean(onApprove && onReject) &&
     approval.type !== "budget_override_required" &&
     (approval.status === "pending" || approval.status === "revision_requested");
-  const hasFooter = showResolutionButtons || Boolean(detailLink || onOpen);
+  const hasFooter = showDecisionButtons || showResolutionButtons || Boolean(detailLink || onOpen);
 
   return (
     <Card className="block border-border/70 p-4">
@@ -63,6 +81,14 @@ export function ApprovalCard({
             </div>
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
+                {approvalNo && (
+                  <Badge
+                    variant="outline"
+                    className="border-border/70 bg-muted/50 px-2 py-0.5 font-mono text-(length:--text-micro) font-medium text-foreground/80"
+                  >
+                    {approvalNo}
+                  </Badge>
+                )}
                 <Badge
                   variant="outline"
                   className="border-border/70 bg-background/70 px-2 py-0.5 text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-muted-foreground"
@@ -112,13 +138,44 @@ export function ApprovalCard({
       {hasFooter ? (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
           <div className="flex flex-wrap items-center gap-2">
+            {showDecisionButtons && (
+              <>
+                {decisionOptions.map((choice) => (
+                  <Button
+                    key={choice}
+                    size="sm"
+                    variant={choice === "allow_always" ? "outline" : "default"}
+                    className={cn(
+                      choice === "once" && "bg-green-700 text-white hover:bg-green-600",
+                      decidePending === choice && "opacity-70",
+                    )}
+                    onClick={() => onDecide?.(choice)}
+                    disabled={actionPending}
+                  >
+                    {decidePending === choice
+                      ? `${approvalDecisionChoiceLabel[choice]}…`
+                      : approvalDecisionChoiceLabel[choice]}
+                  </Button>
+                ))}
+                {onReject && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={onReject}
+                    disabled={actionPending}
+                  >
+                    {pendingAction === "reject" ? "Rejecting..." : "Reject"}
+                  </Button>
+                )}
+              </>
+            )}
             {showResolutionButtons && (
               <>
                 <Button
                   size="sm"
                   className="bg-green-700 hover:bg-green-600 text-white"
                   onClick={onApprove}
-                  disabled={isPending}
+                  disabled={actionPending}
                 >
                   {pendingAction === "approve" ? "Approving..." : "Approve"}
                 </Button>
@@ -126,7 +183,7 @@ export function ApprovalCard({
                   variant="destructive"
                   size="sm"
                   onClick={onReject}
-                  disabled={isPending}
+                  disabled={actionPending}
                 >
                   {pendingAction === "reject" ? "Rejecting..." : "Reject"}
                 </Button>

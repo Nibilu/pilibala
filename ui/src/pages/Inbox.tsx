@@ -122,7 +122,7 @@ const LegacyInbox = lazy(() => import("./LegacyInbox").then((module) => ({ defau
 import { StatusIcon } from "../components/StatusIcon";
 import { cn } from "../lib/utils";
 import { StatusBadge } from "../components/StatusBadge";
-import { approvalLabel, defaultTypeIcon, typeIcon } from "../components/ApprovalPayload";
+import { approvalLabel, approvalNumber, defaultTypeIcon, typeIcon } from "../components/ApprovalPayload";
 import { timeAgo } from "../lib/timeAgo";
 import { Button } from "@/components/ui/button";
 import {
@@ -624,6 +624,12 @@ function ApprovalInboxRow({
           </span>
           <span className="min-w-0 flex-1">
             <span className="line-clamp-2 text-sm font-medium sm:truncate sm:line-clamp-none">
+              {/* AMB-462: the stable task-scoped number leads the row when present. */}
+              {approvalNumber(approval.payload as Record<string, unknown> | null) ? (
+                <span className="mr-1.5 font-mono text-xs text-muted-foreground">
+                  {approvalNumber(approval.payload as Record<string, unknown> | null)}
+                </span>
+              ) : null}
               {label}
             </span>
             <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
