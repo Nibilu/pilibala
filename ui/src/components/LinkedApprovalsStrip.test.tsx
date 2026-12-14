@@ -70,26 +70,51 @@ function renderStrip(node: React.ReactNode) {
   return container;
 }
 
-describe("LinkedApprovalsStrip (AMB-462 revised design)", () => {
-  it("renders one compact row per linked approval and stays empty without any", () => {
+describe("LinkedApprovalsStrip (AMB-462 design rev.2)", () => {
+  it("force-renders only the approvals that need a person — auto-consented and resolved cards stay out", () => {
     stubMatchMedia(false);
-    const empty = renderStrip(
-      <LinkedApprovalsStrip approvals={[]} agentMap={new Map()} />,
-    );
-    expect(empty.querySelector("[data-testid='linked-approvals-strip']")).toBeNull();
-
     const container = renderStrip(
       <LinkedApprovalsStrip
-        approvals={[approvalFixture(), approvalFixture({ id: "appr-2", status: "approved", payload: { approvalNo: "AMB-455_1", summary: "terminal · ls" } })]}
+        approvals={[
+          approvalFixture(),
+          approvalFixture({ id: "appr-auto", status: "approved", payload: { approvalNo: "AMB-455_1", summary: "edit src/a.ts" } }),
+          approvalFixture({ id: "appr-rej", status: "rejected", payload: { approvalNo: "AMB-455_2", summary: "terminal · rm" } }),
+        ]}
         agentMap={new Map()}
       />,
     );
     const strip = container.querySelector("[data-testid='linked-approvals-strip']");
     expect(strip).not.toBeNull();
-    expect(strip!.querySelectorAll("[data-testid^='approval-timeline-row-']").length).toBe(2);
-    expect(strip!.textContent).toContain("AMB-455_3");
-    expect(strip!.textContent).toContain("terminal · systemctl status nginx");
-    expect(strip!.textContent).toContain("AMB-455_1");
+    const rows = Array.from(strip!.querySelectorAll("[data-testid^='approval-timeline-row-']"));
+    expect(rows.map((row) => row.getAttribute("data-testid"))).toEqual(["approval-timeline-row-AMB-455_3"]);
+    expect(strip!.textContent).not.toContain("AMB-455_1");
+    expect(strip!.textContent).not.toContain("AMB-455_2");
+  });
+
+  it("renders nothing once every linked card is resolved", () => {
+    stubMatchMedia(false);
+    const container = renderStrip(
+      <LinkedApprovalsStrip
+        approvals={[approvalFixture({ status: "approved" })]}
+        agentMap={new Map()}
+      />,
+    );
+    expect(container.querySelector("[data-testid='linked-approvals-strip']")).toBeNull();
+  });
+
+  it("wraps long operation summaries instead of clipping them at the view width", () => {
+    stubMatchMedia(false);
+    const container = renderStrip(
+      <LinkedApprovalsStrip
+        approvals={[approvalFixture()]}
+        agentMap={new Map()}
+      />,
+    );
+    const row = container.querySelector("[data-testid='approval-timeline-row-AMB-455_3']")!;
+    const headline = row.querySelector("span.flex-1") as HTMLElement;
+    expect(headline.className).toContain("break-words");
+    expect(headline.className).toContain("whitespace-normal");
+    expect(headline.className).not.toContain("truncate");
   });
 
   it("forwards the explicit scope choice and deny to the decision handlers", async () => {

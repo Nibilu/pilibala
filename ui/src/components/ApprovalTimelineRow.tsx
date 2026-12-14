@@ -88,7 +88,9 @@ export function ApprovalTimelineRow({
         aria-haspopup="dialog"
       >
         <span className="shrink-0">{statusIcon(approval.status)}</span>
-        <span className="min-w-0 flex-1 truncate text-sm">
+        {/* Design rev.2: the record wraps instead of clipping — a long
+        toolName+command summary must stay readable at any view width. */}
+        <span className="min-w-0 flex-1 whitespace-normal break-words text-sm">
           {number ? (
             <span className="mr-1.5 font-mono text-xs text-muted-foreground">{number}</span>
           ) : null}
