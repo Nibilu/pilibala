@@ -18,12 +18,18 @@ export function ExecutionReconciliationPanel({
   issueStatus,
   blocker,
   action,
+  sourceRunAgentName,
+  currentAssigneeAgentName,
   onResolved,
 }: {
   issueId: string;
   issueStatus?: Issue["status"];
   blocker: ExecutionBlocker;
   action: IssueRecoveryAction;
+  /** Resolved display name of the stopped source run's owning agent, when known. */
+  sourceRunAgentName?: string | null;
+  /** Resolved display name of the task's current assignee, when known. */
+  currentAssigneeAgentName?: string | null;
   onResolved: () => void;
 }) {
   const [providerStopped, setProviderStopped] = useState(false);
@@ -124,6 +130,15 @@ export function ExecutionReconciliationPanel({
           {issueStatus === "blocked" ? " Submitting this decision restores the task to the normal todo admission path." : ""}
         </p>
         <p className="text-xs text-muted-foreground">Source run: <code>{sourceRunId}</code></p>
+        {/* AMB-457B: the source run may belong to an agent that no longer owns
+            the task (reassignment). Reconciliation stays available - the
+            operator attests the run's observed outcome - and the follow-up
+            continuation starts on the current assignee. Say so up front. */}
+        {sourceRunAgentName && currentAssigneeAgentName && sourceRunAgentName !== currentAssigneeAgentName && (
+          <p className="text-xs text-muted-foreground" data-testid="reconciliation-cross-owner-note">
+            Source run belongs to {sourceRunAgentName}; after reconcile, the continuation will start on {currentAssigneeAgentName}.
+          </p>
+        )}
       </div>
       {draft && <p className="mt-3 text-muted-foreground" data-testid="reconciliation-agent-draft">
         Agent draft: review or edit each field before submitting. Outcome confidence: {Math.round(draft.actionOutcome.confidence * 100)}%.

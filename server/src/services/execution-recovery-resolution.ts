@@ -32,7 +32,6 @@ import {
   EXECUTION_RECONCILIATION_CAUSES,
   type ExecutionReconciliation,
 } from "@pilibalaai/shared";
-import { parseIssueExecutionState } from "./issue-execution-policy.js";
 import { isSupersededConversationRun } from "./agent-conversations.js";
 import { hasRequiredWorkspaceRecovery } from "./workspace-restore-recovery-state.js";
 import { hasRemoteTerminationReceipt } from "./remote-execution-termination.js";
@@ -189,23 +188,31 @@ async function validateExecutionReconciliationInScope(
     .select()
     .from(issues)
     .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
-  const review =
-    task?.status === "in_review"
-      ? parseIssueExecutionState(task.executionState)
-      : null;
-  const isCurrentReviewer =
-    review?.status === "pending" &&
-    review.currentParticipant?.type === "agent" &&
-    review.currentParticipant.agentId === run?.agentId;
   const retainedWorkspace = hasRequiredWorkspaceRecovery(run?.resultJson);
   const repairOnly = input.workspaceRepairOnly === true && retainedWorkspace;
   const terminalRepairSource = ["failed", "interrupted", "timed_out", "cancelled"].includes(run?.status ?? "") ||
     (repairOnly && run?.runtimeMode === "legacy" && run.status === "succeeded");
+  // Fork divergence (deliberate, doc/plans/2026-12-13-cross-agent-execution-reconcile.md,
+  // AMB-457B / AMB-170): upstream master still rejects an operator reconciliation whose
+  // source run belongs to a different agent than the current task owner
+  // (`run.agentId !== agentId && !isCurrentReviewer`). After a reassignment the old
+  // owner's terminal run can never satisfy that equality, so the panel's reconcile
+  // leg dead-ends. The operator attests the terminal run's OBSERVED outcome; that
+  // attestation does not depend on who currently owns the task, so cross-ownership
+  // reconciliation is accepted here. Every safety invariant is unchanged and stays
+  // downstream of this check: terminal run, same-issue source, no live
+  // coordinator/lease/process, explicit operator decision, and the forced
+  // fresh-session continuation; `task.assigneeAgentId !== agentId` still binds the
+  // caller to the current task owner (the resolve route passes the locked
+  // assignee), and a reassignment AFTER resolve invalidates the pending
+  // continuation in deliverReconciledExecutions. The same relaxation covers this
+  // function's other call family: the workspaceRepairOnly board path records
+  // cross-ownership repair evidence without authorizing any continuation.
   if (
     (input.workspaceRepairOnly && !retainedWorkspace) ||
     !run ||
     !task ||
-    (!repairOnly && (task.assigneeAgentId !== agentId || (run.agentId !== agentId && !isCurrentReviewer))) ||
+    (!repairOnly && task.assigneeAgentId !== agentId) ||
     (run.nativeIssueId ?? run.contextSnapshot?.issueId) !== issueId ||
     !terminalRepairSource
   ) {
@@ -306,13 +313,27 @@ export async function markExecutionReconciliation(
   decision: ExecutionReconciliation,
   actorId: string,
   deliveryOwner?: { kind: "chat_failed_run_retry"; actionId: string },
-  options?: { workspaceRepairOnly?: boolean; controllerContainmentOnly?: boolean },
+  options?: {
+    workspaceRepairOnly?: boolean;
+    controllerContainmentOnly?: boolean;
+    /**
+     * Rebind the continuation owner at resolve time (AMB-457B): the reconciled
+     * continuation follows the CURRENT task assignee recorded in the same
+     * resolve transaction, not the agent that owned the source run when the
+     * recovery action was created. `deliverReconciledExecutions` then delivers
+     * the wake to that agent and still invalidates the pending continuation if
+     * the task is reassigned again after the resolve.
+     */
+    continuationOwnerAgentId?: string;
+  },
 ) {
   if (options?.controllerContainmentOnly && (!decision.controllerStopped || !decision.controllerAuthorityDigest || deliveryOwner))
     throw conflict("Controller containment records no automatic continuation.");
   if (options?.workspaceRepairOnly && (deliveryOwner || !hasRequiredWorkspaceRecovery(action.evidence))) {
     throw conflict("Workspace repair must target the retained source without a continuation owner.");
   }
+  if (options?.continuationOwnerAgentId && (options.workspaceRepairOnly || options.controllerContainmentOnly))
+    throw conflict("A continuation owner belongs only to a reconciled continuation that resumes the task.");
   if (deliveryOwner) {
     const [retry] = await db
       .select()
@@ -353,6 +374,9 @@ export async function markExecutionReconciliation(
     const [source] = await tx
       .update(issueRecoveryActions)
       .set({
+        ...(options?.continuationOwnerAgentId
+          ? { returnOwnerAgentId: options.continuationOwnerAgentId }
+          : {}),
         evidence: {
           ...action.evidence,
           automaticRecovery: undefined,
