@@ -288,7 +288,14 @@ type ToolApprovalRequest = NonNullable<
 
 const APPROVAL_RESOLUTION_POLL_MS = 2_000;
 
-/** AMB-462: distill toolName + command into a ≤30-char human summary. */
+/**
+ * AMB-462 (design rev.3): distill toolName + command into a human summary
+ * WITHOUT any model — deterministic folding only. A file-path token collapses
+ * to `…/<complete filename>` (≤15 bytes whenever the filename allows; the
+ * complete filename always wins over the cap), and the non-path text is
+ * capped at 40 bytes. ACP edit titles carry the target in the title
+ * ("Approve edit: <path>") — surface the action word instead of the verb.
+ */
 export function buildToolApprovalSummary(
   toolName: string,
   command: string | null | undefined,
@@ -296,10 +303,53 @@ export function buildToolApprovalSummary(
   const parts = [toolName, command]
     .map((part) => (typeof part === "string" ? part.replace(/\s+/g, " ").trim() : ""))
     .filter(Boolean);
-  const raw = parts.join(" · ");
-  if (!raw) return "tool approval";
-  if (raw.length <= 30) return raw;
-  return `${raw.slice(0, 29).trimEnd()}…`;
+  if (!parts.length) return "tool approval";
+  const normalized = parts.map((part) => {
+    const title = EDIT_TITLE_SUMMARY_RE.exec(part);
+    return title ? `${title[1]} ${title[2]}` : part;
+  });
+  const PLAIN_BUDGET = 40;
+  let plainBytes = 0;
+  const rendered = normalized.map((part) => {
+    const kept: string[] = [];
+    let clipped = false;
+    for (const token of part.split(" ")) {
+      if (isPathToken(token)) {
+        kept.push(foldPathToken(token));
+        continue;
+      }
+      // The joining space counts toward the plain budget so the rendered
+      // non-path text (spaces included) stays within it.
+      const cost = Buffer.byteLength(token, "utf8") + (plainBytes > 0 ? 1 : 0);
+      if (plainBytes + cost > PLAIN_BUDGET) {
+        kept.push("…");
+        clipped = true;
+        break;
+      }
+      plainBytes += cost;
+      kept.push(token);
+    }
+    void clipped;
+    return kept.join(" ").trim();
+  });
+  const out = rendered.join(" · ").trim();
+  return out || "tool approval";
+}
+
+/** ACP edit titles carry the target in the title — summary regex with BOTH the action and the target captured. */
+const EDIT_TITLE_SUMMARY_RE = /^(?:approve\s+)?(edit|write|create|multi_?edit|notebook_?edit|str_replace)\b[^:]*:\s*(.+)$/i;
+/** A whitespace token that names a file: contains "/", is not a URL, and its last segment has an extension. */
+function isPathToken(token: string): boolean {
+  if (!token.includes("/")) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) return false;
+  const last = token.slice(token.lastIndexOf("/") + 1);
+  return /\.[A-Za-z0-9]{1,12}$/.test(last);
+}
+
+/** `…/<complete filename>` — the filename is never truncated; the 15-byte cap is best effort. */
+function foldPathToken(token: string): string {
+  const filename = token.slice(token.lastIndexOf("/") + 1);
+  return `…/${filename}`;
 }
 
 function readPayloadString(payload: unknown, key: string): string | null {
@@ -578,14 +628,16 @@ export async function awaitBoardToolApproval(
   },
   request: ToolApprovalRequest,
 ): Promise<{ choice: string } | null> {
-  // AMB-462: an explicit earlier decision on this target answers directly —
-  // `allow_always` persists and `this_session` holds while its run lives. Only
-  // lanes that actually offer the session outcome can consume the grant.
-  if (
-    request.choices.includes("allow_always") &&
-    (await readActiveToolApprovalGrant(db, input, request))
-  ) {
-    return { choice: "allow_always" };
+  // AMB-462 (design rev.3): an explicit earlier decision on this target
+  // answers directly — `allow_always` persists and `this_session` holds while
+  // its run lives. The grant consults any lane that can proceed at all: on
+  // allow_once-only providers the mapped outcome is the lowest-persistence
+  // kind, so This session / Always keep working there too.
+  const activeGrant = await readActiveToolApprovalGrant(db, input, request);
+  if (activeGrant) {
+    if (request.choices.includes("allow_always")) return { choice: "allow_always" };
+    if (request.choices.includes("allow_once")) return { choice: "allow_once" };
+    return { choice: "once" };
   }
 
   // Cross-run dedupe (AMB-455): the same agent hitting the same gated target

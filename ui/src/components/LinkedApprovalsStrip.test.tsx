@@ -52,11 +52,11 @@ function approvalFixture(overrides: Partial<Approval> = {}): Approval {
     status: "pending",
     payload: {
       approvalNo: "AMB-455_3",
-      summary: "terminal · systemctl status nginx",
-      choices: ["once", "allow_always", "deny"],
+      summary: "edit …/ui/ApprovalCard.tsx",
+      choices: ["allow_once", "allow_always", "cancel"],
     },
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    createdAt: new Date("2026-12-14T10:00:00Z").toISOString(),
+    updatedAt: new Date("2026-12-14T10:00:00Z").toISOString(),
     ...overrides,
   } as unknown as Approval;
 }
@@ -70,25 +70,62 @@ function renderStrip(node: React.ReactNode) {
   return container;
 }
 
-describe("LinkedApprovalsStrip (AMB-462 design rev.2)", () => {
-  it("force-renders only the approvals that need a person — auto-consented and resolved cards stay out", () => {
+function findButton(scope: ParentNode, label: string): HTMLButtonElement | null {
+  // jsdom's innerText is unreliable here — match on textContent like the
+  // other component suites do.
+  return Array.from(scope.querySelectorAll("button")).find((button) => (button.textContent || "").trim() === label) ?? null;
+}
+
+describe("LinkedApprovalsStrip (AMB-462 design rev.3)", () => {
+  it("renders the /approvals-consistent notification card for the newest person-actionable card and hides resolved ones", () => {
     stubMatchMedia(false);
     const container = renderStrip(
       <LinkedApprovalsStrip
         approvals={[
-          approvalFixture(),
-          approvalFixture({ id: "appr-auto", status: "approved", payload: { approvalNo: "AMB-455_1", summary: "edit src/a.ts" } }),
+          approvalFixture({ id: "appr-auto", status: "approved", payload: { approvalNo: "AMB-455_1", summary: "edit …/x.ts" } }),
           approvalFixture({ id: "appr-rej", status: "rejected", payload: { approvalNo: "AMB-455_2", summary: "terminal · rm" } }),
+          approvalFixture(),
         ]}
         agentMap={new Map()}
+        onDecide={vi.fn()}
+        onReject={vi.fn()}
       />,
     );
     const strip = container.querySelector("[data-testid='linked-approvals-strip']");
     expect(strip).not.toBeNull();
-    const rows = Array.from(strip!.querySelectorAll("[data-testid^='approval-timeline-row-']"));
-    expect(rows.map((row) => row.getAttribute("data-testid"))).toEqual(["approval-timeline-row-AMB-455_3"]);
+    // 75% cap on the chat/issue view width
+    expect(strip!.className).toContain("max-w-[75%]");
+    // resolved / auto-consented cards stay out
     expect(strip!.textContent).not.toContain("AMB-455_1");
     expect(strip!.textContent).not.toContain("AMB-455_2");
+    // the /approvals-consistent card: number badge + four explicit scopes
+    expect(strip!.textContent).toContain("AMB-455_3");
+    expect(strip!.textContent).toContain("edit …/ui/ApprovalCard.tsx");
+    expect(findButton(strip!, "Allow once")).not.toBeNull();
+    expect(findButton(strip!, "This session")).not.toBeNull();
+    expect(findButton(strip!, "Always")).not.toBeNull();
+    expect(findButton(strip!, "Deny")).not.toBeNull();
+  });
+
+  it("stacks multiple pending cards: newest expanded, older behind a counter until expanded", async () => {
+    stubMatchMedia(false);
+    const container = renderStrip(
+      <LinkedApprovalsStrip
+        approvals={[
+          approvalFixture({ id: "appr-old", payload: { approvalNo: "AMB-455_2", summary: "edit …/b.ts" }, updatedAt: new Date("2026-12-14T09:00:00Z").toISOString() }),
+          approvalFixture({ payload: { approvalNo: "AMB-455_3", summary: "edit …/a.ts" }, updatedAt: new Date("2026-12-14T10:00:00Z").toISOString() }),
+        ]}
+        agentMap={new Map()}
+      />,
+    );
+    const strip = container.querySelector("[data-testid='linked-approvals-strip']")!;
+    expect(strip.textContent).toContain("AMB-455_3"); // newest expanded
+    expect(strip.textContent).not.toContain("AMB-455_2"); // older collapsed
+    const expand = container.querySelector("[data-testid='linked-approvals-expand']") as HTMLButtonElement;
+    expect(expand.textContent).toContain("另有 1 张更早的待审批");
+    await act(async () => expand.click());
+    expect(strip.textContent).toContain("AMB-455_2");
+    expect(container.querySelector("[data-testid='linked-approvals-expand']")).toBeNull();
   });
 
   it("renders nothing once every linked card is resolved", () => {
@@ -100,21 +137,6 @@ describe("LinkedApprovalsStrip (AMB-462 design rev.2)", () => {
       />,
     );
     expect(container.querySelector("[data-testid='linked-approvals-strip']")).toBeNull();
-  });
-
-  it("wraps long operation summaries instead of clipping them at the view width", () => {
-    stubMatchMedia(false);
-    const container = renderStrip(
-      <LinkedApprovalsStrip
-        approvals={[approvalFixture()]}
-        agentMap={new Map()}
-      />,
-    );
-    const row = container.querySelector("[data-testid='approval-timeline-row-AMB-455_3']")!;
-    const headline = row.querySelector("span.flex-1") as HTMLElement;
-    expect(headline.className).toContain("break-words");
-    expect(headline.className).toContain("whitespace-normal");
-    expect(headline.className).not.toContain("truncate");
   });
 
   it("forwards the explicit scope choice and deny to the decision handlers", async () => {
@@ -129,17 +151,10 @@ describe("LinkedApprovalsStrip (AMB-462 design rev.2)", () => {
         onReject={onReject}
       />,
     );
-    const row = container.querySelector("[data-testid='approval-timeline-row-AMB-455_3']") as HTMLButtonElement;
-    await act(async () => row.click());
-    await vi.waitFor(() => {
-      expect(document.querySelector("[role='dialog']")).not.toBeNull();
-    });
-    const dialog = document.querySelector("[role='dialog']")!;
-    const findButton = (label: string) =>
-      Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent === label)!;
-    await act(async () => findButton("This session").click());
+    const strip = container.querySelector("[data-testid='linked-approvals-strip']")!;
+    await act(async () => findButton(strip, "This session")!.click());
     expect(onDecide).toHaveBeenCalledWith("appr-1", "this_session");
-    await act(async () => findButton("Deny").click());
+    await act(async () => findButton(strip, "Deny")!.click());
     expect(onReject).toHaveBeenCalledWith("appr-1");
   });
 });

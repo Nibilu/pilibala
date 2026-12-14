@@ -37,7 +37,7 @@ import { nativeRuntimeContextFixture } from "../native-runtime/runtime-context.t
 import { createHeartbeatRunState } from "./run-state.js";
 import { buildEffectiveRunSessionConfigMetadata } from "./workspaces.js";
 import { revokeHeartbeatRunGatewayTokens } from "./run-preparation.js";
-import { awaitBoardToolApproval, executeHeartbeatRuntime, type HeartbeatRuntimeExecutionInput } from "./runtime-execution.js";
+import { awaitBoardToolApproval, buildToolApprovalSummary, executeHeartbeatRuntime, type HeartbeatRuntimeExecutionInput } from "./runtime-execution.js";
 
 import { liveNativeFinalizationReserved } from "../native-runtime/live-native-finalization.js";
 import { onNativeWorkspaceFinalizationRelease } from "../native-workspace-finalization-notifications.js";
@@ -959,6 +959,37 @@ describe.skipIf(!support.supported)("heartbeat runtime execution boundary", () =
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "../../__tests__/helpers/embedded-postgres.js";
 
 const toolApprovalSupport = await getEmbeddedPostgresTestSupport();
+describe("buildToolApprovalSummary (AMB-462 design rev.3 — deterministic, no model)", () => {
+  it("folds a file-path token to …/<complete filename> and surfaces the ACP title's action word", () => {
+    expect(buildToolApprovalSummary("Approve edit: /home/amber/paperclip/ui/src/components/ApprovalCard.tsx", null))
+      .toBe("edit …/ApprovalCard.tsx");
+    // The complete filename always wins over the 15-byte cap.
+    expect(buildToolApprovalSummary("Approve edit: /x/ApprovalCard.tsx", null))
+      .toBe("edit …/ApprovalCard.tsx");
+  });
+
+  it("keeps a short plain command verbatim and caps other non-path text at 40 bytes", () => {
+    expect(buildToolApprovalSummary("terminal", "systemctl status nginx"))
+      .toBe("terminal · systemctl status nginx");
+    const long = buildToolApprovalSummary("terminal", "kubectl --context=prod-cluster get pods --all-namespaces --watch");
+    // "get" (plus its joining space) would push the rendered plain text past
+    // the 40-byte budget → dropped with an ellipsis.
+    expect(long).toBe("terminal · kubectl --context=prod-cluster …");
+    const plainBytes = Buffer.byteLength(long.split(" · ").join(" ").replace(/…/g, "").trim(), "utf8");
+    expect(plainBytes).toBeLessThanOrEqual(40);
+  });
+
+  it("keeps folded paths alongside the 40-byte plain cap and never folds URLs", () => {
+    const withPath = buildToolApprovalSummary("terminal", "kubectl apply -f /very/long/path/deploy.yaml --dry-run=server --wait=true --timeout=300s");
+    expect(withPath).toContain("…/deploy.yaml");
+    expect(withPath).not.toContain("--wait=true");
+    // A URL is non-path text: it counts toward the 40-byte budget like any
+    // other plain token, so a long URL caps like one.
+    const url = buildToolApprovalSummary("terminal", "curl https://example.com/data.json");
+    expect(url).toBe("terminal · curl …");
+  });
+});
+
 describe("awaitBoardToolApproval", () => {
   describe.skipIf(!toolApprovalSupport.supported)("with embedded postgres", () => {
     let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
@@ -1060,7 +1091,7 @@ describe("awaitBoardToolApproval", () => {
       await new Promise((resolve) => setTimeout(resolve, 2_600));
       const [row] = await db.select().from(approvals);
       expect(row.payload).toMatchObject({ approvalNo: "APR-1_1" });
-      expect(String((row.payload as Record<string, unknown>).summary).length).toBeLessThanOrEqual(30);
+      expect(String((row.payload as Record<string, unknown>).summary).length).toBeLessThanOrEqual(40);
 
       // A second run hits the same gate: same card, same number, refreshed request.
       const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
@@ -1175,6 +1206,15 @@ describe("awaitBoardToolApproval", () => {
           issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
         }, { toolName: "Approve edit: src/a.ts", command: null, requestId: "acpx:edit-approval-2", choices: ["allow_once", "allow_always", "cancel"] });
         expect(repeat).toEqual({ choice: "allow_always" });
+        await expect(db.select().from(approvals)).resolves.toHaveLength(1);
+
+        // Design rev.3: the grant also answers on allow_once-only providers
+        // (the real ACPX lane offers no allow_always kind).
+        const repeatOnceLane = await awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        }, { toolName: "Approve edit: src/a.ts", command: null, requestId: "acpx:edit-approval-3", choices: ["allow_once", "reject_once", "cancel"] });
+        expect(repeatOnceLane).toEqual({ choice: "allow_once" });
         await expect(db.select().from(approvals)).resolves.toHaveLength(1);
 
         // rm and its friends stay with a person.
