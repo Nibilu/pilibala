@@ -2171,7 +2171,8 @@ describe.skipIf(!support.supported && !process.env.PILIBALA_TEST_DATABASE_URL)("
         status: "cancelled",
         payload: { status: "cancelled", error: "Gateway shutdown interrupted the run." },
       },
-      outputChunks: [],
+      // Fork output contract: the gateway engine folds chunks into segments.
+      outputSegments: [],
       sessionKey: "session-shutdown",
       strategy: "issue",
     });
@@ -2204,7 +2205,8 @@ describe.skipIf(!support.supported && !process.env.PILIBALA_TEST_DATABASE_URL)("
         status: "cancelled",
         payload: { status: "cancelled", error: "Stopped by operator." },
       },
-      outputChunks: [],
+      // Fork output contract: the gateway engine folds chunks into segments.
+      outputSegments: [],
       sessionKey: "session-cancel",
       strategy: "issue",
     });

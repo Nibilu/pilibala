@@ -1067,7 +1067,10 @@ describe("PilibalaRunnerToolAuthority", () => {
     const execute = vi.fn().mockResolvedValue({ content: "synthetic memory" });
     const authority = new PilibalaRunnerToolAuthority(db, {
       companyId, agentId, issueId, runId,
-      assignedMcpTools: { definitions: () => [tool], has: (name) => name === tool.name, execute },
+      assignedMcpTools: {
+        definitions: () => [tool], has: (name) => name === tool.name, execute,
+        close: () => undefined,
+      },
     });
     expect(authority.definitions()).toContainEqual(tool);
     const call = { tool: tool.name, callId: "assigned-mcp", arguments: { query: "compass" } };

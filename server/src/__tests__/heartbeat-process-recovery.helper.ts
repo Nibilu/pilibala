@@ -7391,7 +7391,7 @@ describeEmbeddedPostgres(`heartbeat orphaned process recovery (part ${part}/4)`,
       path.join("isolated-workspaces", companyId, issueId),
     );
 
-    const run = await db
+    const failedRun = await db
       .select()
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.id, runId))

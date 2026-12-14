@@ -6,6 +6,7 @@ import {
   createAiConnectionSchema,
   isAiConnectionCompatible,
   isAiRoutingCompatible,
+  type AiProviderRouting,
 } from "@pilibalaai/shared";
 import { managedProviderRouting } from "../services/ai-provider-routing.js";
 
@@ -230,10 +231,13 @@ describe("provider routing", () => {
 });
 
 describe("managedProviderRouting credentialEnvKey (AMB-372)", () => {
-  const localRouting = {
+  // Annotated (not `as const`): the spread call sites need a mutable models
+  // array to satisfy managedProviderRouting's AiProviderRouting parameter,
+  // and the annotation keeps kind/auth/protocol narrowed.
+  const localRouting: AiProviderRouting = {
     kind: "local", protocol: "chat", auth: "bearer", baseUrl: "http://127.0.0.1:3002/v1",
     models: [{ id: "glm-5.3" }],
-  } as const;
+  };
 
   it("names the projected credential env var per harness", () => {
     expect(
@@ -252,7 +256,9 @@ describe("managedProviderRouting credentialEnvKey (AMB-372)", () => {
       managedProviderRouting({ ...localRouting }, "opencode_local", "fixture-key", "glm-5.3").credentialEnvKey,
     ).toBe("PILIBALA_AI_PROVIDER_KEY");
     expect(
-      managedProviderRouting({ kind: "openrouter", auth: "bearer" }, "pi_local", "fixture-key", "m").credentialEnvKey,
+      managedProviderRouting(
+        { kind: "openrouter", protocol: "chat", auth: "bearer", models: [] }, "pi_local", "fixture-key", "m",
+      ).credentialEnvKey,
     ).toBe("OPENROUTER_API_KEY");
     const hermes = managedProviderRouting(
       { kind: "gateway", protocol: "chat", auth: "bearer", models: [], baseUrl: "https://gw.example/v1" },

@@ -2321,7 +2321,8 @@ describeEmbeddedPostgres("heartbeat bounded retry scheduling", () => {
           retry_not_before: "2026-04-22T16:00:00.000Z",
         },
       },
-      outputChunks: [],
+      // Fork output contract: the gateway engine folds chunks into segments.
+      outputSegments: [],
       sessionKey: "session-429",
       strategy: "issue",
     });

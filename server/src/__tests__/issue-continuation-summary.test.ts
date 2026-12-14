@@ -171,6 +171,8 @@ describe("issue continuation summaries", () => {
     expect(body).toContain("`b3b3b3b3` → `failed` (adapter_failed)");
     expect(body).toContain("`a2a2a2a2` → `failed` (acpx_session_config_failed)");
     expect(body).toContain("Classified failure: `runtime.adapter_boot_failure` (retry policy: never; ladder: L2)");
+  });
+
   it("keeps SQL statement text saved by older runs out of the summary", () => {
     const body = buildContinuationSummaryMarkdown({
       issue: { id: "issue-1", identifier: "PAP-1579", title: "Add continuation summaries", description: null,

@@ -195,19 +195,15 @@ const retryWaitMessages: Record<string, string> = {
   execution_active: "Retry is waiting for the current run to finish. Your message is saved.",
   decision_pending: "Retry is waiting for a pending approval or question to be resolved. Your message is saved.",
   "budget.blocked": "Retry is waiting for the budget to allow new work. Check Costs for unrecorded or unpriced usage.",
-  finalizing_saved_result: "Pilibala is finishing the saved result before Retry can continue.",
-  // Another click cannot release a copyback owner that stopped without reporting.
-  // Retry starts a new recovery generation; the agent does not repeat its work.
-  saved_work_recovery_failed: "Saving the agent's files failed after automatic retries. Retry to try again; the agent will not repeat its work.",
-  workspace_owner_stop_required: "Retry is waiting until Pilibala confirms that the previous server stopped saving files. The agent's result and your Retry are saved.",
-  cleanup_quarantined: "Retry cannot continue this attempt. Send a new message after the previous execution has stopped.",
   // Admission records an unpriced-usage refusal as budget.blocked; the
   // projection shows it as the accounting matter it is.
   [UNPRICED_USAGE_WAIT]: "Retry is waiting because recorded usage has no price. Check Costs, or allow unpriced usage in the budget policy. Your message is saved.",
   finalizing_saved_result: "Pilibala is finishing the saved result before Retry can continue.",
   // Another click cannot release a copyback owner that stopped without reporting.
   // Retry starts a new recovery generation; the agent does not repeat its work.
-  saved_work_recovery_failed: "Saving the agent's files failed. Retry to try again; the agent will not repeat its work.",
+  // "after automatic retries" is the fork's wording: recovery retries the save
+  // on its own before giving up, so the first failure is not final.
+  saved_work_recovery_failed: "Saving the agent's files failed after automatic retries. Retry to try again; the agent will not repeat its work.",
   saved_work_recovery_refused: "Pilibala refused to recover the saved files because a safety check on them cannot pass. "
     + "Retry checks the saved files again. The agent's result is saved, and the agent will not repeat its work.",
   workspace_owner_stop_required: "Retry is waiting until Pilibala confirms that the previous server stopped saving files. The agent's result and your Retry are saved.",

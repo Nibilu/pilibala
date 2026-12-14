@@ -94,6 +94,9 @@ const support = await getEmbeddedPostgresTestSupport();
   });
 
   const wakeCalls: Array<{ agentId: string; input: Record<string, unknown> }> = [];
+  // The stub records the wake request and returns a minimal run receipt; the
+  // structural cast at the deliverReconciledExecutions call sites mirrors the
+  // wake-recording pattern used in completed-turn-cleanup-hold-settle.test.ts.
   const wakeStub = vi.fn(async (agentId: string, input: Record<string, unknown>) => {
     wakeCalls.push({ agentId, input });
     return { id: randomUUID() };
@@ -165,7 +168,7 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(recorded!.returnOwnerAgentId).toBe(newAgentId);
 
     await settleAsResolved(f);
-    await deliverReconciledExecutions(db, wakeStub);
+    await deliverReconciledExecutions(db, wakeStub as unknown as Parameters<typeof deliverReconciledExecutions>[1]);
     expect(wakeStub).toHaveBeenCalledTimes(1);
     expect(wakeCalls[0]!.agentId).toBe(newAgentId);
     expect(wakeCalls[0]!.input).toMatchObject({
@@ -228,7 +231,7 @@ const support = await getEmbeddedPostgresTestSupport();
     await settleAsResolved(f);
     await db.update(issues).set({ status }).where(eq(issues.id, f.issueId));
 
-    await deliverReconciledExecutions(db, wakeStub);
+    await deliverReconciledExecutions(db, wakeStub as unknown as Parameters<typeof deliverReconciledExecutions>[1]);
     expect(wakeStub).not.toHaveBeenCalled();
     const [invalidated] = await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.id, f.action.id));
     expect(invalidated!.evidence.continuationDelivery).toBe("invalidated");
@@ -245,7 +248,7 @@ const support = await getEmbeddedPostgresTestSupport();
       role: "engineer", status: "active", adapterType: "pilibala_runner" });
     await db.update(issues).set({ assigneeAgentId: thirdAgentId }).where(eq(issues.id, f.issueId));
 
-    await deliverReconciledExecutions(db, wakeStub);
+    await deliverReconciledExecutions(db, wakeStub as unknown as Parameters<typeof deliverReconciledExecutions>[1]);
     expect(wakeStub).not.toHaveBeenCalled();
     const [invalidated] = await db.select().from(issueRecoveryActions).where(eq(issueRecoveryActions.id, f.action.id));
     expect(invalidated!.evidence.continuationDelivery).toBe("invalidated");
@@ -277,7 +280,7 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(reconciled!.evidence.continuationDelivery).toBe("pending");
     expect(reconciled!.returnOwnerAgentId).toBe(newAgentId);
 
-    await deliverReconciledExecutions(db, wakeStub);
+    await deliverReconciledExecutions(db, wakeStub as unknown as Parameters<typeof deliverReconciledExecutions>[1]);
     expect(wakeCalls[0]?.agentId).toBe(newAgentId);
   });
 
@@ -332,7 +335,7 @@ const support = await getEmbeddedPostgresTestSupport();
     // Repair records evidence only: the recorded owner is untouched.
     expect(recorded!.returnOwnerAgentId).toBe(oldAgentId);
 
-    await deliverReconciledExecutions(db, wakeStub);
+    await deliverReconciledExecutions(db, wakeStub as unknown as Parameters<typeof deliverReconciledExecutions>[1]);
     expect(wakeStub).not.toHaveBeenCalled();
   });
 
@@ -354,7 +357,7 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(recorded!.evidence.continuationDelivery).toBe("pending");
     expect(recorded!.returnOwnerAgentId).toBe(newAgentId);
 
-    await deliverReconciledExecutions(db, wakeStub);
+    await deliverReconciledExecutions(db, wakeStub as unknown as Parameters<typeof deliverReconciledExecutions>[1]);
     expect(wakeCalls[0]?.agentId).toBe(newAgentId);
     expect(wakeCalls[0]?.input).toMatchObject({
       contextSnapshot: { recoveryActionId: f.action.id, forceFreshSession: true },
