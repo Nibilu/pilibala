@@ -53,6 +53,28 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
     expect((await ctx.db.select().from(issues).where(eq(issues.id, f.issueId)))[0]).toMatchObject({ status: "in_progress", executionRunId: run!.id, checkoutRunId: run!.id });
   });
 
+  it.each(["index", "rows", "compact"] as const)("shows a user-interrupted task as the projected status in every %s list row, matching the task detail (AMB-466)", async (view) => {
+    const f = await fixture();
+    await ctx.db.update(issues).set({ monitorNextCheckAt: null, executionPolicy: null }).where(eq(issues.id, f.issueId));
+    await ctx.db.insert(heartbeatRuns).values({
+      companyId: f.companyId, agentId: f.agentId, issueId: f.issueId, status: "cancelled",
+      errorCode: "operator_interrupted",
+      resultJson: { operatorInterrupted: true, interruptionSource: "issue_comment_interrupt", cancelledByActorType: "user", cancelledByUserId: f.actor.userId },
+    });
+    const app = routeApp(ctx.db, f.actor, issueRoutes);
+    // The task detail and the summaries projection own the interrupted state.
+    expect((await request(app).get(`/api/issues/${f.issueId}`).expect(200)).body).toMatchObject({ status: "in_progress", displayStatus: "todo" });
+    const summary = await request(app).get(`/api/companies/${f.companyId}/issues/summaries?ids=${f.issueId}`).expect(200);
+    expect(summary.body[0]).toMatchObject({ status: "in_progress", displayStatus: "todo" });
+    // Compact list rows must carry the same server projection as the detail
+    // view (BUG-07); raw in_progress here renders a live spinner for a task
+    // whose run the operator just stopped (AMB-424 regression).
+    const query = view === "compact" ? "" : `ids=${f.issueId}&`;
+    const list = await request(app).get(`/api/companies/${f.companyId}/issues?${query}view=${view}&limit=20`).expect(200);
+    const rows: Array<Record<string, unknown>> = Array.isArray(list.body) ? list.body : list.body.items;
+    expect(rows.find(row => row.id === f.issueId)).toMatchObject({ status: "in_progress", displayStatus: "todo" });
+  });
+
   it("shows a stopped task waiting for a human as In Review across API reads and search", async () => {
     const f = await fixture();
     await ctx.db.update(issues).set({ monitorNextCheckAt: null, executionPolicy: null }).where(eq(issues.id, f.issueId));

@@ -8843,11 +8843,13 @@ export function issueRoutes(
 
     const overlappedDownstream: { promise: Promise<DownstreamEnrichment> | null } = { promise: null };
     // Probe one row past the page so a capped response can say more exist.
-    // Compact projections (`toCompactIssue`) never include `displayStatus`, so skip
-    // its correlated subqueries when rendering compact/index/rows views.
+    // Compact/index/rows rows go through `toCompactIssue`, which must carry the
+    // server display-status projection (AMB-424/BUG-07): never set
+    // `omitDisplayStatus` here, or rows fall back to raw `issues.status` and
+    // list rows render "In Progress" while the task view renders the projected
+    // status — e.g. "Todo" right after an operator interrupt (AMB-466).
     const baseListOptions: IssueListOptions = {
       ...options.listOptions,
-      ...(compactView ? { omitDisplayStatus: true } : {}),
       ...(options.listOptions?.timePhase ? {} : timing ? { timePhase: timing.listPhases } : {}),
       // When company scope is already enforced in SQL (`readCondition`), overlap
       // independent Wave 4 reads (interruptions/handoff/recovery/channels) with
