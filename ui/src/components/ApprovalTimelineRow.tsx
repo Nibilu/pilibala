@@ -64,7 +64,10 @@ export function ApprovalTimelineRow({
   const summary = approvalSummaryLine(payload);
   const fallbackLabel = approvalLabel(approval.type, payload);
   const pending = approval.status === "pending" || approval.status === "revision_requested";
+  // The number renders as its own mono prefix span — the headline body must
+  // not repeat it.
   const headline = [number, summary ?? fallbackLabel].filter(Boolean).join(" · ");
+  const bodyLine = summary ?? fallbackLabel;
 
   const card = (
     <ApprovalCard
@@ -94,7 +97,7 @@ export function ApprovalTimelineRow({
           {number ? (
             <span className="mr-1.5 font-mono text-xs text-muted-foreground">{number}</span>
           ) : null}
-          <span className={cn(pending ? "text-foreground" : "text-muted-foreground")}>{headline}</span>
+          <span className={cn(pending ? "text-foreground" : "text-muted-foreground")}>{bodyLine}</span>
         </span>
         <span className="hidden shrink-0 text-xs capitalize text-muted-foreground sm:inline">
           {approval.status.replace(/_/g, " ")}
