@@ -13,16 +13,39 @@ import { DELIVERY_QUEUES, notifyDeliveryWork } from "../delivery-work-notificati
 import { assertActorCanReadCase, assertCaseTrustedForExecution } from "../case-access.js";
 import { assertCaseHandoffSourceAuthority, lockCaseHandoffAuthorityRun } from "../case-handoff-authority.js";
 import type { AuthorizationActor } from "../authorization.js";
-import { appendHeartbeatRunEvent } from "../heartbeat-run-events.js";
+import { appendHeartbeatRunEvent, type AppendHeartbeatRunEventInput } from "../heartbeat-run-events.js";
 import { cleanupHeartbeatRunScratch, isRunScratchDirName, type HeartbeatRunScratch } from "../run-scratch.js";
 
 const LEGACY_HANDOFF_CLEANUP_VERIFIED = "legacy.case_handoff_cleanup_verified";
 const LEGACY_HANDOFF_CLEANUP_SCHEMA = "pilibala.legacy-case-handoff-cleanup.v1";
-const LEGACY_HANDOFF_CLEANUP_INTENT = "legacy.case_handoff_cleanup_intent";
+export const LEGACY_HANDOFF_CLEANUP_INTENT = "legacy.case_handoff_cleanup_intent";
 
 function localProcessAbsent(pid: number) {
   try { process.kill(pid, 0); return false; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/**
+ * The wake-free cleanup-intent event for a run whose owned local cleanup is
+ * recorded before legacy provider dispatch, or null when the run no longer
+ * qualifies. `processIdentity` carries the identity this transaction writes
+ * (the combined spawn writer) or the row's current identity (standalone).
+ */
+export function legacyCaseHandoffCleanupIntentEvent(run: typeof heartbeatRuns.$inferSelect, input: {
+  issueId: string; controllerBootId: string; scratch: HeartbeatRunScratch | null;
+  processIdentity: { pid: number | null; processGroupId: number | null; processStartedAt: Date | null };
+}): AppendHeartbeatRunEventInput | null {
+  if (run.runtimeMode !== "legacy" || run.status !== "running" || run.controllerBootId !== input.controllerBootId) return null;
+  if (input.scratch && (input.scratch.metadata.companyId !== run.companyId || input.scratch.metadata.agentId !== run.agentId ||
+    input.scratch.metadata.runId !== run.id || input.scratch.metadata.issueId !== input.issueId)) return null;
+  return { companyId: run.companyId, agentId: run.agentId, runId: run.id,
+    eventType: LEGACY_HANDOFF_CLEANUP_INTENT, stream: "system", level: "info",
+    message: "Recorded owned local cleanup before legacy provider dispatch.", payload: {
+      schema: "pilibala.legacy-case-handoff-cleanup-intent.v1", issueId: input.issueId, host: hostname(),
+      controllerBootId: run.controllerBootId, runStartedAt: run.startedAt?.toISOString() ?? null, scratch: input.scratch,
+      processPid: input.processIdentity.pid, processGroupId: input.processIdentity.processGroupId,
+      processStartedAt: input.processIdentity.processStartedAt?.toISOString() ?? null,
+    } };
 }
 
 /** Host-owned cleanup intent precedes provider dispatch; it claims no stop. */
@@ -32,16 +55,11 @@ export async function recordLegacyCaseHandoffCleanupIntent(db: Db, input: {
   await db.transaction(async transaction => {
     const tx = transaction as unknown as Db;
     const [run] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, input.runId)).for("update");
-    if (!run || run.runtimeMode !== "legacy" || run.status !== "running" || run.controllerBootId !== input.controllerBootId) return;
-    if (input.scratch && (input.scratch.metadata.companyId !== run.companyId || input.scratch.metadata.agentId !== run.agentId ||
-      input.scratch.metadata.runId !== run.id || input.scratch.metadata.issueId !== input.issueId)) return;
-    await appendHeartbeatRunEvent(tx, { companyId: run.companyId, agentId: run.agentId, runId: run.id,
-      eventType: LEGACY_HANDOFF_CLEANUP_INTENT, stream: "system", level: "info",
-      message: "Recorded owned local cleanup before legacy provider dispatch.", payload: {
-        schema: "pilibala.legacy-case-handoff-cleanup-intent.v1", issueId: input.issueId, host: hostname(),
-        controllerBootId: run.controllerBootId, runStartedAt: run.startedAt?.toISOString() ?? null, scratch: input.scratch,
-        processPid: run.processPid, processGroupId: run.processGroupId, processStartedAt: run.processStartedAt?.toISOString() ?? null,
-      } });
+    if (!run) return;
+    const event = legacyCaseHandoffCleanupIntentEvent(run, { ...input,
+      processIdentity: { pid: run.processPid, processGroupId: run.processGroupId, processStartedAt: run.processStartedAt } });
+    if (!event) return;
+    await appendHeartbeatRunEvent(tx, event);
   });
 }
 
