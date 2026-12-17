@@ -109,6 +109,7 @@ const testState = vi.hoisted(() => ({
   liveRuns: [] as Array<Record<string, unknown>>,
   cancelledRunIds: [] as string[],
   postCommentDelay: null as (() => Promise<void>) | null,
+  handoffs: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../context/SidebarContext", () => ({
@@ -287,7 +288,10 @@ function installMockFetch() {
     if (pathname === `/api/companies/${COMPANY_ID}/access/user-directory`) {
       return json({ users: [{ principalId: "user-1", status: "active", user: { name: "Riley Board" } }] });
     }
-    if (/^\/api\/issues\/[^/]+\/(chat-handoffs|decision-receipts)$/.test(pathname)) {
+    if (/^\/api\/issues\/[^/]+\/chat-handoffs$/.test(pathname)) {
+      return json({ items: testState.handoffs, nextCursor: null });
+    }
+    if (/^\/api\/issues\/[^/]+\/decision-receipts$/.test(pathname)) {
       return json({ items: [], nextCursor: null });
     }
     if (/^\/api\/issues\/[^/]+$/.test(pathname)) {
@@ -460,7 +464,7 @@ describe("AgentChat desktop side panel toggle", () => {
     await clickToggle();
     expect(container.querySelector("aside")?.getAttribute("aria-hidden")).not.toBe("true");
     expect(container.querySelector('section[aria-label="Tasks from this conversation"]')).not.toBeNull();
-    expect(panelText()).toContain("Tasks created from this conversation will appear here.");
+    expect(panelText()).toContain("Tasks created from this conversation or its IM channels will appear here.");
   });
 
   it("opens an unsaved coordinator chat's drawer on its empty task list", async () => {
@@ -468,7 +472,48 @@ describe("AgentChat desktop side panel toggle", () => {
     await renderChat(null);
     await clickToggle();
     expect(container.querySelector("aside")?.getAttribute("aria-hidden")).not.toBe("true");
-    expect(panelText()).toContain("Tasks created from this conversation will appear here.");
+    expect(panelText()).toContain("Tasks created from this conversation or its IM channels will appear here.");
+  });
+
+  it("marks IM channel tasks with their channel badge in the conversation task list", async () => {
+    testState.coordinator = true;
+    testState.issue = CHAT_ISSUE;
+    testState.handoffs = [
+      {
+        id: "handoff-channel",
+        issueId: "44444444-4444-4444-8444-444444444444",
+        identifier: "PAP-7001",
+        title: "Slack-originated task",
+        status: "todo",
+        createdAt: "2026-12-17T09:00:00Z",
+        originKind: "chat_channel",
+        sourceChatProvider: "slack",
+        sourceRunId: null,
+        suggestionInteractionId: null,
+      },
+      {
+        id: "handoff-manual",
+        issueId: "55555555-5555-5555-8555-555555555555",
+        identifier: "PAP-7002",
+        title: "Manually created task",
+        status: "in_progress",
+        createdAt: "2026-12-17T08:00:00Z",
+        originKind: "manual",
+        sourceChatProvider: null,
+        sourceRunId: null,
+        suggestionInteractionId: null,
+      },
+    ];
+    await renderChat(CHAT_ISSUE);
+    await clickToggle();
+    const panel = container.querySelector('section[aria-label="Tasks from this conversation"]');
+    expect(panel).not.toBeNull();
+    // The header count covers the union of handoff and channel tasks.
+    expect(panel!.querySelector("h2")?.textContent).toContain("2");
+    expect(panel!.textContent).toContain("Slack-originated task");
+    // The channel task carries its provider badge; the manual task carries none.
+    expect(panel!.textContent).toContain("Slack");
+    expect(panel!.textContent).not.toContain("Chat channel");
   });
 
   it("lets the user stop a just-sent chat message before liveRuns arrives while typing a follow-up draft", async () => {

@@ -1,6 +1,7 @@
 import { Star, SquarePen } from "lucide-react";
 import { SidebarNavItem } from "@/components/SidebarNavItem";
 import { AgentIcon } from "@/components/AgentIconPicker";
+import { AgentChatChannelsGroup } from "./AgentChatChannelsGroup";
 import { Button } from "@/components/ui/button";
 import type { Agent } from "@pilibalaai/shared";
 import { agentRouteRef, cn } from "@/lib/utils";
@@ -12,6 +13,7 @@ export function AgentChatSidebar({
   onToggleStar,
   onOpenChat,
   agents,
+  companyId = null,
   href = (id: string) =>
     `/chats/${encodeURIComponent(agentRouteRef(agents.find((agent) => agent.id === id)!))}`,
 }: {
@@ -22,6 +24,8 @@ export function AgentChatSidebar({
   recentIds: string[];
   onToggleStar: (id: string) => void;
   onOpenChat: () => void;
+  /** When set, the sidebar renders the IM Channels group beneath the roster. */
+  companyId?: string | null;
 }) {
   const ordered = orderChatAgents(agents, starredIds, recentIds);
   const row = (agent: Agent) => {
@@ -59,22 +63,25 @@ export function AgentChatSidebar({
     );
   };
   return (
-    <section aria-label="Chats" className="group/chats flex flex-col gap-0.5">
-      <div className="relative flex min-h-9 items-center px-4 py-1.5">
-        <span className="font-mono text-(length:--text-nano) font-medium uppercase tracking-widest text-muted-foreground/60">Chats</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Chat with an agent"
-          title="Chat with an agent"
-          onClick={onOpenChat}
-          className="absolute right-2 top-(--pct-50) -translate-y-(--pct-50) text-muted-foreground opacity-0 group-hover/chats:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-        >
-          <SquarePen aria-hidden="true" className="size-3.5" />
-        </Button>
-      </div>
-      {ordered.map(row)}
-    </section>
+    <>
+      <section aria-label="Chats" className="group/chats flex flex-col gap-0.5">
+        <div className="relative flex min-h-9 items-center px-4 py-1.5">
+          <span className="font-mono text-(length:--text-nano) font-medium uppercase tracking-widest text-muted-foreground/60">Chats</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Chat with an agent"
+            title="Chat with an agent"
+            onClick={onOpenChat}
+            className="absolute right-2 top-(--pct-50) -translate-y-(--pct-50) text-muted-foreground opacity-0 group-hover/chats:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+          >
+            <SquarePen aria-hidden="true" className="size-3.5" />
+          </Button>
+        </div>
+        {ordered.map(row)}
+      </section>
+      <AgentChatChannelsGroup companyId={companyId} />
+    </>
   );
 }

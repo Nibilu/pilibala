@@ -6,6 +6,7 @@ import { artifactsApi } from "@/api/artifacts";
 import { issuesApi } from "@/api/issues";
 import { IssueFiltersPopover } from "@/components/IssueFiltersPopover";
 import { StatusIcon } from "@/components/StatusIcon";
+import { ChannelBadge } from "@/components/chat/ChannelBadge";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -98,6 +99,7 @@ export function AgentTaskCard({ task }: { task: Issue }) {
         </span>
       </div>
       <div className="flex items-center gap-1.5 pl-6 text-xs text-muted-foreground">
+        {task.originKind === "chat_channel" ? <ChannelBadge provider={null} /> : null}
         <span className="font-mono">{task.identifier ?? task.id.slice(0, 8)}</span>
         <span aria-hidden>·</span>
         <time dateTime={new Date(task.updatedAt).toISOString()} title={new Date(task.updatedAt).toLocaleString()}>
@@ -354,7 +356,7 @@ export function AgentChatDraftTasksPanel({
     <div className="flex flex-col gap-3">
       <h2 className="text-sm font-medium">Tasks</h2>
       {conversationScoped ? (
-        <PanelMessage>Tasks created from this conversation will appear here.</PanelMessage>
+        <PanelMessage>Tasks created from this conversation or its IM channels will appear here.</PanelMessage>
       ) : (
         <AgentTasksPanel companyId={companyId} agentId={agentId} />
       )}

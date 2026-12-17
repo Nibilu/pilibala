@@ -58,6 +58,7 @@ function CompanyAgentChats({ companyId, userId }: { companyId: string | null; us
         agents={agents}
         onOpenChat={() => setPickerOpen(true)}
         activeId={active?.id ?? ""}
+        companyId={companyId}
         starredIds={stars}
         recentIds={recentIds}
         onToggleStar={(id) => {
