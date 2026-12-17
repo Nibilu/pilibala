@@ -1,6 +1,6 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { chatCompletionDeliveries, chatTaskHandoffs, issueComments, issues, issueThreadInteractions, type Db } from "@pilibalaai/db";
-import type { AttentionItem, ConversationTaskHandoff, ConversationTaskHandoffPage, DecisionHistoryPage, DecisionHistoryQuery } from "@pilibalaai/shared";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { chatCompletionDeliveries, chatConversations, chatEndpoints, chatTaskHandoffs, issueComments, issues, issueThreadInteractions, type Db } from "@pilibalaai/db";
+import type { AttentionItem, ChatProvider, ConversationTaskHandoff, ConversationTaskHandoffPage, DecisionHistoryPage, DecisionHistoryQuery } from "@pilibalaai/shared";
 import { issueReadSqlCondition, type AuthorizationActor } from "./authorization.js";
 import { attentionService } from "./attention.js";
 import { decisionHistoryService, pageDecisionHistory } from "./decision-history.js";
@@ -54,7 +54,11 @@ export function conversationDecisionReceiptsService(db: Db) {
       )),
       db.select({ id: issues.id }).from(issues).where(and(
         eq(issues.companyId, companyId), isNull(issues.conversationAgentId),
-        eq(issues.createdByUserId, options.userId), eq(issues.assigneeAgentId, conversation.conversationAgentId!), readable,
+        // Created by the conversation's owner OR held on their behalf (an IM
+        // channel task whose unlinked sender falls back to the endpoint's
+        // sponsor user), so sponsor-held channel tasks surface here too.
+        or(eq(issues.createdByUserId, options.userId), eq(issues.responsibleUserId, options.userId)),
+        eq(issues.assigneeAgentId, conversation.conversationAgentId!), readable,
         // An older or different chat handoff must not re-enter through the
         // direct-task branch and bypass its original session/audience scope.
         sql`not exists (select 1 from ${chatTaskHandoffs} where ${chatTaskHandoffs.taskId} = ${issues.id})`,
@@ -90,30 +94,72 @@ export function conversationDecisionReceiptsService(db: Db) {
         } catch { throw badRequest("Invalid chat handoff cursor"); }
       }
       const readable = await issueReadSqlCondition(db, options.actor);
-      const rows = await db.select({ issueId: issues.id, identifier: issues.identifier, title: issues.title,
-        status: issues.status, createdAt: chatTaskHandoffs.createdAt, sourceRunId: issues.originRunId,
-        createdAtCursor: sql<string>`${chatTaskHandoffs.createdAt}::text`,
-        suggestionInteractionId: sql<string | null>`(select ${issueThreadInteractions.id} from ${issueThreadInteractions}
-          where ${issueThreadInteractions.companyId} = ${companyId} and ${issueThreadInteractions.issueId} = ${conversationId}
-          and ${issueThreadInteractions.kind} = 'suggest_tasks' and ${issueThreadInteractions.status} = 'accepted'
-          and ${issueThreadInteractions.result}->'createdTasks' @> jsonb_build_array(jsonb_build_object('issueId', ${issues.id}::text))
-          order by ${issueThreadInteractions.resolvedAt} desc limit 1)`,
-        // The latest completion of this task, and only once it was delivered.
-        completionReportCommentId: sql<string | null>`(select case when ${chatCompletionDeliveries.status} = 'delivered'
-          then ${chatCompletionDeliveries.responseCommentId} end from ${chatCompletionDeliveries}
-          where ${chatCompletionDeliveries.companyId} = ${companyId} and ${chatCompletionDeliveries.taskId} = ${issues.id}
-          order by ${chatCompletionDeliveries.statusVersion} desc limit 1)`,
-      }).from(chatTaskHandoffs).innerJoin(issues, and(eq(issues.id, chatTaskHandoffs.taskId), eq(issues.companyId, companyId)))
-        .where(and(eq(chatTaskHandoffs.companyId, companyId), eq(chatTaskHandoffs.conversationId, conversationId),
-          eq(chatTaskHandoffs.agentId, conversation.conversationAgentId!),
-          eq(chatTaskHandoffs.sessionGeneration, conversation.conversationSessionGeneration), readable,
-          cursor ? sql`(${chatTaskHandoffs.createdAt}, ${issues.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : undefined))
-        .orderBy(desc(chatTaskHandoffs.createdAt), desc(issues.id)).limit(limit + 1);
-      const page = rows.slice(0, limit);
+      // These subqueries live in the select list, where drizzle renders
+      // sql-template columns bare. Both joined provenance tables carry id and
+      // company_id, and a bare outer issues."id" would resolve to the
+      // subquery's own row instead of the listed task — so every reference is
+      // table-qualified explicitly.
+      // Display-only channel provenance: the task's own bound conversation
+      // (chatConversations → chatEndpoints) names the provider for the badge.
+      // Handoff tasks created from a standing chat have no such row.
+      const sourceChatProvider = sql<ChatProvider | null>`(select ${chatEndpoints}.${sql.identifier("provider")} from ${chatConversations}
+        inner join ${chatEndpoints} on ${chatEndpoints}.${sql.identifier("id")} = ${chatConversations}.${sql.identifier("endpoint_id")}
+          and ${chatEndpoints}.${sql.identifier("company_id")} = ${chatConversations}.${sql.identifier("company_id")}
+        where ${chatConversations}.${sql.identifier("company_id")} = ${companyId} and ${chatConversations}.${sql.identifier("issue_id")} = ${issues}.${sql.identifier("id")}
+        limit 1)`;
+      const suggestionInteractionId = sql<string | null>`(select ${issueThreadInteractions}.${sql.identifier("id")} from ${issueThreadInteractions}
+        where ${issueThreadInteractions}.${sql.identifier("company_id")} = ${companyId} and ${issueThreadInteractions}.${sql.identifier("issue_id")} = ${conversationId}
+        and ${issueThreadInteractions}.${sql.identifier("kind")} = 'suggest_tasks' and ${issueThreadInteractions}.${sql.identifier("status")} = 'accepted'
+        and ${issueThreadInteractions}.${sql.identifier("result")}->'createdTasks' @> jsonb_build_array(jsonb_build_object('issueId', ${issues}.${sql.identifier("id")}::text))
+        order by ${issueThreadInteractions}.${sql.identifier("resolved_at")} desc limit 1)`;
+      // The latest completion of this task, and only once it was delivered.
+      const completionReportCommentId = sql<string | null>`(select case when ${chatCompletionDeliveries}.${sql.identifier("status")} = 'delivered'
+        then ${chatCompletionDeliveries}.${sql.identifier("response_comment_id")} end from ${chatCompletionDeliveries}
+        where ${chatCompletionDeliveries}.${sql.identifier("company_id")} = ${companyId} and ${chatCompletionDeliveries}.${sql.identifier("task_id")} = ${issues}.${sql.identifier("id")}
+        order by ${chatCompletionDeliveries}.${sql.identifier("status_version")} desc limit 1)`;
+      const [handoffRows, directRows] = await Promise.all([
+        db.select({ issueId: issues.id, identifier: issues.identifier, title: issues.title,
+          status: issues.status, originKind: issues.originKind, sourceChatProvider,
+          createdAt: chatTaskHandoffs.createdAt, sourceRunId: issues.originRunId,
+          createdAtCursor: sql<string>`${chatTaskHandoffs.createdAt}::text`,
+          suggestionInteractionId, completionReportCommentId,
+        }).from(chatTaskHandoffs).innerJoin(issues, and(eq(issues.id, chatTaskHandoffs.taskId), eq(issues.companyId, companyId)))
+          .where(and(eq(chatTaskHandoffs.companyId, companyId), eq(chatTaskHandoffs.conversationId, conversationId),
+            eq(chatTaskHandoffs.agentId, conversation.conversationAgentId!),
+            eq(chatTaskHandoffs.sessionGeneration, conversation.conversationSessionGeneration), readable,
+            cursor ? sql`(${chatTaskHandoffs.createdAt}, ${issues.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : undefined))
+          .orderBy(desc(chatTaskHandoffs.createdAt), desc(issues.id)).limit(limit + 1),
+        // Direct tasks: created by the owner OR held on their behalf (an IM
+        // channel task whose unlinked sender falls back to the endpoint's
+        // sponsor user), assigned to the conversation's agent, and never
+        // handed off. Channel conversations belong to no web session
+        // generation, so /new must not flush them out of this list.
+        db.select({ issueId: issues.id, identifier: issues.identifier, title: issues.title,
+          status: issues.status, originKind: issues.originKind, sourceChatProvider,
+          createdAt: issues.createdAt, sourceRunId: issues.originRunId,
+          createdAtCursor: sql<string>`${issues.createdAt}::text`,
+          suggestionInteractionId, completionReportCommentId,
+        }).from(issues).where(and(
+          eq(issues.companyId, companyId), isNull(issues.conversationAgentId),
+          or(eq(issues.createdByUserId, options.userId), eq(issues.responsibleUserId, options.userId)),
+          eq(issues.assigneeAgentId, conversation.conversationAgentId!), readable,
+          sql`not exists (select 1 from ${chatTaskHandoffs} where ${chatTaskHandoffs.taskId} = ${issues.id})`,
+          cursor ? sql`(${issues.createdAt}, ${issues.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : undefined,
+        )).orderBy(desc(issues.createdAt), desc(issues.id)).limit(limit + 1),
+      ]);
+      // The timestamptz text keeps microsecond precision, so ordering rows by
+      // it matches the SQL cursors exactly (Date only keeps milliseconds).
+      const merged = [...handoffRows, ...directRows].sort((a, b) =>
+        a.createdAtCursor < b.createdAtCursor ? 1 : a.createdAtCursor > b.createdAtCursor ? -1
+          : a.issueId < b.issueId ? 1 : a.issueId > b.issueId ? -1 : 0);
+      const page = merged.slice(0, limit);
       const last = page.at(-1);
       return {
-        items: page.map(({ createdAtCursor: _cursor, ...row }) => ({ ...row, id: `chat_handoff:${row.issueId}`, status: row.status as ConversationTaskHandoff["status"], createdAt: row.createdAt.toISOString() })),
-        nextCursor: rows.length > limit && last
+        items: page.map(({ createdAtCursor: _cursor, ...row }) => ({ ...row,
+          id: `chat_handoff:${row.issueId}`, status: row.status as ConversationTaskHandoff["status"],
+          originKind: row.originKind as ConversationTaskHandoff["originKind"],
+          createdAt: row.createdAt.toISOString() })),
+        nextCursor: merged.length > limit && last
           ? Buffer.from(JSON.stringify({ at: last.createdAtCursor, id: last.issueId })).toString("base64url") : null,
       };
     },

@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, approvals, budgetIncidents, budgetPolicies, companies, createDb, decisions, decisionTargetIssues, heartbeatRuns, issueApprovals, issueRecoveryActions, issueRelations, issues, issueThreadInteractions, projects } from "@pilibalaai/db";
+import { activityLog, agents, approvals, budgetIncidents, budgetPolicies, chatCompletionDeliveries, chatConversations, chatEndpoints, chatTaskHandoffs, companies, createDb, decisions, decisionTargetIssues, heartbeatRuns, issueApprovals, issueComments, issueRecoveryActions, issueRelations, issues, issueThreadInteractions, projects, toolApplications, toolConnections } from "@pilibalaai/db";
 import { attentionRoutes } from "../routes/attention.js";
 import { errorHandler } from "../middleware/index.js";
 import { approvalHistoryAction, decisionHistoryAction, decisionHistoryService, decodeDecisionHistoryCursor, decisionHistoryHref, decisionHistoryTarget, interactionHistoryAction, itemVerdictsHistoryLabel } from "../services/decision-history.js";
@@ -431,6 +431,181 @@ const support = externalUrl ? { supported: true } : await getEmbeddedPostgresTes
       title: "Valid question",
     });
     expect(items.find((item) => item.subject.id === legacyId)?.interaction).toBeUndefined();
+  });
+
+  // AMB-485: the chat third-screen created-tasks entry lists the current
+  // session's handoffs unioned with the owner's direct tasks assigned to the
+  // conversation's agent — including IM channel tasks, which no /new flushes.
+  const boardActorFor = (userId: string) => ({ type: "board" as const, userId, source: "cloud_tenant" as const, isInstanceAdmin: false });
+
+  it("lists handoff tasks together with the owner's direct tasks, newest first (AMB-485 R1)", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), conversationId = randomUUID();
+    const directId = randomUUID(), handoffId = randomUUID();
+    const owner = "union-owner";
+    await db.insert(companies).values({ id: companyId, name: "Tasks union", issuePrefix: "TSU" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Union Agent", role: "engineer", adapterType: "codex_local" });
+    const base = Date.parse("2026-12-17T10:00:00.000Z");
+    const at = (minute: number) => new Date(base + minute * 60_000);
+    await db.insert(issues).values([
+      { id: conversationId, companyId, identifier: "TSU-1", title: "Chat with Union Agent",
+        assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: owner,
+        conversationState: "waiting", createdByUserId: owner },
+      { id: directId, companyId, identifier: "TSU-2", title: "Direct follow-up",
+        assigneeAgentId: agentId, createdByUserId: owner, createdAt: at(1) },
+      { id: handoffId, companyId, identifier: "TSU-3", title: "Suggested task",
+        assigneeAgentId: agentId, createdByUserId: owner, createdAt: at(3) },
+    ]);
+    await db.insert(chatTaskHandoffs).values({
+      taskId: handoffId, companyId, conversationId, agentId, sessionGeneration: 0, createdAt: at(3),
+    });
+    // Provenance subqueries correlate to the listed task: the accepted
+    // suggestion names the handoff task, and its delivered completion points
+    // at a comment. Neither may leak onto the plain direct task.
+    const suggestionId = randomUUID(), reportCommentId = randomUUID();
+    await db.insert(issueThreadInteractions).values({
+      id: suggestionId, companyId, issueId: conversationId, kind: "suggest_tasks", status: "accepted",
+      resolvedAt: at(4), resolvedByUserId: owner,
+      payload: { version: 1, tasks: [] },
+      result: { version: 1, createdTasks: [{ clientKey: "suggested-1", issueId: handoffId, title: "Suggested task" }] },
+    });
+    await db.insert(issueComments).values({ id: reportCommentId, companyId, issueId: handoffId, body: "Completion report" });
+    await db.insert(chatCompletionDeliveries).values({
+      taskId: handoffId, companyId, statusVersion: 1, status: "delivered", responseCommentId: reportCommentId,
+    });
+    const page = await conversationDecisionReceiptsService(db).listCreatedTasks(companyId, conversationId, {
+      actor: boardActorFor(owner), userId: owner,
+    });
+    expect(page.items.map((item) => item.issueId)).toEqual([handoffId, directId]);
+    expect(page.items.map((item) => item.id)).toEqual([`chat_handoff:${handoffId}`, `chat_handoff:${directId}`]);
+    const byIssueId = new Map(page.items.map((item) => [item.issueId, item]));
+    expect(byIssueId.get(handoffId)).toMatchObject({ suggestionInteractionId: suggestionId, completionReportCommentId: reportCommentId });
+    expect(byIssueId.get(directId)).toMatchObject({ suggestionInteractionId: null, completionReportCommentId: null });
+  });
+
+  it("keeps direct channel tasks listed after a /new generation bump retires older handoffs (AMB-485 R1)", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), conversationId = randomUUID();
+    const channelId = randomUUID(), retiredId = randomUUID(), currentId = randomUUID();
+    const owner = "generation-owner";
+    await db.insert(companies).values({ id: companyId, name: "Channel generations", issuePrefix: "GEN" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Gen Agent", role: "engineer", adapterType: "codex_local" });
+    const base = Date.parse("2026-12-17T11:00:00.000Z");
+    const at = (minute: number) => new Date(base + minute * 60_000);
+    // The conversation sits at generation 2 after a /new reset.
+    await db.insert(issues).values([
+      { id: conversationId, companyId, identifier: "GEN-1", title: "Chat with Gen Agent",
+        assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: owner,
+        conversationState: "waiting", conversationSessionGeneration: 2, createdByUserId: owner },
+      { id: channelId, companyId, identifier: "GEN-2", title: "Channel task",
+        assigneeAgentId: agentId, createdByUserId: owner, originKind: "chat_channel", createdAt: at(1) },
+      { id: retiredId, companyId, identifier: "GEN-3", title: "Retired handoff",
+        assigneeAgentId: agentId, createdByUserId: owner, createdAt: at(2) },
+      { id: currentId, companyId, identifier: "GEN-4", title: "Current handoff",
+        assigneeAgentId: agentId, createdByUserId: owner, createdAt: at(3) },
+    ]);
+    await db.insert(chatTaskHandoffs).values([
+      { taskId: retiredId, companyId, conversationId, agentId, sessionGeneration: 1, createdAt: at(2) },
+      { taskId: currentId, companyId, conversationId, agentId, sessionGeneration: 2, createdAt: at(3) },
+    ]);
+    const page = await conversationDecisionReceiptsService(db).listCreatedTasks(companyId, conversationId, {
+      actor: boardActorFor(owner), userId: owner,
+    });
+    // The channel task belongs to no web session generation, so /new cannot
+    // flush it; the retired generation's handoff leaves the list.
+    expect(page.items.map((item) => item.issueId)).toEqual([currentId, channelId]);
+  });
+
+  it("surfaces tasks held on the owner's behalf via responsibleUserId (AMB-485 R1)", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), conversationId = randomUUID();
+    const heldId = randomUUID(), foreignId = randomUUID();
+    const owner = "sponsor-owner";
+    await db.insert(companies).values({ id: companyId, name: "Sponsor held", issuePrefix: "SPN" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Sponsor Agent", role: "engineer", adapterType: "codex_local" });
+    const base = Date.parse("2026-12-17T12:00:00.000Z");
+    const at = (minute: number) => new Date(base + minute * 60_000);
+    await db.insert(issues).values([
+      { id: conversationId, companyId, identifier: "SPN-1", title: "Chat with Sponsor Agent",
+        assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: owner,
+        conversationState: "waiting", createdByUserId: owner },
+      // Created by someone else (or nobody) but held on the owner's behalf.
+      { id: heldId, companyId, identifier: "SPN-2", title: "Sponsor-held task",
+        assigneeAgentId: agentId, createdByUserId: "someone-else", responsibleUserId: owner, createdAt: at(1) },
+      // Neither creator nor responsible user matches the conversation owner.
+      { id: foreignId, companyId, identifier: "SPN-3", title: "Foreign task",
+        assigneeAgentId: agentId, createdByUserId: "someone-else", responsibleUserId: "someone-else", createdAt: at(2) },
+    ]);
+    const page = await conversationDecisionReceiptsService(db).listCreatedTasks(companyId, conversationId, {
+      actor: boardActorFor(owner), userId: owner,
+    });
+    expect(page.items.map((item) => item.issueId)).toEqual([heldId]);
+  });
+
+  it("counts a handed-off task once even when it also matches the direct-task branch (AMB-485 R1)", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), conversationId = randomUUID();
+    const handoffId = randomUUID(), directId = randomUUID();
+    const owner = "dedupe-owner";
+    await db.insert(companies).values({ id: companyId, name: "Handoff dedupe", issuePrefix: "DUP" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Dedupe Agent", role: "engineer", adapterType: "codex_local" });
+    const base = Date.parse("2026-12-17T13:00:00.000Z");
+    const at = (minute: number) => new Date(base + minute * 60_000);
+    await db.insert(issues).values([
+      { id: conversationId, companyId, identifier: "DUP-1", title: "Chat with Dedupe Agent",
+        assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: owner,
+        conversationState: "waiting", createdByUserId: owner },
+      // The handoff task's issue row also matches the direct-task branch
+      // (owner-created, assigned to the conversation's agent).
+      { id: handoffId, companyId, identifier: "DUP-2", title: "Handed-off task",
+        assigneeAgentId: agentId, createdByUserId: owner, createdAt: at(2) },
+      { id: directId, companyId, identifier: "DUP-3", title: "Plain direct task",
+        assigneeAgentId: agentId, createdByUserId: owner, createdAt: at(1) },
+    ]);
+    await db.insert(chatTaskHandoffs).values({
+      taskId: handoffId, companyId, conversationId, agentId, sessionGeneration: 0, createdAt: at(2),
+    });
+    const page = await conversationDecisionReceiptsService(db).listCreatedTasks(companyId, conversationId, {
+      actor: boardActorFor(owner), userId: owner,
+    });
+    expect(page.items).toHaveLength(2);
+    expect(page.items.filter((item) => item.issueId === handoffId)).toHaveLength(1);
+    expect(page.items.map((item) => item.issueId)).toEqual([handoffId, directId]);
+  });
+
+  it("projects the bound channel provider and origin kind for badge rendering (AMB-485 R2)", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), conversationId = randomUUID(), endpointId = randomUUID();
+    const channelId = randomUUID(), plainId = randomUUID();
+    const owner = "provider-owner";
+    await db.insert(companies).values({ id: companyId, name: "Provider provenance", issuePrefix: "PRV" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Provider Agent", role: "engineer", adapterType: "codex_local" });
+    const base = Date.parse("2026-12-17T14:00:00.000Z");
+    const at = (minute: number) => new Date(base + minute * 60_000);
+    await db.insert(issues).values([
+      { id: conversationId, companyId, identifier: "PRV-1", title: "Chat with Provider Agent",
+        assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: owner,
+        conversationState: "waiting", createdByUserId: owner },
+      { id: channelId, companyId, identifier: "PRV-2", title: "Discord task",
+        assigneeAgentId: agentId, responsibleUserId: owner, originKind: "chat_channel", createdAt: at(2) },
+      { id: plainId, companyId, identifier: "PRV-3", title: "Plain task",
+        assigneeAgentId: agentId, createdByUserId: owner, originKind: "manual", createdAt: at(1) },
+    ]);
+    const applicationId = randomUUID(), connectionId = randomUUID();
+    await db.insert(toolApplications).values({ id: applicationId, companyId, name: "Discord", type: "chat" });
+    await db.insert(toolConnections).values({
+      id: connectionId, companyId, applicationId, name: "Discord", uid: connectionId,
+      transport: "chat_sdk", connectionPurpose: "channel",
+    });
+    await db.insert(chatEndpoints).values({
+      id: endpointId, companyId, connectionId, provider: "discord",
+      publicId: "prv-discord", assignedAgentId: agentId, sponsorUserId: owner,
+    });
+    await db.insert(chatConversations).values({
+      companyId, endpointId, issueId: channelId,
+      externalConversationId: "dc-thread-1", externalLabel: "Discord DM", sessionGeneration: 1,
+    });
+    const page = await conversationDecisionReceiptsService(db).listCreatedTasks(companyId, conversationId, {
+      actor: boardActorFor(owner), userId: owner,
+    });
+    expect(page.items.map((item) => item.issueId)).toEqual([channelId, plainId]);
+    expect(page.items[0]).toMatchObject({ originKind: "chat_channel", sourceChatProvider: "discord" });
+    expect(page.items[1]).toMatchObject({ originKind: "manual", sourceChatProvider: null });
   });
 
   it("syncItems skips the write transaction in steady state and still updates when activityAt changes", async () => {

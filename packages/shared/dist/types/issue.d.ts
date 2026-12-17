@@ -1216,7 +1216,9 @@ export interface SuggestTasksResult {
     skippedClientKeys?: string[];
     rejectionReason?: string | null;
 }
-/** Server-recorded task creation in a standing chat's current session. */
+/** Server-recorded task creation in a standing chat's current session, plus the
+ * owner's direct tasks assigned to the conversation agent (including IM channel
+ * tasks held by the owner or their sponsor, which no /new can flush). */
 export interface ConversationTaskHandoff {
     id: string;
     issueId: string;
@@ -1224,6 +1226,11 @@ export interface ConversationTaskHandoff {
     title: string;
     status: IssueStatus;
     createdAt: string;
+    /** Task origin classification; `chat_channel` tasks carry the channel badge. */
+    originKind: IssueOriginKind;
+    /** Provider of the chat channel this task is bound to via its chat
+     * conversation; null when the task did not come from a channel. */
+    sourceChatProvider: ChatProvider | null;
     /** Durable creation provenance; null for older or human-created handoffs. */
     sourceRunId: string | null;
     /** When present, the accepted suggestion already renders this task card. */
