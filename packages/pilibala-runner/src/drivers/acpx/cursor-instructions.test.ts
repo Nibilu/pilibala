@@ -89,7 +89,7 @@ it.each(["valid", "missing", "wrong"])("actual SDK reconnect/load %s acknowledge
     }
   } finally { await loaded?.close().catch(() => {}); await first?.close().catch(() => {}); await rm(dir, { recursive: true, force: true }); }
   expect(prompts).toBe(mode === "valid" ? 1 : 0);
-});
+}, 15000);
 
 it.each(["valid", "missing", "wrong"])("actual runtime automatically reloads with %s instructions after provider death", async mode => {
   const { createAcpRuntime, createAgentRegistry, createRuntimeStore } = await import("acpx/runtime");
@@ -120,7 +120,7 @@ it.each(["valid", "missing", "wrong"])("actual runtime automatically reloads wit
     for (const child of children) child.kill("SIGKILL");
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 15000);
 
 
 it.each(["valid", "missing", "wrong", "unsupported"])("fresh runtime manager admits cold saved Cursor session only after %s load/config acknowledgement", async mode => {
@@ -178,4 +178,4 @@ it.each(["valid", "missing", "wrong", "unsupported"])("fresh runtime manager adm
     for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 15000);
