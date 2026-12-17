@@ -40,15 +40,15 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
     return row;
   }
 
-  it.each(["failed", "cancelled", "timed_out", "succeeded", "scheduled_retry"])("does not show In Progress after a run becomes %s, even with stale locks", async (status) => {
+  it.each(["failed", "cancelled", "timed_out", "succeeded", "scheduled_retry"])("keeps In Progress after a run becomes %s, even with stale locks (AMB-489)", async (status) => {
     const f = await fixture();
     await ctx.db.update(issues).set({ monitorNextCheckAt: null, executionPolicy: null }).where(eq(issues.id, f.issueId));
     const [run] = await ctx.db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, issueId: f.issueId, status }).returning();
     await ctx.db.update(issues).set({ executionRunId: run!.id, checkoutRunId: run!.id }).where(eq(issues.id, f.issueId));
-    expect(await displayStatus(f.issueId)).toEqual({ status: "in_progress", displayStatus: "todo" });
+    expect(await displayStatus(f.issueId)).toEqual({ status: "in_progress", displayStatus: "in_progress" });
     const svc = issueService(ctx.db);
-    expect(await svc.count(f.companyId, { displayStatus: "in_progress" })).toBe(0);
-    expect(await svc.list(f.companyId, { displayStatus: "todo", limit: 1 })).toEqual([expect.objectContaining({ id: f.issueId })]);
+    expect(await svc.count(f.companyId, { displayStatus: "in_progress" })).toBe(1);
+    expect(await svc.list(f.companyId, { displayStatus: "todo", limit: 1 })).toEqual([]);
     // Presentation must not clear ownership or change recovery/admission inputs.
     expect((await ctx.db.select().from(issues).where(eq(issues.id, f.issueId)))[0]).toMatchObject({ status: "in_progress", executionRunId: run!.id, checkoutRunId: run!.id });
   });
@@ -62,17 +62,16 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
       resultJson: { operatorInterrupted: true, interruptionSource: "issue_comment_interrupt", cancelledByActorType: "user", cancelledByUserId: f.actor.userId },
     });
     const app = routeApp(ctx.db, f.actor, issueRoutes);
-    // The task detail and the summaries projection own the interrupted state.
-    expect((await request(app).get(`/api/issues/${f.issueId}`).expect(200)).body).toMatchObject({ status: "in_progress", displayStatus: "todo" });
+    // AMB-489: an interrupted agent-owned task stays In Progress between
+    // rounds instead of flipping back to todo, so every projection moment
+    // (detail, summaries, list rows) reports the same label (AMB-466/BUG-07).
+    expect((await request(app).get(`/api/issues/${f.issueId}`).expect(200)).body).toMatchObject({ status: "in_progress", displayStatus: "in_progress" });
     const summary = await request(app).get(`/api/companies/${f.companyId}/issues/summaries?ids=${f.issueId}`).expect(200);
-    expect(summary.body[0]).toMatchObject({ status: "in_progress", displayStatus: "todo" });
-    // Compact list rows must carry the same server projection as the detail
-    // view (BUG-07); raw in_progress here renders a live spinner for a task
-    // whose run the operator just stopped (AMB-424 regression).
+    expect(summary.body[0]).toMatchObject({ status: "in_progress", displayStatus: "in_progress" });
     const query = view === "compact" ? "" : `ids=${f.issueId}&`;
     const list = await request(app).get(`/api/companies/${f.companyId}/issues?${query}view=${view}&limit=20`).expect(200);
     const rows: Array<Record<string, unknown>> = Array.isArray(list.body) ? list.body : list.body.items;
-    expect(rows.find(row => row.id === f.issueId)).toMatchObject({ status: "in_progress", displayStatus: "todo" });
+    expect(rows.find(row => row.id === f.issueId)).toMatchObject({ status: "in_progress", displayStatus: "in_progress" });
   });
 
   it("shows a stopped task waiting for a human as In Review across API reads and search", async () => {
@@ -88,7 +87,7 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
     const result = await companySearchService(ctx.db).search(f.companyId, companySearchQuerySchema.parse({ q: "deployment", displayStatus: "in_review" }));
     expect(result.results[0]?.issue).toMatchObject({ id: f.issueId, displayStatus: "in_review" });
     await ctx.db.update(issueThreadInteractions).set({ status: "answered" }).where(eq(issueThreadInteractions.id, interaction!.id));
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
   });
 
   it.each(["dismissed", "historical"])("does not turn a monitor into review for a %s request", async (kind) => {
@@ -110,17 +109,17 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
       currentStageType: "review", currentParticipant: { type: "user", userId: "reviewer" }, lastDecisionOutcome: "changes_requested" } }).where(eq(issues.id, f.issueId));
     expect((await displayStatus(f.issueId)).displayStatus).toBe("monitoring");
     await ctx.db.update(issues).set({ monitorNextCheckAt: null }).where(eq(issues.id, f.issueId));
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
   });
 
-  it("requires task-scoped active execution and preserves human ownership", async () => {
+  it("keeps an idle agent-owned task In Progress regardless of foreign runs and preserves human ownership", async () => {
     const f = await fixture();
     await ctx.db.update(issues).set({ monitorNextCheckAt: null, executionPolicy: null }).where(eq(issues.id, f.issueId));
     await ctx.db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, status: "running" });
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
     const foreign = await fixture();
     await ctx.db.insert(heartbeatRuns).values({ companyId: foreign.companyId, agentId: foreign.agentId, issueId: f.issueId, status: "running" });
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
     await ctx.db.update(issues).set({ assigneeAgentId: null, assigneeUserId: f.actor.userId }).where(eq(issues.id, f.issueId));
     expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
   });
@@ -191,13 +190,13 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
   it("does not label cleared, consumed, orphaned or quota-recovery schedules Monitoring", async () => {
     const f = await fixture();
     await ctx.db.update(issues).set({ executionState: { monitor: { status: "cleared" } } }).where(eq(issues.id, f.issueId));
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
     await ctx.db.update(issues).set({ executionState: null, monitorNextCheckAt: null }).where(eq(issues.id, f.issueId));
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
     await ctx.db.update(issues).set({ monitorNextCheckAt: new Date(), executionPolicy: { monitor: { serviceName: PROVIDER_QUOTA_MONITOR_SERVICE_NAME } } }).where(eq(issues.id, f.issueId));
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
     await ctx.db.update(issues).set({ executionPolicy: null }).where(eq(issues.id, f.issueId));
-    expect((await displayStatus(f.issueId)).displayStatus).toBe("todo");
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
   });
 
   it("keeps recovery and review holds visible and never writes a new lifecycle state", async () => {

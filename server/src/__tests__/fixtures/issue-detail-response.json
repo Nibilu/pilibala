@@ -81,7 +81,7 @@
   "hiddenAt": null,
   "createdAt": "<time>",
   "updatedAt": "<time>",
-  "displayStatus": "todo",
+  "displayStatus": "in_progress",
   "externalConversationState": null,
   "labels": [],
   "labelIds": [],

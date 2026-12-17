@@ -10,6 +10,12 @@ const DISPLAYED_NO_REPLAY_HOLD_CAUSES = EXECUTION_RECONCILIATION_CAUSES
 /** Read-only projection shared by task reads, search, filters and counts.
  * Lifecycle status and locks remain admission/recovery inputs. Neither alone
  * proves that an agent still has active execution.
+ *
+ * An agent-owned in_progress task stays In Progress between execution rounds
+ * (AMB-489): the absence of a queued/running run right now does not mean the
+ * work returned to the backlog, so the final fallback keeps the lifecycle
+ * status instead of reporting todo. Sampling different projections at
+ * different moments (dashboard vs task list) must not flip the label.
  */
 export function issueDisplayStatusSql(): SQL<IssueDisplayStatus> {
   // Drizzle removes column qualifiers in a single-table SELECT. Keep these
@@ -56,5 +62,5 @@ export function issueDisplayStatusSql(): SQL<IssueDisplayStatus> {
       AND ${issues.executionPolicy}->'monitor' IS NOT NULL
       AND COALESCE(${issues.executionPolicy}#>>'{monitor,serviceName}', '') <> ${PROVIDER_QUOTA_MONITOR_SERVICE_NAME}
       THEN 'monitoring'
-    ELSE 'todo' END`;
+    ELSE ${issues.status} END`;
 }

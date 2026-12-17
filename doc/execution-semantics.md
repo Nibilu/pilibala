@@ -137,12 +137,15 @@ status remains `in_progress`. Monitor admission, checkout, finalization, recover
 and agent lifecycle filters keep their existing contracts. Review, blocked,
 terminal, and provider-quota recovery states keep their own presentation.
 
-For agent-owned tasks whose lifecycle status is `in_progress`, the visible
-**In Progress** state requires a task-linked `queued` or `running` run. Stale
-execution/checkout locks and scheduled retries alone do not establish activity.
-Without an active run, an open recovery action displays **Blocked**, a pending review
-stage or active pending thread interaction displays **In Review**, an ordinary
-scheduled monitor displays **Monitoring**, and other work displays **Todo**.
+For agent-owned tasks whose lifecycle status is `in_progress`, the projection
+keeps **In Progress** between execution rounds (AMB-489): the absence of a
+task-linked `queued` or `running` run at sampling time does not return the work
+to **Todo**, so the same task no longer flips between **In Progress** and
+**Todo** depending on when the dashboard or task list is read. A queued or
+running run still displays **In Progress**; an open recovery action displays
+**Blocked**, a pending review stage or active pending thread interaction
+displays **In Review**, and an ordinary scheduled monitor displays
+**Monitoring** before the fallback keeps **In Progress**.
 These projections do not change stored lifecycle status, locks, admission,
 continuation authority, or recovery. Human-owned tasks retain their explicit
 ownership status.
