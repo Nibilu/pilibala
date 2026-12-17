@@ -1109,7 +1109,14 @@ export function createChatPublicationWorker(db: Db, options: PublicationWorkerOp
         );
       } catch (error) {
         if (!failureHandledWithinCredentialLease)
-          await settlePublicationFailure(error);
+          // The outer try only covers pre-provider phases (endpoint fetch,
+          // supersession authorization, credential-lease acquisition): an
+          // error here provably preceded any provider invocation, so the
+          // truthful disposition is a bounded retry — the conservative
+          // delivery_unknown instead head-of-line blocks the conversation's
+          // whole outbound lane forever (one transient PG deadlock poisoned
+          // AMB-477's DM lane until an operator resolved it).
+          await settlePublicationFailure(error, undefined, "not_started");
       }
     });
   }
