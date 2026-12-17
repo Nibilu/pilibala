@@ -105,6 +105,7 @@ import {
   decorateHeartbeatRunRuntimeStatus,
   createHeartbeatLifecycle,
   persistHeartbeatRunProcessMetadata,
+  persistHeartbeatRunProcessMetadataWithCleanupIntent,
   retryTransientRunWrite,
 } from "./heartbeat/run-lifecycle.js";
 export {
@@ -3851,13 +3852,15 @@ export function heartbeatService(
                 return persistRunProcessMetadata(processRunId, meta);
               }
               // Bind cleanup intent to this exact process generation in the
-              // same commit as its host-observed PID/group/start identity.
-              return retryTransientRunWrite(() => db.transaction(async transaction => {
-                const tx = transaction as unknown as Db;
-                const persisted = await persistHeartbeatRunProcessMetadata(tx, processRunId, meta);
-                await recordLegacyCaseHandoffCleanupIntent(tx, { runId: processRunId, issueId,
-                  controllerBootId: legacyControllerBootId, scratch: runScratch });
-                return persisted;
+              // same commit as its host-observed PID/group/start identity. The
+              // combined writer reserves BOTH event sequences with one run-row
+              // UPDATE: a second UPDATE in this transaction would re-check the
+              // run's foreign keys (KEY SHARE on the issue row) and can
+              // deadlock with the chat publication supersession snapshot's
+              // issue FOR UPDATE -> run FOR UPDATE lock order (AMB-477).
+              return retryTransientRunWrite(() => persistHeartbeatRunProcessMetadataWithCleanupIntent(db, {
+                runId: processRunId, issueId,
+                controllerBootId: legacyControllerBootId, scratch: runScratch, meta,
               }));
             },
             recordCurrentHeartbeatRunRuntimeProgress,

@@ -200,6 +200,78 @@ export async function appendHeartbeatRunEventBatch(
     () => appendRunEventBatch(db, inputs, assertWritable));
 }
 
+/**
+ * Append wake-free events of one run and apply one run-column update in a
+ * SINGLE statement: the sequence reservation, the run columns and every event
+ * insert share one UPDATE of the run row. A second UPDATE of a run row in one
+ * transaction makes PostgreSQL re-check the row's foreign keys (KEY SHARE on
+ * the agent, issue, predecessor run, ...), which waits behind — and can
+ * deadlock with — an unrelated transaction holding one of those rows FOR
+ * UPDATE (AMB-477: the chat publication supersession snapshot). Writers that
+ * must commit run columns together with several events use this instead of
+ * appending each event with its own sequence UPDATE. Events that register
+ * wakes are rejected unless `wakesPreRegistered` is set: the caller must then
+ * have registered every input's wakes in this transaction already, the way
+ * the per-event appenders do before reserving a sequence.
+ */
+export async function appendHeartbeatRunEventsWithRunUpdate(
+  db: Db,
+  inputs: readonly AppendHeartbeatRunEventInput[],
+  runUpdate: HeartbeatRunEventRunUpdate,
+  options: { wakesPreRegistered?: boolean } = {},
+): Promise<AppendHeartbeatRunEventResult[]> {
+  const first = inputs[0];
+  if (!first) return [];
+  return trackRunIntake(first.runId, "write", `${first.eventType} x${inputs.length}+run_update`,
+    () => appendRunEventsWithRunUpdate(db, inputs, runUpdate, options));
+}
+
+async function appendRunEventsWithRunUpdate(
+  db: Db,
+  inputs: readonly AppendHeartbeatRunEventInput[],
+  runUpdate: HeartbeatRunEventRunUpdate,
+  options: { wakesPreRegistered?: boolean },
+): Promise<AppendHeartbeatRunEventResult[]> {
+  const first = inputs[0]!;
+  if (inputs.some((input) => input.nativeSource || input.runUpdate || input.retryExhaustion || input.assertWritable
+    || input.companyId !== first.companyId || input.runId !== first.runId || input.agentId !== first.agentId
+    || (Object.values(runEventWakes(input)).some(Boolean) && !options.wakesPreRegistered))) throw new Error("heartbeat_run_event_batch_unsupported");
+  const runUpdateColumns = heartbeatRuns as unknown as Record<string, typeof heartbeatRuns.updatedAt>;
+  const setFragments = [
+    sql`next_event_seq = next_event_seq + ${inputs.length}::integer`,
+    sql`updated_at = ${sql.param(new Date(), heartbeatRuns.updatedAt)}`,
+    ...Object.entries(runUpdate)
+      .filter((entry) => entry[1] !== undefined)
+      .map(([key, value]) => {
+        const column = runUpdateColumns[key]!;
+        return sql`${sql.identifier(column.name)} = ${sql.param(value, column)}`;
+      }),
+  ];
+  const rows = JSON.stringify(inputs.map(input => ({
+    eventType: input.eventType, stream: input.stream ?? null, level: input.level ?? null, color: input.color ?? null,
+    message: input.message ?? null, payload: input.payload ? heartbeatRunEvents.payload.mapToDriverValue(input.payload) : null,
+  })));
+  const inserted = await db.execute<Record<string, unknown>>(sql`
+    with allocated_run_events as (
+      update heartbeat_runs
+      set ${sql.join(setFragments, sql`, `)}
+      where id = ${first.runId} and company_id = ${first.companyId} and agent_id = ${first.agentId}
+      returning company_id, id as run_id, agent_id, next_event_seq - ${inputs.length}::integer as first_seq
+    )
+    insert into heartbeat_run_events
+      (company_id, run_id, agent_id, seq, event_type, stream, level, color, message, payload)
+    select allocated.company_id, allocated.run_id, allocated.agent_id, allocated.first_seq + event.ordinal - 1,
+      event.value ->> 'eventType', event.value ->> 'stream', event.value ->> 'level', event.value ->> 'color',
+      event.value ->> 'message', (event.value ->> 'payload')::jsonb
+    from allocated_run_events allocated cross join jsonb_array_elements(${rows}::jsonb) with ordinality as event(value, ordinal)
+    order by event.ordinal
+    returning *
+  `);
+  if (inserted.length !== inputs.length) throw new Error("heartbeat_run_event_binding_mismatch");
+  return inserted.map(decodeRunEventRow).sort((a, b) => a.seq - b.seq)
+    .map(row => ({ row, disposition: "committed" as const, highestContiguousSourceSeq: 0 }));
+}
+
 async function appendRunEventBatch(
   db: Db,
   inputs: readonly AppendHeartbeatRunEventInput[],

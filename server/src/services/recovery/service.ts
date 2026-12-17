@@ -25,6 +25,7 @@ import { NATIVE_SANDBOX_DISK_FULL } from "../native-runtime/native-sandbox-disk-
 import { recoveryRunContextColumn, recoveryRunVersionColumn } from "./run-context-read.js";
 import { hasAcpCompletionSignal, recoveryRunResultColumn } from "./run-result-read.js";
 import { readLegacyDispositionSource } from "./legacy-disposition-read.js";
+import { hasChatConversationDelivery } from "./chat-delivery-disposition.js";
 import { isAgentAwaitingSetup } from "../../modules/agent-lifecycle/index.js";
 import { classifyRunFailure } from "./error-classification.js";
 import { onboardingFirstTaskAwaitingUserSql } from "./onboarding-first-task-wait.js";
@@ -4400,6 +4401,22 @@ export function recoveryService(
           status: deliveredTerminalStatus(current.reviewPolicy),
         });
       }
+      return "covered";
+    }
+
+    // Chat conversation delivery (R14, v1.4; AMB-477): a succeeded run whose
+    // turn output was delivered to a chat conversation has recorded its
+    // disposition. The hermes/gateway/pi lanes' run-final mirror comments
+    // (internal_agent_write) stay unrecognized — every run has one — but the
+    // chat-presentation stamp or a mirror comment with a published
+    // chat_publications row proves the board-visible answer actually reached
+    // the conversation. No repair ladder for it, and deliberately no
+    // terminal-status gap-closer: a chat-origin issue stays in progress by
+    // design (the person's next message is its natural wake), so parking it
+    // into done/in_review would fight the conversation's own lifecycle.
+    if (latestRun && latestRun.status === "succeeded"
+      && await hasChatConversationDelivery(db, current, latestRun.id)) {
+      await resolveDispositionRepairActionAsCovered(current, "chat_conversation_delivered");
       return "covered";
     }
 

@@ -3,7 +3,7 @@ import { notifyTerminalWorkspaceWork } from "../terminal-workspace-work.js";
 import { settleReattachRun } from "./run-admission.js";
 import { readNativeStartupCleanup } from "../native-runtime/native-startup-cleanup.js";
 import { isContextCompactionRun } from "../context-compaction.js";
-import { notifyStrandedAgentStatus } from "../live-run-recovery-notifications.js";
+import { notifyLiveRunRecovery, notifyStrandedAgentStatus } from "../live-run-recovery-notifications.js";
 import { notifyRunDispatch } from "../run-dispatch-notifications.js";
 import { wakeWorkspaceBusyWaitersInTx } from "../../modules/run-dispatch/index.js";
 import { preserveAcceptedRunUsageProjectionSql } from "../usage-receipts.js";
@@ -112,8 +112,11 @@ import { logger } from "../../middleware/logger.js";
 import { publishLiveEvent } from "../live-events.js";
 import {
   appendHeartbeatRunEvent,
+  appendHeartbeatRunEventsWithRunUpdate,
   type AppendHeartbeatRunEventInput,
 } from "../heartbeat-run-events.js";
+import { legacyCaseHandoffCleanupIntentEvent } from "./case-handoff-lifecycle.js";
+import type { HeartbeatRunScratch } from "../run-scratch.js";
 import type { AdapterExecutionResult } from "../../adapters/index.js";
 import {
   parseObject,
@@ -668,6 +671,68 @@ export async function persistHeartbeatRunProcessMetadata(
       },
     });
     return tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId))
+      .then((rows) => rows[0] ?? null);
+  }));
+}
+
+/**
+ * The fork's legacy local dispatch commits the case-handoff cleanup intent in
+ * the same transaction as the spawn identity. Both events share ONE run-row
+ * UPDATE here: reserving each sequence with its own UPDATE makes the second
+ * UPDATE re-check heartbeat_runs' foreign keys (KEY SHARE on the issue row)
+ * inside this transaction, which deadlocked against the chat publication
+ * supersession snapshot's issue FOR UPDATE -> run FOR UPDATE lock order while
+ * the run's first progress message raced its startup events (AMB-477,
+ * 2026-12-16 14:54:27). The identity append's live-recovery wake is registered
+ * in this transaction, as the shared appender would.
+ */
+export async function persistHeartbeatRunProcessMetadataWithCleanupIntent(
+  db: Db,
+  input: {
+    runId: string;
+    issueId: string;
+    controllerBootId: string;
+    scratch: HeartbeatRunScratch | null;
+    meta: { pid: number; processGroupId: number | null; startedAt: string; targetKind: "local" | "remote" };
+  },
+) {
+  const { meta } = input;
+  // A sandbox PID belongs to a different host and may collide with a local PID.
+  const observedStartedAt = meta.targetKind === "remote" ? null : await readProcessStartedAt(meta.pid).catch(
+    () => null,
+  );
+  const startedAt = new Date(observedStartedAt ?? meta.startedAt);
+  const processStartedAt = Number.isNaN(startedAt.getTime()) ? new Date() : startedAt;
+  return trackRunIntake(input.runId, "process_identity", PROCESS_IDENTITY_RECORDED, () => db.transaction(async tx => {
+    const [run] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, input.runId)).limit(1);
+    if (!run) return null;
+    const identityEvent: AppendHeartbeatRunEventInput = {
+      companyId: run.companyId, runId: run.id, agentId: run.agentId,
+      eventType: PROCESS_IDENTITY_RECORDED, stream: "system", level: "info",
+      message: "Process identity recorded; prior stop evidence no longer applies.",
+      payload: { targetKind: meta.targetKind ?? "local", hostname: os.hostname(),
+        processPid: meta.pid, processGroupId: meta.processGroupId,
+        processStartedAt: processStartedAt.toISOString() },
+    };
+    // The shared appender registers this recovery wake before reserving the
+    // sequence; the single-statement batch below cannot, so register it here.
+    await notifyLiveRunRecovery(tx, identityEvent);
+    const intentEvent = legacyCaseHandoffCleanupIntentEvent(run, {
+      issueId: input.issueId, controllerBootId: input.controllerBootId, scratch: input.scratch,
+      processIdentity: { pid: meta.pid, processGroupId: meta.processGroupId, processStartedAt },
+    });
+    // One UPDATE writes the identity and reserves both event sequences. The
+    // recovery wake above is this input's only wake.
+    await appendHeartbeatRunEventsWithRunUpdate(tx as unknown as Db,
+      intentEvent ? [identityEvent, intentEvent] : [identityEvent], {
+        legacyProcessSettlement: null,
+        processPid: meta.pid,
+        processGroupId: meta.processGroupId,
+        // A sandbox PID never names a process in this PID space.
+        processHostHash: meta.targetKind === "remote" ? "remote" : currentProcessSpaceHash(),
+        processStartedAt,
+      }, { wakesPreRegistered: true });
+    return tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run.id))
       .then((rows) => rows[0] ?? null);
   }));
 }
