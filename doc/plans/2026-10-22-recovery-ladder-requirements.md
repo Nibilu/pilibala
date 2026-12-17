@@ -1,6 +1,6 @@
 # 恢复阶梯需求书:系统级状态模型、控制平面与分级恢复(Recovery Ladder v1.2)
 
-- 日期:2026-10-22(v1);2026-10-27(v1.2);2026-10-27(v1.3,实施范围确认);2026-12-17(v1.4,chat 来源 issue 交互后 disposition 规则,R14/§10,AMB-477 实证)
+- 日期:2026-10-22(v1);2026-10-27(v1.2);2026-10-27(v1.3,实施范围确认);2026-12-17(v1.4,chat 来源 issue 交互后 disposition 规则,R14/§10,AMB-477 实证);2026-12-17(v1.5,S19 落地,§10.5)
 - 状态:**v1 已交付**(S0-S11,dev HEAD 1a96f7e76,2026-10-22);v1.2 设计评审完成;**v1.3 为当前有效设计**——实施范围已确认(2026-10-27):**第一阶段只做处理机制**(R11/R12+S13-S17,公司内医生挑选逻辑维持现状),**一等公民诊断主体(R13/S18)整体暂缓至第二阶段**。
 - **正本**:本文件(fork 仓库 `doc/plans/2026-10-22-recovery-ladder-requirements.md`)。伴生镜像:Pilibala 顶层任务 **AMB-98** plan 文档 `3b3347f8`(与正本同步,注明对应 commit);artifacts 文档 `09c11645` 为事故取证。同步约定:改正本必须同轮同步伴生镜像并注明 commit(§9)。
 - 来源:AMB-86 / AMB-90 / AMB-96 / AMB-97 事故取证(2026-10-22);**AMB-116 / AMB-117 事故取证(2026-10-27)**;**AMB-477 事故取证(2026-12-17,v1.4)**。
@@ -119,7 +119,7 @@ L3 用户兜底      board 决策(现有语义,保持不变)
 | AMB-90 | `session_binding.resume_policy_refusal` | L2 全链路主用例:三选一提案→授权/超时→执行→验证→归还 | blocked(保持,不手动解决) |
 | AMB-97 | (医生链路参照) | 人工已走完诊断→批准→执行→验证→收口;行为基线 | done |
 | AMB-116/117 | `session_lifecycle.resume_failed`(L0,bounded) | **v1.2 增量**:failed repair run → 分类消费 → fresh-session 重试 → 耗尽升级 → 看门人回填;S13-S16 验收实例 | AMB-116 in_progress(存量卡死);AMB-117 blocked(stranded,board) |
-| AMB-477 | (无错误分类——disposition 重复唤醒,chat 来源 issue) | **v1.4 增量(R14)**:chat 来源 issue 成功投递后零修复唤醒;S19 验收实例 | in_progress(死锁修复与投递核实已完成,仅余 disposition 记账缺口) |
+| AMB-477 | (无错误分类——disposition 重复唤醒,chat 来源 issue) | **v1.4 增量(R14)**:chat 来源 issue 成功投递后零修复唤醒;S19 验收实例 | in_progress(S19 已落地 v1.5;同事故 DM 死锁三修复方向亦已落地:①worker 前置错误 not_started(38cea8b206)②supersession 锁 NO KEY UPDATE(9964928504)③spawn 身份+清理意图单语句(32ff13169d)) |
 
 ## 7. 权限与安全边界
 
@@ -178,6 +178,8 @@ L3 用户兜底      board 决策(现有语义,保持不变)
 | # | 子任务 | 测试 | 备注 |
 |---|---|---|---|
 | S19 | R14 控制平面判定:`reconcileDispositionRepair` 顶部(chat 来源投递豁免,先于 episode 解析,复用 99c9fec1b1 的落点模式) | 单测:AMB-477 实录形态两路(`allow_chat_run_presentation` 印记;镜像评论 + published publication)+ 回归(普通 issue 无处置仍派发;allow_self/ACP 认可不变) | 豁免只增不删;与 §3.1 权限边界无交集(纯只读判定) |
+
+**S19 落地记录(2026-12-17,v1.5)**:判定落在 `reconcileDispositionRepair` 顶部、ACP 信号路径之后、episode 解析之前——新模块 `server/src/services/recovery/chat-delivery-disposition.ts`(`hasChatConversationDelivery`,两路证据:①run 评论带 `allow_chat_run_presentation` 印记;②run-final 镜像评论存在且对应 `chat_publications` 行 `state=published`),命中即 `resolveDispositionRepairActionAsCovered(current, "chat_conversation_delivered")` 返回 covered,**不带 deliveredTerminalStatus 收尾**(R14a:chat 来源 issue 保持 in_progress,用户下一条消息即自然唤醒)。单测 `chat-delivery-disposition.test.ts`(6 例:印记路/镜像+published 路/纯镜像不认/未发布不认/已删除不认/谓词级守卫)。R11/R12 阶梯与 allow_self、ACP 两条既有认可路径不变。commit bcaa4ddd45。
 
 ### 10.6 非目标
 - 不新增 issue status;不要求(也不禁止)chat 来源 issue 被人工标记 done——R14 只豁免"成功投递"后的自动修复派发,人工仍可按需收尾任务。
