@@ -1,5 +1,17 @@
+diff --git a/dist/client-BqZW_W14.d.ts b/dist/client-BqZW_W14.d.ts
+index 5453d45909ec35041019b36f50342885b0a022dc..456d616d352bae8e75ec4ea30a7770a7f63c9aba 100644
+--- a/dist/client-BqZW_W14.d.ts
++++ b/dist/client-BqZW_W14.d.ts
+@@ -15,6 +15,7 @@ type SessionModelState = {
+ type LoadSessionOptions = {
+   authority?: AcpControlAuthority;
+   suppressReplayUpdates?: boolean;
++  replayWaitForFirstUpdate?: boolean;
+   replayIdleMs?: number;
+   replayDrainTimeoutMs?: number;
+ };
 diff --git a/dist/queue-owner-runtime-ucHvXJ33.js b/dist/queue-owner-runtime-ucHvXJ33.js
-index dc63642..39e5ca6 100644
+index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284bff3d8dc2 100644
 --- a/dist/queue-owner-runtime-ucHvXJ33.js
 +++ b/dist/queue-owner-runtime-ucHvXJ33.js
 @@ -1869,7 +1869,7 @@ function observeAcpStream(base, options) {
@@ -34,6 +46,15 @@ index dc63642..39e5ca6 100644
  			const promptOwner = promptRequestOwner(message);
  			const activePrompt = promptOwner ? options.bindPromptOwner(promptOwner) : void 0;
  			const id = responseId(message);
+@@ -2468,7 +2473,7 @@ function hasLivePid(pids) {
+ 	return false;
+ }
+ // src/acp/client.ts
+-const REPLAY_IDLE_MS = 80;
++const REPLAY_IDLE_MS = 300;
+ const REPLAY_DRAIN_TIMEOUT_MS = 5e3;
+ const DRAIN_POLL_INTERVAL_MS = 20;
+ const AGENT_CLOSE_TERM_GRACE_MS = 1500;
 @@ -2572,6 +2577,32 @@ function childProcessIsRunning(agent) {
  function cancelledPermissionResponse() {
  	return { outcome: { outcome: "cancelled" } };
@@ -159,6 +180,15 @@ index dc63642..39e5ca6 100644
  			onMessage: (direction, message) => {
  				this.eventHandlers.onAcpOutputMessage?.(direction, message);
  				this.eventHandlers.onAcpMessage?.(direction, message);
+@@ -3131,7 +3202,7 @@ var AcpClient = class {
+ 				mcpServers: this.options.mcpServers ?? [],
+ 				_meta: this.sessionMeta()
+ 			}), options.authority);
+-			await this.waitForSessionUpdateDrain(options.replayIdleMs ?? REPLAY_IDLE_MS, options.replayDrainTimeoutMs ?? REPLAY_DRAIN_TIMEOUT_MS);
++			await this.waitForSessionUpdateDrain(options.replayIdleMs ?? REPLAY_IDLE_MS, options.replayDrainTimeoutMs ?? REPLAY_DRAIN_TIMEOUT_MS, options.replayWaitForFirstUpdate === true);
+ 		} finally {
+ 			this.suppressSessionUpdates = previousSuppression;
+ 		}
 @@ -3278,6 +3349,13 @@ var AcpClient = class {
  		});
  		return resolveRequestedModelId(params);
@@ -263,8 +293,48 @@ index dc63642..39e5ca6 100644
  	async handleElicitationRequest(request, requestId, requestSignal) {
  		const resolved = this.resolveElicitationOwner(request);
  		if ("response" in resolved) return resolved.response;
+@@ -3991,10 +4152,11 @@ var AcpClient = class {
+ 		});
+ 		await this.sessionUpdateChain;
+ 	}
+-	async waitForSessionUpdateDrain(idleMs, timeoutMs) {
++	async waitForSessionUpdateDrain(idleMs, timeoutMs, waitForFirstUpdate = false) {
+ 		const normalizedIdleMs = Math.max(0, idleMs);
+ 		const normalizedTimeoutMs = Math.max(normalizedIdleMs, timeoutMs);
+ 		const deadline = Date.now() + normalizedTimeoutMs;
++		const baselineObserved = this.observedSessionUpdates;
+ 		let lastObserved = this.observedSessionUpdates;
+ 		let idleSince = Date.now();
+ 		while (Date.now() <= deadline) {
+@@ -4003,14 +4165,16 @@ var AcpClient = class {
+ 				lastObserved = observed;
+ 				idleSince = Date.now();
+ 			}
+-			if (this.processedSessionUpdates === this.observedSessionUpdates && Date.now() - idleSince >= normalizedIdleMs) {
++			const sawReplayUpdate = observed > baselineObserved;
++			if (this.processedSessionUpdates === this.observedSessionUpdates && (sawReplayUpdate || !waitForFirstUpdate) && Date.now() - idleSince >= normalizedIdleMs) {
+ 				await this.sessionUpdateChain;
+-				if (this.processedSessionUpdates === this.observedSessionUpdates) return;
++				if (this.processedSessionUpdates === this.observedSessionUpdates && (sawReplayUpdate || !waitForFirstUpdate)) return;
+ 			}
+ 			await new Promise((resolve) => {
+ 				setTimeout(resolve, DRAIN_POLL_INTERVAL_MS);
+ 			});
+ 		}
++		if (waitForFirstUpdate) return;
+ 		throw new Error(`Timed out waiting for session replay drain after ${normalizedTimeoutMs}ms`);
+ 	}
+ 	async waitForSessionUpdatesIdle(options) {
+@@ -5289,6 +5453,7 @@ async function loadRuntimeSession(params, resume) {
+ 	try {
+ 		const loadResult = await withTimeout(resume ? params.client.resumeSession(params.record.acpSessionId, params.record.cwd, params.authority) : params.client.loadSessionWithOptions(params.record.acpSessionId, params.record.cwd, {
+ 			suppressReplayUpdates: true,
++			replayWaitForFirstUpdate: true,
+ 			...params.authority ? { authority: params.authority } : {}
+ 		}), params.timeoutMs);
+ 		reconcileAgentSessionId(params.record, loadResult.agentSessionId);
 diff --git a/dist/runtime.d.ts b/dist/runtime.d.ts
-index 861fc88..da53821 100644
+index 861fc88c4e33e4617ba57201b01b5cc90066ef13..9d7a17cfb6a72dedad34c37c122922942c104ff8 100644
 --- a/dist/runtime.d.ts
 +++ b/dist/runtime.d.ts
 @@ -3,6 +3,7 @@ import { C as PermissionMode, D as PromptInput, E as SessionRecord, S as NonInte
@@ -325,7 +395,7 @@ index 861fc88..da53821 100644
  type AcpFileSessionStoreOptions = {
    stateDir: string;
 diff --git a/dist/runtime.js b/dist/runtime.js
-index 006b80c..1b08b54 100644
+index 006b80cf2238f4453e42e0321e4c4975d8706348..1b08b549efd6986b393374951e83f4210371358e 100644
 --- a/dist/runtime.js
 +++ b/dist/runtime.js
 @@ -192,7 +192,7 @@ function resolveTextChunk(params) {
@@ -448,7 +518,7 @@ index 006b80c..1b08b54 100644
  		const { handle } = this.resolveManagerHandle(input.handle);
  		await (await this.getManager()).cancel(handle);
 diff --git a/dist/session-options-D9KL7-d8.d.ts b/dist/session-options-D9KL7-d8.d.ts
-index d6d04c0..c8dda13 100644
+index d6d04c07723dee6f14f5c365aa27a0c124addce7..c8dda13f1fd6d562c7e7c293c80df32fa3eac13d 100644
 --- a/dist/session-options-D9KL7-d8.d.ts
 +++ b/dist/session-options-D9KL7-d8.d.ts
 @@ -1,4 +1,5 @@

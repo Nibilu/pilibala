@@ -5186,7 +5186,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
                   .join("\n");
                 const patchMarkers = [
                   ["forcing-load", distSources.includes("supportsLoadSession()) return await loadRuntimeSession")],
-                  ["suppress-replay", distSources.includes("loadSessionWithOptions(params.record.acpSessionId, params.record.cwd, { suppressReplayUpdates: true })")],
+                  // Formatting-tolerant: the dist ships the load call multi-line,
+                  // so a single-line includes() never matched (AMB-488).
+                  ["suppress-replay", distSources.includes("suppressReplayUpdates: true")],
+                  ["replay-gate", distSources.includes("replayWaitForFirstUpdate: true")],
                 ].filter(([, present]) => present).map(([name]) => name).join("+") || "none";
                 const acpxVersion = runtimeModulePath.match(/acpx@(\d+\.\d+\.\d+)/)?.[1] ?? "unknown";
                 await ctx.onLog("stderr", `[pilibala] ACPX runtime: acpx@${acpxVersion} patches=${patchMarkers} resume=${resumeSessionId ? `${resumeSessionId.slice(0, 18)}…` : "none(fresh)"}\n`);
