@@ -25,6 +25,16 @@ Read the doc that matches your change before you start:
 | An Apps catalog connection | `doc/connections/CONNECTOR-PLAYBOOK.md` (the canonical connection authoring runbook) |
 | Anything under `ui/` | `DESIGN.md` |
 
+### Code search tooling
+
+Use `rg` (ripgrep) directly for content searches, with explicit flags and globs,
+instead of `grep`/`find` pipelines or wrapper tools that hide the invocation.
+For structural questions (where a symbol is defined, who calls it, how modules
+relate), query this repo's incremental code graph first when this machine has
+one: `codegraph query` / `codegraph explore` (index: `.codegraph/`) and
+`graphify` (index: `graphify-out/`, incremental refresh with `graphify update .`).
+Fall back to `rg` when the graph has no answer or the CLIs are absent.
+
 ### Scoped repository rules
 
 `rules/*.mdc` holds the architecture rules that reviewers apply to a pull
@@ -51,7 +61,7 @@ You do not need to read the rule bodies before every change. List the headers to
 see which rules exist and what each one asks for:
 
 ```sh
-grep -E '^(description|globs|alwaysApply):' rules/*.mdc
+rg '^(description|globs|alwaysApply):' rules/*.mdc
 ```
 
 Write the change so that it satisfies the descriptions of the rules that cover
