@@ -96,6 +96,12 @@ export function createChatPublicationReplacement(db: Db, options: ChatPublicatio
       // won, the current status suppresses this obsolete provider update. If
       // this short authorization snapshot wins, the progress was still true
       // at its durable send boundary and the later final remains authoritative.
+      // Both locks are NO KEY UPDATE: they still serialize against every
+      // writer (terminalization updates both rows), but never against the
+      // FOR KEY SHARE foreign-key re-checks that a second UPDATE of a run row
+      // in one transaction performs on this issue row. A plain FOR UPDATE
+      // here deadlocked with exactly that re-check, which held the run row
+      // while waiting for this issue row (AMB-477, 2026-12-16).
       const currentIssue = await tx
         .select({ id: issues.id })
         .from(issues)
@@ -105,7 +111,7 @@ export function createChatPublicationReplacement(db: Db, options: ChatPublicatio
             eq(issues.companyId, publication.companyId),
           ),
         )
-        .for("update")
+        .for("no key update")
         .then((rows) => rows[0] ?? null);
       if (!currentIssue) return null;
       return tx
@@ -121,7 +127,7 @@ export function createChatPublicationReplacement(db: Db, options: ChatPublicatio
             sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${publication.issueId}`,
           ),
         )
-        .for("update")
+        .for("no key update")
         .then((rows) => rows[0] ?? null);
     });
     if ((await endpointRecord(publication.endpointId))?.endpoint.provider === "slack") {
