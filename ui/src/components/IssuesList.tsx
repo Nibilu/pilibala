@@ -2371,9 +2371,11 @@ function StreamlinedIssuesList({
                           <>
                             {hasChildren && !isExpanded ? (
                               <span className="ml-1.5 text-xs text-muted-foreground">
-                                {enableAgentCreatedVisibilityFilter
-                                  ? "(sub-tasks)"
-                                  : `(${totalDescendants} sub-task${totalDescendants !== 1 ? "s" : ""})`}
+                                {issue.subtaskProgress
+                                  ? `(${issue.subtaskProgress.completed}/${issue.subtaskProgress.total} sub-task${issue.subtaskProgress.total !== 1 ? "s" : ""})`
+                                  : enableAgentCreatedVisibilityFilter
+                                    ? "(sub-tasks)"
+                                    : `(${totalDescendants} sub-task${totalDescendants !== 1 ? "s" : ""})`}
                               </span>
                             ) : null}
                             {issueBadge ? (

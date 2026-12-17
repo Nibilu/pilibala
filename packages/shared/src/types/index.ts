@@ -740,6 +740,7 @@ export type {
   CompactIssue,
   IssueInboxArchiveFilter,
   IssueSummary,
+  IssueSubtaskProgress,
   Issue,
   IssueChangeReceiptEntry,
   IssueChanges,

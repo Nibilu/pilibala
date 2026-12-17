@@ -34,6 +34,13 @@ describe("issue validators", () => {
         expect(updateIssueSchema.parse({}).expectedExecutionPolicy).toBeUndefined();
         expect(updateIssueSchema.safeParse({ expectedExecutionPolicy: [] }).success).toBe(false);
     });
+    it("retains an optional boolean force flag for the parent-done soft gate", () => {
+        expect(updateIssueSchema.parse({ status: "done", force: true }).force).toBe(true);
+        expect(updateIssueSchema.parse({}).force).toBeUndefined();
+        for (const force of ["true", 1, null]) {
+            expect(updateIssueSchema.safeParse({ status: "done", force }).success).toBe(false);
+        }
+    });
     it("accepts private visibility without adding defaults to updates", () => {
         expect(createIssueSchema.parse({ title: "Private", visibility: "private" }).visibility).toBe("private");
         expect(createIssueSchema.parse({ title: "Open" }).visibility).toBe("open");

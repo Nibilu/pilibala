@@ -3,7 +3,7 @@ import { issueThreadInteractionAttentionAgentAllowed } from "./issue-thread-inte
 import { assertAgentInteraction } from "./agent-interaction-policy.js";
 import { instancePublicOrigin, mayContainInventedHostLink, relativizeInventedHostLinks } from "./agent-invented-host-links.js";
 import { currentPluginInteractionOrigin } from "./plugin-interaction-context.js";
-import type { IssueDisplayStatus, IssueInboxArchiveFilter, IssueReviewAttentionPath } from "@pilibalaai/shared";
+import type { IssueDisplayStatus, IssueInboxArchiveFilter, IssueReviewAttentionPath, IssueSubtaskProgress } from "@pilibalaai/shared";
 import { issueDisplayStatusSql } from "./issue-display-status.js";
 import { notifyStrandedAgentStatus, notifyActiveRunSilence } from "./live-run-recovery-notifications.js";
 import { finishedIdleWake } from "./idle-work-proof.js";
@@ -1936,7 +1936,8 @@ export function parseStatusFilter(
 export type IssueListPhase =
   | "candidates" | "query" | "labels" | "active_runs" | "user_stats" | "read_stats" | "last_activity"
   | "archives" | "active_archives" | "blocked_by" | "live_descendants" | "attention"
-  | "blocker_attention" | "review_attention" | "blocked_inbox_attention";
+  | "blocker_attention" | "review_attention" | "blocked_inbox_attention"
+  | "subtask_progress";
 
 export interface IssueListOptions {
   /** Wraps each internal read so callers can report per-phase timing. */
@@ -3791,6 +3792,49 @@ async function liveDescendantCountMapForIssues(
     }
   }
 
+  return map;
+}
+
+/**
+ * Direct-subtask completion counts per task. `total` counts every direct child
+ * — matching the parent-done gate and the all-children-terminal wake, which
+ * both include hidden children — and `completed` counts done or cancelled ones.
+ */
+async function subtaskProgressMapForIssues(
+  dbOrTx: any,
+  companyId: string,
+  issueIds: string[],
+): Promise<Map<string, IssueSubtaskProgress>> {
+  const map = new Map<string, IssueSubtaskProgress>();
+  const uniqueIssueIds = [...new Set(issueIds)];
+  if (uniqueIssueIds.length === 0) return map;
+  for (const issueIdChunk of chunkList(
+    uniqueIssueIds,
+    ISSUE_LIST_RELATED_QUERY_CHUNK_SIZE,
+  )) {
+    const rows = await dbOrTx
+      .select({
+        parentId: issues.parentId,
+        total: sql<number>`count(*)::int`,
+        completed:
+          sql<number>`count(*) filter (where ${issues.status} in ('done', 'cancelled'))::int`,
+      })
+      .from(issues)
+      .where(
+        and(
+          eq(issues.companyId, companyId),
+          inArray(issues.parentId, issueIdChunk),
+        ),
+      )
+      .groupBy(issues.parentId);
+    for (const row of rows) {
+      if (!row.parentId) continue;
+      map.set(row.parentId, {
+        total: Number(row.total),
+        completed: Number(row.completed),
+      });
+    }
+  }
   return map;
 }
 
@@ -8568,6 +8612,7 @@ export function issueService(db: Db) {
           reviewAttentionByIssueId,
           blockedInboxAttentionByIssueId,
         ],
+        subtaskProgressByIssueId,
       ] = await Promise.all([
         timePhase("labels", () => withIssueLabels(db, rows)),
         filters?.listProjection === "index"
@@ -8625,6 +8670,7 @@ export function issueService(db: Db) {
                 ? timePhase("blocked_inbox_attention", () => listIssueBlockedInboxAttentionMap(db, companyId, rows, readExternalReviewWaits))
                 : Promise.resolve(new Map<string, IssueBlockedInboxAttention>()),
             ] as const)),
+        timePhase("subtask_progress", () => subtaskProgressMapForIssues(db, companyId, issueIds)),
       ]);
       const withRuns = withActiveRuns(withLabels, runMap);
       const statsByIssueId = new Map(
@@ -8676,6 +8722,9 @@ export function issueService(db: Db) {
                     liveDescendantCountByIssueId.get(row.id)?.running ?? 0,
                 }
               : {}),
+            ...(subtaskProgressByIssueId.has(row.id)
+              ? { subtaskProgress: subtaskProgressByIssueId.get(row.id) }
+              : {}),
           };
         });
       }
@@ -8721,6 +8770,9 @@ export function issueService(db: Db) {
                 runningDescendantCount:
                   liveDescendantCountByIssueId.get(row.id)?.running ?? 0,
               }
+            : {}),
+          ...(subtaskProgressByIssueId.has(row.id)
+            ? { subtaskProgress: subtaskProgressByIssueId.get(row.id) }
             : {}),
           ...deriveIssueUserContext(row, contextUserId, {
             isUnreadForMe: statsByIssueId.get(row.id)?.isUnreadForMe ?? false,

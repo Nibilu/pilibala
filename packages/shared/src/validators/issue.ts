@@ -1112,6 +1112,11 @@ export const updateIssueSchema = objectWithoutDefaults(
     reopen: z.boolean().optional(),
     resume: z.boolean().optional(),
     interrupt: z.boolean().optional(),
+    /**
+     * Bypass the open-subtask soft gate when completing a parent task
+     * (`status: "done"`). Rejected with `issue_open_children` details otherwise.
+     */
+    force: z.boolean().optional(),
     /** Assignment-only handoff; the following structured goal action owns the wake. */
     deferWakeForGoal: z.boolean().optional(),
     hiddenAt: z.string().datetime().nullable().optional(),

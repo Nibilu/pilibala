@@ -803,6 +803,13 @@ export type IssueSummary = Pick<Issue, "id" | "companyId" | "title" | "identifie
     subtaskCount?: number;
     unreadSubtaskCount?: number;
 };
+/** Derived "x/y subtasks completed" over a task's direct children. */
+export interface IssueSubtaskProgress {
+    /** Direct subtasks that are done or cancelled. */
+    completed: number;
+    /** All direct subtasks, regardless of state. */
+    total: number;
+}
 export interface Issue {
     /** Read-only status for task presentation; never use it for execution admission. */
     displayStatus?: IssueDisplayStatus;
@@ -928,6 +935,8 @@ export interface Issue {
     liveDescendantCount?: number;
     /** Descendants whose run started; excludes runs still waiting for an agent slot. */
     runningDescendantCount?: number;
+    /** Derived completion over direct subtasks; present on list rows with subtasks. */
+    subtaskProgress?: IssueSubtaskProgress;
     relatedWork?: IssueRelatedWorkSummary;
     referencedIssueIdentifiers?: string[];
     planDocument?: IssueDocument | null;

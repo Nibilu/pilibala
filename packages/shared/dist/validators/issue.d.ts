@@ -1885,6 +1885,7 @@ export declare const updateIssueSchema: z.ZodObject<{
     reopen: z.ZodOptional<z.ZodBoolean>;
     resume: z.ZodOptional<z.ZodBoolean>;
     interrupt: z.ZodOptional<z.ZodBoolean>;
+    force: z.ZodOptional<z.ZodBoolean>;
     deferWakeForGoal: z.ZodOptional<z.ZodBoolean>;
     hiddenAt: z.ZodOptional<z.ZodNullable<z.ZodString>>;
 }, z.core.$strip>;

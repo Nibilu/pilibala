@@ -18,6 +18,7 @@ import { PanelProvider } from "./context/PanelContext";
 import { SidebarProvider } from "./context/SidebarContext";
 import { DialogProvider } from "./context/DialogContext";
 import { TaskCancellationProvider } from "./context/TaskCancellationContext";
+import { TaskCompletionProvider } from "./context/TaskCompletionContext";
 import { EditorAutocompleteProvider } from "./context/EditorAutocompleteContext";
 import { applyLiveEventFreeQueryDefaults } from "./lib/live-reconcile";
 import { PrimaryAgentProvider } from "./context/PrimaryAgentProvider";
@@ -157,7 +158,9 @@ getOrCreatePilibalaReactRoot(window, rootElement).render(
                             <PluginLauncherProvider>
                               <DialogProvider>
                                 <TaskCancellationProvider>
+                                <TaskCompletionProvider>
                                 <DesignSandboxProvider><CompanyVoiceCalls><CompanyLinkPreviews><App /></CompanyLinkPreviews></CompanyVoiceCalls></DesignSandboxProvider>
+                                </TaskCompletionProvider>
                                 </TaskCancellationProvider>
                               </DialogProvider>
                             </PluginLauncherProvider>

@@ -1198,6 +1198,7 @@ export type {
   CompactIssue,
   IssueInboxArchiveFilter,
   IssueSummary,
+  IssueSubtaskProgress,
   Issue,
   IssueVisibility,
   IssuePrivacyConstraints,

@@ -8,9 +8,11 @@ import {
 import { useAccountBoundMutation } from "./useAccountBoundMutation";
 import { SubtaskCancellationError, TaskCancellationDismissedError, useTaskCancellation } from "./useTaskCancellation";
 import type { Issue } from "@pilibalaai/shared";
-import { describeError, isTransientError } from "@/api/errors";
+import { describeError, errorCodes, isTransientError } from "@/api/errors";
+import { ApiError } from "@/api/api-error";
 import { issuesApi, type IssueUpdateResponse } from "@/api/issues";
 import { useToastActions } from "@/context/ToastContext";
+import { useConfirmTaskCompletion, type OpenSubtask } from "@/context/TaskCompletionContext";
 import { useConnectivityStore } from "@/lib/connectivity";
 import { applyOptimisticIssueFieldUpdate, matchesIssueRef } from "@/lib/optimistic-issue-comments";
 import { queryKeys } from "@/lib/queryKeys";
@@ -43,6 +45,18 @@ export function isReplayableIssueUpdate(data: Record<string, unknown>): boolean 
 
 function isIssueLike(value: unknown): value is Issue {
   return !!value && typeof value === "object" && typeof (value as Issue).id === "string";
+}
+
+/** Open subtasks from a rejected parent completion (`issue_open_children` 422). */
+export function issueOpenChildrenFromError(error: unknown): OpenSubtask[] | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null;
+  if (!errorCodes(error).includes("issue_open_children")) return null;
+  const details = (error.body as { details?: { openChildren?: unknown } } | null)?.details;
+  const raw = details?.openChildren;
+  if (!Array.isArray(raw)) return null;
+  const children = raw.filter((item): item is OpenSubtask =>
+    !!item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string");
+  return children.length > 0 ? children : null;
 }
 
 /**
@@ -189,6 +203,7 @@ export function useUpdateIssueMutation(options: UseUpdateIssueMutationOptions): 
   const connectivity = useConnectivityStore();
   const cancelTask = useTaskCancellation();
   const { companyId, invalidateKeys, onSuccess, onSettled, action = "update the task" } = options;
+  const completionConfirm = useConfirmTaskCompletion();
 
   const mutationOptions = {
     waitForTurn: (variables: UpdateIssueVariables) => issueWriteTurns.get(variables)?.ready,
@@ -211,11 +226,26 @@ export function useUpdateIssueMutation(options: UseUpdateIssueMutationOptions): 
     onSuccess: (result: IssueUpdateResponse, variables: UpdateIssueVariables) => {
       onSuccess?.(result, variables);
     },
-    onError: (error: Error, _variables: UpdateIssueVariables, context: UpdateIssueContext | undefined) => {
+    onError: (error: Error, variables: UpdateIssueVariables, context: UpdateIssueContext | undefined) => {
       if (context) rollbackOptimisticIssueUpdate(queryClient, context.refs, context.rollback);
       if (error instanceof TaskCancellationDismissedError) return;
       if (error instanceof SubtaskCancellationError) {
         pushToast({ title: "Some subtasks could not be canceled", body: error.message, tone: "error" });
+        return;
+      }
+      // The parent-done soft gate: the server named the open subtasks, so ask
+      // before completing anyway. Confirming resends the same update with
+      // `force: true`; dismissing is deliberate, so neither path toasts.
+      const openChildren = issueOpenChildrenFromError(error);
+      if (openChildren && variables.data.status === "done" && variables.data.force !== true && completionConfirm) {
+        void completionConfirm(openChildren).then((choice) => {
+          if (choice !== "force") return;
+          const { mutation, queued } = queue({
+            id: variables.id,
+            data: { ...variables.data, force: true },
+          });
+          mutation.mutate(queued);
+        });
         return;
       }
       // While the connection banner is up it already explains an outage.

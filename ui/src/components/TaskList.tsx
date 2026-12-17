@@ -142,6 +142,11 @@ export function TaskList({ items, allItems = items, initialColumns = defaultTask
           issue={issue} presentation="task" appearance="refreshed" density={density} issueLinkState={issueLinkState}
           archiveAction={getArchiveAction?.(issue)}
           unreadState={item.unread ? "visible" : "hidden"}
+          titleSuffix={issue.subtaskProgress ? (
+            <span className="ml-1.5 text-xs text-muted-foreground">
+              {issue.subtaskProgress.completed}/{issue.subtaskProgress.total} sub-task{issue.subtaskProgress.total !== 1 ? "s" : ""}
+            </span>
+          ) : undefined}
           treeGuides={depth} chevronInGuide={depth > 0 && children.length > 0}
           leadingControl={children.length ? (
             <Button variant="ghost" size="icon-xs" className="task-row-disclosure" aria-label={`${expanded ? "Collapse" : "Expand"} ${issue.title}`} aria-expanded={expanded} onClick={() => {

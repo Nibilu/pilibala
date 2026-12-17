@@ -4141,6 +4141,18 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     ...childIssues.filter((task) => task.parentId === issue?.id),
     ...(createdTasksQuery.data ?? EMPTY_ISSUES),
   ], [childIssues, createdTasksQuery.data, issue?.id]);
+  // Derived "x/y subtasks completed" over direct children; mirrors the
+  // parent-done gate (done|cancelled counts as finished). Informational only —
+  // never a status mirror.
+  const detailSubtaskProgress = useMemo(() => {
+    if (!issue) return null;
+    const direct = childIssues.filter((task) => task.parentId === issue.id);
+    if (direct.length === 0) return null;
+    return {
+      total: direct.length,
+      completed: direct.filter((task) => task.status === "done" || task.status === "cancelled").length,
+    };
+  }, [issue, childIssues]);
   const resolvedTasksTab = useMemo(() => {
     if (tasksTab) return tasksTab;
     if (!streamlinedTaskDetailEnabled) return undefined;
@@ -7982,6 +7994,17 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
         {!streamlinedTaskDetailEnabled ? (
           <span className="shrink-0 font-mono text-sm text-muted-foreground">
             {issue.identifier ?? issue.id.slice(0, 8)}
+          </span>
+        ) : null}
+        {detailSubtaskProgress ? (
+          <span
+            data-slot="task-subtask-progress"
+            data-testid="issue-subtask-progress"
+            className="shrink-0 text-xs tabular-nums text-muted-foreground"
+            title={`${detailSubtaskProgress.completed} of ${detailSubtaskProgress.total} subtasks completed`}
+          >
+            {detailSubtaskProgress.completed}/{detailSubtaskProgress.total}{" "}
+            subtask{detailSubtaskProgress.total === 1 ? "" : "s"}
           </span>
         ) : null}
         {headerWaiting ? (

@@ -10,6 +10,7 @@ import { createConnectivityStore, ConnectivityProvider, type ConnectivityStore }
 import { createAppQueryClient } from "@/lib/query-client";
 import { queryKeys } from "@/lib/queryKeys";
 import { TaskCancellationProvider } from "@/context/TaskCancellationContext";
+import { TaskCompletionProvider } from "@/context/TaskCompletionContext";
 import {
   isReplayableIssueUpdate,
   mapIssuesInQueryData,
@@ -99,7 +100,7 @@ describe("useUpdateIssueMutation", () => {
       root.render(
         <QueryClientProvider client={queryClient}>
           <ConnectivityProvider store={store}>
-            <TaskCancellationProvider><Harness /></TaskCancellationProvider>
+            <TaskCancellationProvider><TaskCompletionProvider><Harness /></TaskCompletionProvider></TaskCancellationProvider>
           </ConnectivityProvider>
         </QueryClientProvider>,
       );
@@ -475,5 +476,56 @@ describe("useUpdateIssueMutation", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(mockPushToast).not.toHaveBeenCalled();
+  });
+
+  const openChildren = [
+    { id: "issue-2", identifier: "PAP-2", title: "Build the API", status: "in_progress" },
+    { id: "issue-3", identifier: "PAP-3", title: "Write the notes", status: "todo" },
+  ];
+  const openChildrenError = () => new ApiError("issue_open_children", 422, {
+    error: "Cannot complete this task: 2 subtasks are still open (PAP-2, PAP-3).",
+    code: "issue_open_children",
+    details: { code: "issue_open_children", openChildren },
+  });
+
+  it("asks before completing a parent with open subtasks, then resends with force", async () => {
+    mockUpdate.mockRejectedValueOnce(openChildrenError()).mockResolvedValue({ ...issue({ status: "done" }), changes: {} });
+    render();
+    await act(async () => current.mutate({ id: "PAP-1", data: { status: "done" } }));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector("h2")?.textContent).toBe("Complete this task with 2 open subtasks?");
+    expect(dialog.textContent).toContain("Build the API");
+    expect(dialog.textContent).toContain("Write the notes");
+    expect(mockUpdate).toHaveBeenCalledExactlyOnceWith("PAP-1", { status: "done" });
+    await choose("Complete anyway");
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
+    expect(mockUpdate).toHaveBeenLastCalledWith("PAP-1", { status: "done", force: true });
+    expect(mockPushToast).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("keeps the task open when the completion is dismissed", async () => {
+    mockUpdate.mockRejectedValueOnce(openChildrenError());
+    render();
+    await act(async () => current.mutate({ id: "PAP-1", data: { status: "done" } }));
+    await choose("Not yet");
+    expect(mockUpdate).toHaveBeenCalledExactlyOnceWith("PAP-1", { status: "done" });
+    expect(mockPushToast).not.toHaveBeenCalled();
+    expect(statusIn(queryKeys.issues.detail("PAP-1"))).toBe("todo");
+    expect(statusIn(queryKeys.issues.list("company-1"))).toBe("todo");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("does not ask again when the forced completion is rejected for another reason", async () => {
+    mockUpdate
+      .mockRejectedValueOnce(openChildrenError())
+      .mockRejectedValueOnce(new ApiError("forbidden", 403, { error: "forbidden" }));
+    render();
+    await act(async () => current.mutate({ id: "PAP-1", data: { status: "done" } }));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await choose("Complete anyway");
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(mockPushToast).toHaveBeenCalledWith(expect.objectContaining({ tone: "error" }));
   });
 });

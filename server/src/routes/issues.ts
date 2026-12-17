@@ -15478,6 +15478,8 @@ export function issueRoutes(
         reopen: reopenRequested,
         resume: resumeRequested,
         interrupt: interruptRequested,
+        /** Never reaches the service: it only unlocks the open-subtask done gate. */
+        force: forceRequested,
         deferWakeForGoal,
         hiddenAt: hiddenAtRaw,
         expectedExecutionPolicy,
@@ -15485,6 +15487,12 @@ export function issueRoutes(
         onBehalfOfUserId: _requestedOnBehalfOfUserId,
         ...updateFields
       } = req.body;
+      if (forceRequested !== undefined && forceRequested !== true) {
+        throw unprocessable("force must be true when provided");
+      }
+      if (forceRequested === true && updateFields.status !== "done") {
+        throw unprocessable("force requires status: done");
+      }
       if (
         (rawCommentKvLabels !== undefined || rawCommentSchemaBlocks !== undefined) &&
         !commentBody
@@ -15702,6 +15710,51 @@ export function issueRoutes(
           reviewPolicy: existing.reviewPolicy,
         });
       }
+      // Completing a parent task is gated on its subtasks: a parent cannot move
+      // to done while a direct child is still open, unless the caller forces it
+      // (the UI confirms before sending `force: true`). Cancelling stays
+      // unrestricted, and the all-children-terminal assignee wake is unchanged.
+      let forcedOpenChildIdentifiers: string[] = [];
+      if (updateFields.status === "done" && existing.status !== "done") {
+        const openChildren = await db
+          .select({
+            id: issueRows.id,
+            identifier: issueRows.identifier,
+            title: issueRows.title,
+            status: issueRows.status,
+          })
+          .from(issueRows)
+          .where(
+            and(
+              eq(issueRows.companyId, existing.companyId),
+              eq(issueRows.parentId, existing.id),
+              notInArray(issueRows.status, ["done", "cancelled"]),
+            ),
+          )
+          .orderBy(asc(issueRows.issueNumber));
+        if (openChildren.length > 0) {
+          const openIdentifiers = openChildren.map((child) => child.identifier ?? child.id);
+          if (forceRequested !== true) {
+            throw unprocessable(
+              `Cannot complete this task: ${openChildren.length} subtask${openChildren.length === 1 ? " is" : "s are"} still open (${openIdentifiers.join(", ")}). Finish or cancel ${openChildren.length === 1 ? "it" : "them"} first, or resend this update with force: true to complete the task anyway.`,
+              {
+                code: "issue_open_children",
+                openChildren: openChildren.map((child) => ({
+                  id: child.id,
+                  identifier: child.identifier,
+                  title: child.title,
+                  status: child.status,
+                })),
+              },
+            );
+          }
+          forcedOpenChildIdentifiers = openIdentifiers;
+        }
+      }
+      const openChildrenCompletionActivityDetails =
+        forcedOpenChildIdentifiers.length > 0
+          ? { force: true, forcedOpenChildren: forcedOpenChildIdentifiers }
+          : {};
       const shouldCancelActiveRunForCancelledStatus =
         req.actor.source !== "mcp_oauth" && existing.status !== "cancelled" && updateFields.status === "cancelled";
       if (resumeRequested === true && !commentBody) {
@@ -16671,6 +16724,7 @@ export function issueRoutes(
             details: {
               ...updateFields,
               ...parentAdjustedActivityDetails,
+              ...openChildrenCompletionActivityDetails,
               identifier: updated.identifier,
               authorizationReason: issueMutationAuthorizationReason,
               changes,
@@ -17100,6 +17154,7 @@ export function issueRoutes(
           details: {
             ...updateFields,
             ...parentAdjustedActivityDetails,
+            ...openChildrenCompletionActivityDetails,
             identifier: issue.identifier,
             authorizationReason: issueMutationAuthorizationReason,
             changes: issueChanges,
