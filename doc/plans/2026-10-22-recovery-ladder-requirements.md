@@ -1,9 +1,9 @@
 # 恢复阶梯需求书:系统级状态模型、控制平面与分级恢复(Recovery Ladder v1.2)
 
-- 日期:2026-10-22(v1);2026-10-27(v1.2);2026-10-27(v1.3,实施范围确认)
+- 日期:2026-10-22(v1);2026-10-27(v1.2);2026-10-27(v1.3,实施范围确认);2026-12-17(v1.4,chat 来源 issue 交互后 disposition 规则,R14/§10,AMB-477 实证)
 - 状态:**v1 已交付**(S0-S11,dev HEAD 1a96f7e76,2026-10-22);v1.2 设计评审完成;**v1.3 为当前有效设计**——实施范围已确认(2026-10-27):**第一阶段只做处理机制**(R11/R12+S13-S17,公司内医生挑选逻辑维持现状),**一等公民诊断主体(R13/S18)整体暂缓至第二阶段**。
 - **正本**:本文件(fork 仓库 `doc/plans/2026-10-22-recovery-ladder-requirements.md`)。伴生镜像:Pilibala 顶层任务 **AMB-98** plan 文档 `3b3347f8`(与正本同步,注明对应 commit);artifacts 文档 `09c11645` 为事故取证。同步约定:改正本必须同轮同步伴生镜像并注明 commit(§9)。
-- 来源:AMB-86 / AMB-90 / AMB-96 / AMB-97 事故取证(2026-10-22);**AMB-116 / AMB-117 事故取证(2026-10-27)**。
+- 来源:AMB-86 / AMB-90 / AMB-96 / AMB-97 事故取证(2026-10-22);**AMB-116 / AMB-117 事故取证(2026-10-27)**;**AMB-477 事故取证(2026-12-17,v1.4)**。
 - 决策约束:不向 upstream 提 issue(非致命不提);实现落在本地 fork、低耦合、便于 rebase;涉及系统级改动前先提交本地并 fetch upstream 对齐(用户流程约定)。
 - E2E 验收实例:AMB-86 / AMB-90 / AMB-96 / AMB-97(§6);AMB-116/117(v1.2 增量,§6)。
 
@@ -119,6 +119,7 @@ L3 用户兜底      board 决策(现有语义,保持不变)
 | AMB-90 | `session_binding.resume_policy_refusal` | L2 全链路主用例:三选一提案→授权/超时→执行→验证→归还 | blocked(保持,不手动解决) |
 | AMB-97 | (医生链路参照) | 人工已走完诊断→批准→执行→验证→收口;行为基线 | done |
 | AMB-116/117 | `session_lifecycle.resume_failed`(L0,bounded) | **v1.2 增量**:failed repair run → 分类消费 → fresh-session 重试 → 耗尽升级 → 看门人回填;S13-S16 验收实例 | AMB-116 in_progress(存量卡死);AMB-117 blocked(stranded,board) |
+| AMB-477 | (无错误分类——disposition 重复唤醒,chat 来源 issue) | **v1.4 增量(R14)**:chat 来源 issue 成功投递后零修复唤醒;S19 验收实例 | in_progress(死锁修复与投递核实已完成,仅余 disposition 记账缺口) |
 
 ## 7. 权限与安全边界
 
@@ -140,3 +141,45 @@ L3 用户兜底      board 决策(现有语义,保持不变)
 - **伴生镜像**:Pilibala 任务内 document(如 AMB-98 plan)——agent 可读层,与正本同内容,标注对应 commit;任务内另有 artifacts 文档承载事故取证。
 - 同步约定:修改设计必须同轮更新两处并在伴生镜像注明 commit;任务评论只做变更审计摘要,不承载设计正文。
 - 系统级需求一律进正本(不散落任务评论);事故任务(AMB-116/117 等)留在业务公司,经 §6 映射表与链接关联。
+
+## 10. 模型交互结束后的 disposition 规则:chat 来源 issue 与普通 issue(v1.4,2026-12-17 增补,AMB-477 实证)
+
+### 10.1 实证与动机
+- **AMB-477(Discord DM 来源,2026-12-16/17)**:模型交互、评论落板、出站投递全部正常——PostgreSQL 死锁修复后 4 条回复核实送达 Discord DM(provider_message_id 齐全,零新增死锁)。但成功 run 结束后仍连续派发 disposition 修复唤醒:3 个 deliberate_wait_without_target hold(`2abbcfff`/`081fdfff`/`288ae49b`),交付核实完成后仍冗余推理 2 run(`4de33a91`/`d8f44852`,后者被"打断以投递用户评论"机制取消,用户侧呈现为"报错 retry 状态")。
+- **AMB-135("今天几号",2026-10-31,done)**:同一机制的首个案例——一行日期回答已上板后仍走完整阶梯(4 runs + 2 holds + 医生派发 + 诊断不可用通知);commit 99c9fec1b1 因其引入 allow_self 交付认可。**AMB-477 是该修复未覆盖的第二阶缺口**(见 10.3 印记矩阵)。
+- 根因:`reconcileDispositionRepair` 的"留言即处置"认可集只有 `allow_self` 评论(99c9fec1b1)与 ACP 完成信号(AMB-250);而 chat 来源 issue 的实际投递证据是 `allow_chat_run_presentation` 印记或 run-final 镜像评论(`internal_agent_write`)+ published `chat_publications` 行——均不在认可集内。run-final 镜像被排除是**有意设计**(它对每个 run 都存在,一概接受将使阶梯失效);但 chat 投递印记被排除是缺口。
+
+### 10.2 分类确认(chat 类 vs chat 来源 vs 普通)
+- 依 §1.1:**chat 类 issue = `conversationAgentId` 置位**(Chat 页"Chat with X"任务,会话即任务,共 27 例);**IM 来源 issue(Discord/Telegram/Slack/Feishu 的 DM 或 channel 消息所建,如 AMB-477/474/442)不是 chat 类**——`conversationAgentId` 为空,其会话关联走 `chat_conversations.issue_id` 外键,本体是普通 issue + chat 来源绑定。
+- 现有阶梯因此把 AMB-477 当普通工作 issue 对待(成功 run 无处置 → 派发修复),与"回复已送达聊天、会话由用户驱动"的实际语义冲突——这是需求缺口,不是分类错误。
+
+### 10.3 R14 交互后 disposition 规则(新增需求)
+- **R14a(chat 来源 issue)**:存在 `chat_conversations.issue_id` 绑定的 issue(含 DM 与 IM channel),成功 run 且其轮次输出已投递至来源会话——证据满足其一即可:①该 run 产出评论带 `allow_chat_run_presentation` 印记;②run-final 镜像评论存在且对应 `chat_publications` 行 `state=published`——即记为 **delivered-to-conversation** 处置:`reconcileDispositionRepair` 不创建、不延续 deliberate_wait hold;issue 不自动 done(会话持续语义,用户后续消息即自然唤醒);投递失败/endpoint attention 等异常仍走既有分类与阶梯。
+- **R14b(chat 类 issue)**:`conversationAgentId` 置位的"Chat with"任务同样适用 R14a(会话即任务,阶梯不应以 done 为处置目标)。
+- **R14c(普通 issue)**:无 chat 来源绑定的工作 issue 维持现状阶梯;allow_self 交付认可(99c9fec1b1)与 ACP 完成信号(AMB-250)继续有效。
+- **实现约束**:全部在控制平面(服务端 recovery 侧)判定,**不需要任何 adapter/hermes 侧改动**;与既有两条认可路径正交,只增不删,失败方向 = 今日行为(无该评论/投递证据时阶梯照旧)。
+- 对"是否应把 `internal_agent_write` 一概认可"的回答:**不**——run-final 镜像对每个 run 都存在,一概认可使阶梯失效(99c9fec1b1 的设计决策仍然成立);R14 只把"已投递至 chat 会话"这一可验证子集纳入认可。
+
+### 10.4 机制来源与 adapter 适用性评估
+- **来源确认:原版 paperclip(上游)机制,非 pilibala 新增**——upstream/master 实证含有 `server/src/services/recovery/legacy-continuation.ts`(`decideLegacyContinuation`)、`deliberate_wait_without_target` 与 disposition-repair 测试(git grep 实证);本仓库该文件最早 commit f2f8085dd7(2026-08-20,#11817)早于品牌切换(90c3023ff3,2026-10-28);§5 上游比对(2026-10-27,355 commits)亦记载上游 `run_not_successful` skip 语义未变。**pilibala 增补** = allow_self 交付认可(99c9fec1b1,2026-10-31,因 AMB-135/133)与 R11/R12 阶梯扩展(v1.2)。
+- **adapter 矩阵**(生产 10 类;阶梯本身 adapter 无关,作用于一切成功 run,差异在各 lane 可自产的处置印记;印记分布为 agents×comments 实证):
+
+  | adapter(存量) | 自产 allow_self | ACP 完成信号 | 现状缺口 |
+  |---|---|---|---|
+  | hermes_local(26) | 可(部分路径,252 条实证;但 run-final 镜像固定 `internal_agent_write`) | 无 | chat 投递印记不被认可 → R14 |
+  | hermes_gateway(5) | 少量(2 条) | 无 | 镜像路径同缺口(internal 88 条)→ R14 |
+  | pi_local(35) | 可(30 条) | 无 | 镜像路径同缺口 |
+  | codex_local(4)/opencode_local(5) | 可(80/6 条) | 有(acpx lane) | 基本无缺口 |
+  | process(23)/pilibala_runner(2)/cursor/gemini/kimi(3) | 未实证 | 部分(acpx lane) | 由 R14 控制平面判定统一兜底 |
+
+- **是否仍需要该机制:需要,但触发面必须豁免已投递的 chat 轮次。**原始动机(防止任务以"说了一句"静默腐烂,AMB-133 实证)对工作类 issue 依然成立;对 chat 来源 issue,成功投递后继续派发修复是纯开销(AMB-135:4 runs+2 holds 回答一个日期问题;AMB-477:交付核实后仍 2 次冗余 run),且用户可感知为"重复推理/报错 retry"。
+
+### 10.5 实施分解(S19)
+| # | 子任务 | 测试 | 备注 |
+|---|---|---|---|
+| S19 | R14 控制平面判定:`reconcileDispositionRepair` 顶部(chat 来源投递豁免,先于 episode 解析,复用 99c9fec1b1 的落点模式) | 单测:AMB-477 实录形态两路(`allow_chat_run_presentation` 印记;镜像评论 + published publication)+ 回归(普通 issue 无处置仍派发;allow_self/ACP 认可不变) | 豁免只增不删;与 §3.1 权限边界无交集(纯只读判定) |
+
+### 10.6 非目标
+- 不新增 issue status;不要求(也不禁止)chat 来源 issue 被人工标记 done——R14 只豁免"成功投递"后的自动修复派发,人工仍可按需收尾任务。
+- 不改 hermes/adapter 侧任何代码;不向 upstream 提 issue(§8 约定)。
+- 不把 `internal_agent_write` 一概认可(见 10.3)。
