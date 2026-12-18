@@ -211,6 +211,28 @@ describeEmbeddedPostgres("Execution-backed task presentation", () => {
     expect((await displayStatus(f.issueId)).displayStatus).toBe("in_review");
   });
 
+  it.each(["succeeded", "cancelled"] as const)("shows an idle external chat-channel task as Todo after the turn settles, matching upstream's fallback (AMB-492, run %s)", async (status) => {
+    const f = await fixture();
+    await ctx.db.update(issues).set({ monitorNextCheckAt: null, executionPolicy: null, originKind: "chat_channel" }).where(eq(issues.id, f.issueId));
+    await ctx.db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, issueId: f.issueId, status });
+    // Upstream parity: the stored lifecycle status never leaves in_progress —
+    // only the projection returns to Todo, so the animated In Progress glyph
+    // leaves the task list while the conversation thread stays the wake.
+    expect(await displayStatus(f.issueId)).toEqual({ status: "in_progress", displayStatus: "todo" });
+    expect(await issueService(ctx.db).count(f.companyId, { displayStatus: "todo" })).toBe(1);
+    // An active run still wins over the chat fallback in every origin.
+    await ctx.db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, issueId: f.issueId, status: "running" });
+    expect((await displayStatus(f.issueId)).displayStatus).toBe("in_progress");
+  });
+
+  it("keeps an internal Agent Chat conversation In Progress between turns instead of the external fallback", async () => {
+    const f = await fixture();
+    await ctx.db.update(issues).set({ monitorNextCheckAt: null, executionPolicy: null, originKind: "chat_channel",
+      conversationAgentId: f.agentId, conversationUserId: f.actor.userId, conversationState: "active" }).where(eq(issues.id, f.issueId));
+    await ctx.db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, issueId: f.issueId, status: "succeeded" });
+    expect(await displayStatus(f.issueId)).toEqual({ status: "in_progress", displayStatus: "in_progress" });
+  });
+
   it("shows an overdue monitor behind a resolved no-replay execution hold as Blocked, not Monitoring", async () => {
     const f = await fixture();
     await ctx.db.update(issues).set({ monitorNextCheckAt: new Date(Date.now() - 60 * 60_000) }).where(eq(issues.id, f.issueId));

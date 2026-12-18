@@ -16,6 +16,13 @@ const DISPLAYED_NO_REPLAY_HOLD_CAUSES = EXECUTION_RECONCILIATION_CAUSES
  * work returned to the backlog, so the final fallback keeps the lifecycle
  * status instead of reporting todo. Sampling different projections at
  * different moments (dashboard vs task list) must not flip the label.
+ *
+ * Exception (AMB-492, upstream parity): an external chat-channel task (origin
+ * `chat_channel` without an Agent Chat conversation identity) displays Todo
+ * again once execution settles. Upstream reaches the same visible outcome via
+ * its `ELSE 'todo'` fallback — the conversation thread is the durable wait and
+ * the person's next message is the natural wake, so an idle chat row keeps no
+ * animated In Progress glyph. The stored lifecycle status is untouched.
  */
 export function issueDisplayStatusSql(): SQL<IssueDisplayStatus> {
   // Drizzle removes column qualifiers in a single-table SELECT. Keep these
@@ -62,5 +69,8 @@ export function issueDisplayStatusSql(): SQL<IssueDisplayStatus> {
       AND ${issues.executionPolicy}->'monitor' IS NOT NULL
       AND COALESCE(${issues.executionPolicy}#>>'{monitor,serviceName}', '') <> ${PROVIDER_QUOTA_MONITOR_SERVICE_NAME}
       THEN 'monitoring'
+    WHEN ${issues.originKind} = 'chat_channel'
+      AND ${issues.conversationAgentId} IS NULL
+      THEN 'todo'
     ELSE ${issues.status} END`;
 }

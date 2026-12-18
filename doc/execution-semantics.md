@@ -146,6 +146,15 @@ running run still displays **In Progress**; an open recovery action displays
 **Blocked**, a pending review stage or active pending thread interaction
 displays **In Review**, and an ordinary scheduled monitor displays
 **Monitoring** before the fallback keeps **In Progress**.
+
+External chat-channel tasks are the exception (AMB-492, upstream parity): an
+origin `chat_channel` task without an Agent Chat conversation identity displays
+**Todo** again once execution settles, matching upstream's `ELSE 'todo'`
+fallback. The conversation thread is the durable wait and the person's next
+message is the natural wake, so an idle chat row carries no animated In
+Progress glyph. The stored lifecycle status stays `in_progress`; a settled
+Slack/Speko thread keeps its existing **In Review** presentation while the
+conversation waits.
 These projections do not change stored lifecycle status, locks, admission,
 continuation authority, or recovery. Human-owned tasks retain their explicit
 ownership status.
