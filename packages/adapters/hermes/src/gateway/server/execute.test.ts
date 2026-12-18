@@ -1548,7 +1548,7 @@ describe("mapFinalResultForTest", () => {
         status: "failed",
         payload: { status: "failed", error, retry_not_before: "2099-01-01T00:05:00.000Z" },
       },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });
@@ -1574,7 +1574,7 @@ describe("mapFinalResultForTest", () => {
           retry_after: 120,
         },
       },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });
@@ -1592,7 +1592,7 @@ describe("mapFinalResultForTest", () => {
         status: "cancelled",
         payload: { status: "cancelled", error: "Gateway shutdown interrupted the run." },
       },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });
@@ -1608,7 +1608,7 @@ describe("mapFinalResultForTest", () => {
         status: "cancelled",
         payload: { status: "cancelled", error: "Stopped by operator." },
       },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });
@@ -1630,7 +1630,7 @@ describe("mapFinalResultForTest", () => {
           usage: { input_tokens: 12, output_tokens: 4 },
         },
       },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });
@@ -1647,7 +1647,7 @@ describe("mapFinalResultForTest", () => {
         status: "failed",
         payload: { status: "failed", error: { statusCode: 429, message: "slow down" } },
       },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });
@@ -1667,7 +1667,7 @@ describe("mapFinalResultForTest", () => {
   ])("keeps non-transient terminal error %j unclassified", (payload) => {
     const result = mapFinalResultForTest({
       terminal: { runId: "run-perm", status: "failed", payload },
-      outputChunks: [],
+      outputSegments: [],
       sessionKey: "session-key",
       strategy: "issue",
     });

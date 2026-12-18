@@ -408,6 +408,9 @@ describe("filter → stateful parser end-to-end (real CLI shape, AMB-254 UI pari
     const answer = entries.find((e) => e.kind === "assistant") as { text?: string };
     expect(answer.text).toBe("amb262-probe-9911");
     expect(kinds_).toContain("system"); // Hindsight lifecycle line
+  });
+});
+
 describe("parseHermesStdoutLine — inline diff gutter", () => {
   it("classifies a gutter diff line as stdout, not assistant", () => {
     const result = parseHermesStdoutLine("│ @@ -1,3 +1,4 @@", TS);
