@@ -12,11 +12,13 @@ it.each(["in_review", "in_progress"])("animates only the current in-progress gly
     const trigger = host.querySelector("button")!;
     await act(async () => trigger.click());
 
-    const option = document.querySelector('[role="dialog"] svg[aria-label="In Progress"]');
+    // The in-progress glyph is an HTML ring (fork-perf: SVG transform animations
+    // never composite), so match the glyph by its accessible name, not by tag.
+    const option = document.querySelector('[role="dialog"] [aria-label="In Progress"]');
     expect(option).toBeTruthy();
     const isInProgress = status === "in_progress";
     expect(option!.classList.contains("motion-safe:animate-spin")).toBe(isInProgress);
-    expect(trigger.querySelector("svg")!.classList.contains("motion-safe:animate-spin")).toBe(isInProgress);
+    expect(trigger.firstElementChild!.classList.contains("motion-safe:animate-spin")).toBe(isInProgress);
   } finally {
     await act(async () => root.unmount());
     host.remove();

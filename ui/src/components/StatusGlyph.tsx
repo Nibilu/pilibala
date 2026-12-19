@@ -7,7 +7,6 @@ import {
   CircleDashed,
   CircleDot,
   CircleMinus,
-  createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../lib/utils";
@@ -50,18 +49,12 @@ export type StatusGlyphStatus =
   | "cancelled"
   | "in_queue";
 
-// LoaderCircle uses a 9-unit radius. Keep its open arc, but use the same
-// 10-unit circle and unscaled stroke as the other task glyphs.
-const TaskProgressSpinner = createLucideIcon("TaskProgressSpinner", [
-  ["circle", { cx: "12", cy: "12", r: "10", pathLength: "100", strokeDasharray: "80 20", key: "progress" }],
-]);
-
-/** Status → Lucide icon. `in_queue` borrows the blocked icon; its colour var resolves to blue. */
+/** Status → Lucide icon. `in_queue` borrows the blocked icon; its colour var resolves to blue.
+ * `in_progress` is NOT here: it renders the custom {@link InProgressRing} below. */
 const STATUS_ICON: Record<string, LucideIcon> = {
   idle: Circle,
   backlog: CircleDashed,
   todo: Circle,
-  in_progress: TaskProgressSpinner,
   monitoring: Clock,
   in_review: CircleDot,
   done: CircleCheck,
@@ -82,17 +75,62 @@ interface StatusGlyphProps {
   title?: string;
 }
 
+/**
+ * The in-progress glyph as an HTML ring, not a spinning SVG.
+ *
+ * FORK-PERF (do not regress to an SVG spin on the next upstream sync): a CSS
+ * `transform` animation on an inline SVG element never leaves the renderer
+ * main thread in Chromium — every frame re-runs the full paint lifecycle over
+ * the whole document. Measured on the tasks board (:3104, 2 live rows):
+ * ~10-11% of a core per constantly-spinning glyph, ~0.1% with the animation
+ * paused, ~0.4% with this HTML ring (transform on an HTML element is
+ * composited). List pages show one glyph per in-progress row, so the old
+ * glyph made "a task list with running work" itself a CPU burner. Upstream
+ * (paperclip) still ships the SVG spin as of this writing.
+ */
+function InProgressRing({ px, cssVar, className, a11y }: {
+  px: number;
+  cssVar: string;
+  className?: string;
+  a11y: { role: "img"; "aria-label": string; title: string } | { "aria-hidden": true };
+}) {
+  return (
+    <span
+      {...a11y}
+      className={cn("inline-block shrink-0 rounded-full align-middle motion-safe:animate-spin", className)}
+      style={{
+        width: px,
+        height: px,
+        boxSizing: "border-box",
+        borderWidth: px >= 20 ? 2 : 1.5,
+        borderStyle: "solid",
+        borderColor: "currentColor",
+        borderTopColor: "transparent",
+        color: `var(${cssVar})`,
+        // Keep the rotation on the compositor even if a future refactor drops
+        // the Tailwind animation utility.
+        willChange: "transform",
+      } as CSSProperties}
+    />
+  );
+}
+
 export function StatusGlyph({ status, size = "md", className, title }: StatusGlyphProps) {
   const px = SIZE_PX[size];
-  const Icon = STATUS_ICON[status] ?? STATUS_ICON_DEFAULT;
   const cssVar = taskStatusIconVar[status] ?? taskStatusIconVarDefault;
   const a11y = title
-    ? ({ role: "img", "aria-label": title } as const)
+    ? ({ role: "img", "aria-label": title, title } as const)
     : ({ "aria-hidden": true } as const);
+
+  if (status === "in_progress") {
+    return <InProgressRing px={px} cssVar={cssVar} className={className} a11y={a11y} />;
+  }
+
+  const Icon = STATUS_ICON[status] ?? STATUS_ICON_DEFAULT;
   return (
     <Icon
       size={px}
-      className={cn("inline-block shrink-0 align-middle", status === "in_progress" && "motion-safe:animate-spin", className)}
+      className={cn("inline-block shrink-0 align-middle", className)}
       style={{ color: `var(${cssVar})` } as CSSProperties}
       {...a11y}
     >
