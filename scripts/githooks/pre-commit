@@ -7,8 +7,12 @@
 # at commit time so bad trees never exist to be merged.
 #
 # Intentional exceptions:
-#  - node_modules symlinks (120000 mode, pnpm .bin shims) stay allowed —
-#    they are deliberately tracked post-install.
+#  - node_modules/.bin shims stay allowed (symlinks directly; regular shims
+#    fall through to the size gate). Everything else under node_modules —
+#    including pnpm package symlinks — is rejected: the
+#    2026-12 upstream-sync squash merge swept 410 package symlinks into the
+#    fork history (e8f2d78755 in, 60adb511c8 out). .gitignore rules cannot
+#    untrack paths already in the index, so this gate is the only defense.
 #  - packages/*/dist build outputs are tracked on purpose (shared/dist etc.);
 #    only their size is limited by the blob gate below.
 
@@ -20,19 +24,25 @@ fail=0
 while IFS= read -r entry; do
   mode="${entry%% *}"                 # 100644 | 100755 | 120000
   path="${entry#* }"
-  case "$mode" in
-    120000) continue ;;               # symlink: fine everywhere
-  esac
+  # node_modules gate FIRST — before the symlink shortcut. Only node_modules/.bin
+  # shims (symlinks) may be tracked; every other node_modules entry, in any mode
+  # (including the directory itself), is rejected.
   case "$path" in
-    node_modules/*|*/node_modules/*)
-      if [ "$mode" = "100644" ] || [ "$mode" = "100755" ]; then
-        echo "COMMIT REJECTED [hard rule]: regular file under node_modules is not committable:" >&2
-        echo "  $path" >&2
-        echo "  (pnpm .bin symlinks are allowed; real payloads are not. Use an explicit path list, never 'git add -A -f'.)" >&2
-        fail=1
+    node_modules/.bin/*|*/node_modules/.bin/*)
+      if [ "$mode" = "120000" ]; then
+        continue                      # pnpm .bin shim symlink: trackable
       fi
+      ;;                              # regular .bin shim: falls to size gate below
+    node_modules|*/node_modules|node_modules/*|*/node_modules/*)
+      echo "COMMIT REJECTED [hard rule]: node_modules entry is not committable (only node_modules/.bin shims are):" >&2
+      echo "  $path (mode $mode)" >&2
+      echo "  (.gitignore cannot untrack paths already in the index; use an explicit path list, never 'git add -A' on a post-install tree.)" >&2
+      fail=1
       continue
       ;;
+  esac
+  case "$mode" in
+    120000) continue ;;               # symlink outside node_modules: fine
   esac
   # Size gate for everything else (covers dist/, binaries, vendored payloads).
   blob=$(git rev-parse --verify -q ":$path" 2>/dev/null || true)
