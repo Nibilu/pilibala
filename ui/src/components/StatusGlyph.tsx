@@ -81,12 +81,18 @@ interface StatusGlyphProps {
  * FORK-PERF (do not regress to an SVG spin on the next upstream sync): a CSS
  * `transform` animation on an inline SVG element never leaves the renderer
  * main thread in Chromium — every frame re-runs the full paint lifecycle over
- * the whole document. Measured on the tasks board (:3104, 2 live rows):
- * ~10-11% of a core per constantly-spinning glyph, ~0.1% with the animation
- * paused, ~0.4% with this HTML ring (transform on an HTML element is
- * composited). List pages show one glyph per in-progress row, so the old
- * glyph made "a task list with running work" itself a CPU burner. Upstream
- * (paperclip) still ships the SVG spin as of this writing.
+ * the whole document (traced: style recalc invalidated 60x/s with reason
+ * "Animation", plus IntersectionObserver/PrePaint/Layerize per frame).
+ * Measured on the tasks board (:3104, 2 spinning rows): ~10-11% of a core
+ * continuously, ~0.1% with the animations paused.
+ *
+ * The rotation is additionally frame-capped with `steps(12, end)` (inline
+ * `animation-timing-function` — wins over the Tailwind shorthand's `linear`
+ * while the class keeps supplying name/duration and the motion-safe/
+ * animate-none gating). Composited browsers pay ~nothing for either timing;
+ * browsers that tick the animation on the main thread are bounded at 12
+ * frames/s (~1/5 of the uncapped burn) with the classic 12-step activity
+ * indicator look. Upstream (paperclip) still ships the 60fps SVG spin.
  */
 function InProgressRing({ px, cssVar, className, a11y }: {
   px: number;
@@ -107,8 +113,12 @@ function InProgressRing({ px, cssVar, className, a11y }: {
         borderColor: "currentColor",
         borderTopColor: "transparent",
         color: `var(${cssVar})`,
-        // Keep the rotation on the compositor even if a future refactor drops
-        // the Tailwind animation utility.
+        // Cap frame production; `spin` reuses Tailwind's existing keyframes.
+        // The class above still owns name/duration and motion-safe/animate-none
+        // gating — this only overrides the timing function.
+        animationTimingFunction: "steps(12, end)",
+        // Keep the rotation eligible for compositor promotion in browsers that
+        // composite HTML transform animations.
         willChange: "transform",
       } as CSSProperties}
     />

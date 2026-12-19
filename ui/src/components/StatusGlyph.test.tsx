@@ -23,8 +23,11 @@ it("in_progress renders the composited HTML ring, never a spinning SVG", async (
     expect(glyph.tagName).toBe("SPAN");
     expect(glyph.querySelector("svg")).toBeNull();
     expect(glyph.classList.contains("motion-safe:animate-spin")).toBe(true);
-    // The rotation must be eligible for compositor promotion.
+    // The rotation must be eligible for compositor promotion…
     expect(glyph.style.willChange).toBe("transform");
+    // …and frame-capped: steps() bounds the per-frame lifecycle cost in
+    // browsers that tick CSS animations on the main thread.
+    expect(glyph.style.animationTimingFunction).toBe("steps(12, end)");
   } finally {
     await unmount();
   }
