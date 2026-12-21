@@ -464,6 +464,18 @@ function accountActionHref(
 }
 
 /**
+ * The broker-backed catalog app to connect under the Pilibala filter, or null when the
+ * row binds through its own (native or aggregator) setup. The broker holds the vendor
+ * credentials, so its route wins over a native route while this filter is active.
+ */
+export function brokerRouteApp(row: ConnectorRowModel, source: CatalogSource): AggregatorAppCatalogEntry | null {
+  if (source !== "pilibala" || row.slug === "open-connector") return null;
+  const catalogApp = row.upstreamCatalogApp ?? row.aggregatorApp;
+  const brokerRoutes = catalogApp?.routes.filter(route => route.provider === "open-connector") ?? [];
+  return catalogApp && brokerRoutes.length > 0 ? { ...catalogApp, routes: brokerRoutes } : null;
+}
+
+/**
  * The Apps landing page is the single connector catalog and account-management
  * surface. Connected providers sort first and expand in place to show every
  * account; unconnected providers retain the same catalog setup flows.
@@ -965,10 +977,12 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
       if (source === "all") return true;
       if (source === "installed") return isInstalled(row);
       // "pilibala" = what the self-hosted connector-clip broker provides: the broker's own
-      // entry, its curated catalog services, and broker-observed accounts once synced.
+      // entry, its curated catalog services (including ones with a native row, which carry
+      // the broker route on upstreamCatalogApp), and broker-observed accounts once synced.
       if (source === "pilibala") {
         return row.slug === "open-connector"
           || Boolean(row.aggregatorApp?.routes.some(route => route.provider === "open-connector"))
+          || Boolean(row.upstreamCatalogApp?.routes.some(route => route.provider === "open-connector"))
           || Boolean(row.upstreamApps?.some(snapshot => snapshot.provider === "open-connector" && snapshot.accounts.length > 0));
       }
       return isAppAggregator(source) && (
@@ -1077,6 +1091,18 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
   );
   const connectActionFor = (row: ConnectorRowModel) => {
     if (row.networkConnections || !setupEnabledFor(row)) return null;
+    // Under the Pilibala filter a broker-backed app binds through the broker (its vendor
+    // credentials live there), even when the app also has a native setup route.
+    const brokerApp = brokerRouteApp(row, source);
+    if (brokerApp) {
+      return {
+        label: "Connect",
+        title: undefined,
+        disabled: false,
+        oneClickHref: null,
+        onSelect: () => connectAggregator(brokerApp),
+      };
+    }
     const action = connectorAction(row, chatProviderVisible(row.slug, chatConnectorsEnabled), preselectedChatAgentId);
     return {
       label: action.label,

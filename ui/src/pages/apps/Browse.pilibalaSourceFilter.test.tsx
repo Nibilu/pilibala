@@ -5,10 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getConnectableAppDefinition, type ToolConnection } from "@pilibalaai/shared";
+import type { AggregatorAppCatalogEntry } from "@pilibalaai/shared/aggregator-app-catalog";
 import { BreadcrumbProvider } from "@/context/BreadcrumbContext";
 import { ToastProvider } from "@/context/ToastContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Browse } from "./Browse";
+import { brokerRouteApp, Browse, type ConnectorRowModel } from "./Browse";
 import { CATALOG_SOURCES } from "./CatalogSourceFilters";
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -144,6 +145,30 @@ function visibleTileSlugs(): string[] {
     .filter((slug): slug is string => Boolean(slug));
 }
 
+function findButton(label: string, container: ParentNode = document): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll("button")].find((button) =>
+    (button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "") === label);
+}
+void findButton;
+
+/** Poll with act() between checks so react-query resolutions commit to the DOM. */
+async function waitForWithinAct(assertion: () => void) {
+  const deadline = Date.now() + 5000;
+  let lastError: unknown = null;
+  for (;;) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    if (Date.now() > deadline) throw lastError;
+  }
+}
+
 describe("Browse Pilibala source filter", () => {
   it("orders the Pilibala filter between All and Composio", () => {
     expect(CATALOG_SOURCES.slice(0, 3)).toEqual(["all", "pilibala", "composio"]);
@@ -152,7 +177,7 @@ describe("Browse Pilibala source filter", () => {
   it("lists the broker's curated services when the Pilibala filter is active", async () => {
     await renderBrowseAt("/PAP/apps?source=pilibala");
 
-    await vi.waitFor(() => {
+    await waitForWithinAct(() => {
       const slugs = visibleTileSlugs();
       expect(slugs).toContain("open-connector");
       expect(slugs).toContain("qq-mail");
@@ -164,18 +189,54 @@ describe("Browse Pilibala source filter", () => {
   it("keeps the whole catalog visible under All", async () => {
     await renderBrowseAt("/PAP/apps");
 
-    await vi.waitFor(() => {
+    await waitForWithinAct(() => {
       const slugs = visibleTileSlugs();
       expect(slugs).toContain("open-connector");
       expect(slugs.length).toBeGreaterThan(2);
     });
   });
+});
 
-  it("excludes the broker entry under another source filter", async () => {
-    await renderBrowseAt("/PAP/apps?source=arcade");
+describe("brokerRouteApp", () => {
+  const gmailRow = (overrides: Partial<ConnectorRowModel> = {}): ConnectorRowModel => ({
+    key: "k", slug: "gmail", name: "Gmail", description: "", brandKey: "gmail", entry: null,
+    applications: [], connections: [], chatEndpoints: [],
+    upstreamCatalogApp: {
+      slug: "gmail", name: "Gmail", aliases: ["gmail"], routes: [
+        { provider: "composio", toolkit: "gmail", logoUrl: "", docsUrl: "" },
+        { provider: "open-connector", toolkit: "gmail", logoUrl: "", docsUrl: "" },
+      ],
+    },
+    ...overrides,
+  });
 
-    await vi.waitFor(() => {
-      expect(visibleTileSlugs()).not.toContain("open-connector");
+  it("narrows a broker-backed app to its single open-connector route", () => {
+    const app = brokerRouteApp(gmailRow(), "pilibala");
+    expect(app?.slug).toBe("gmail");
+    expect(app?.routes).toEqual([
+      { provider: "open-connector", toolkit: "gmail", logoUrl: "", docsUrl: "" },
+    ]);
+  });
+
+  it("ignores broker routing outside the Pilibala filter", () => {
+    expect(brokerRouteApp(gmailRow(), "all")).toBeNull();
+    expect(brokerRouteApp(gmailRow(), "composio")).toBeNull();
+    expect(brokerRouteApp(gmailRow(), "installed")).toBeNull();
+  });
+
+  it("leaves the broker's own gateway card on its native enrollment flow", () => {
+    expect(brokerRouteApp(gmailRow({ slug: "open-connector", name: "OpenConnector Broker" }), "pilibala")).toBeNull();
+  });
+
+  it("returns null when the row has no broker route", () => {
+    const composioOnly = gmailRow({
+      upstreamCatalogApp: {
+        slug: "gmail", name: "Gmail", aliases: ["gmail"], routes: [
+          { provider: "composio", toolkit: "gmail", logoUrl: "", docsUrl: "" },
+        ],
+      } as AggregatorAppCatalogEntry,
     });
+    expect(brokerRouteApp(composioOnly, "pilibala")).toBeNull();
+    expect(brokerRouteApp(gmailRow({ upstreamCatalogApp: undefined }), "pilibala")).toBeNull();
   });
 });

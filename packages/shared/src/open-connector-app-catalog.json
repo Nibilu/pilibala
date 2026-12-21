@@ -1,6 +1,69 @@
 {
   "apps": [
     {
+      "slug": "github",
+      "toolkit": "github",
+      "name": "GitHub",
+      "logoUrl": "/brands/apps/github.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["GitHub", "github"],
+      "category": "developer"
+    },
+    {
+      "slug": "gmail",
+      "toolkit": "gmail",
+      "name": "Gmail",
+      "logoUrl": "/brands/apps/gmail.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Gmail", "gmail"],
+      "category": "productivity"
+    },
+    {
+      "slug": "google-drive",
+      "toolkit": "googledrive",
+      "name": "Google Drive",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Google Drive", "googledrive", "谷歌云端硬盘"],
+      "category": "productivity"
+    },
+    {
+      "slug": "google-calendar",
+      "toolkit": "googlecalendar",
+      "name": "Google Calendar",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Google Calendar", "googlecalendar", "谷歌日历"],
+      "category": "productivity"
+    },
+    {
+      "slug": "google-docs",
+      "toolkit": "googledocs",
+      "name": "Google Docs",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Google Docs", "googledocs", "谷歌文档"],
+      "category": "productivity"
+    },
+    {
+      "slug": "google-sheets",
+      "toolkit": "googlesheets",
+      "name": "Google Sheets",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Google Sheets", "googlesheets", "谷歌表格"],
+      "category": "productivity"
+    },
+    {
+      "slug": "google-chat",
+      "toolkit": "googlechat",
+      "name": "Google Chat",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Google Chat", "googlechat", "谷歌聊天"],
+      "category": "communication"
+    },
+    {
       "slug": "qq-mail",
       "toolkit": "qq_mail",
       "name": "QQ Mail",
