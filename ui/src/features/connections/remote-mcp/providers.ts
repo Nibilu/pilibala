@@ -1,5 +1,5 @@
 /** Presentation metadata only. Each provider will have its own catalog entry and connection. */
-export type RemoteMcpProviderId = "zapier" | "arcade" | "composio" | "executor";
+export type RemoteMcpProviderId = "zapier" | "arcade" | "composio" | "executor" | "open-connector";
 
 export interface RemoteMcpProvider {
   id: RemoteMcpProviderId;
@@ -55,5 +55,15 @@ export const remoteMcpProviders: Record<RemoteMcpProviderId, RemoteMcpProvider> 
     defaultUrl: "", placeholder: "Paste your Executor workspace MCP URL",
     urlHelp: "Use the hosted workspace URL or a self-hosted HTTP endpoint reachable from Pilibala. The server’s endpoint policy also applies.",
     authHelp: "Keep any options in the copied URL. If using an API key, use a user key; workspace and organization keys cannot open an MCP session.",
+  },
+  "open-connector": {
+    id: "open-connector", name: "Pilibala", supportsBrowserAuth: false,
+    description: "Use the apps and actions served by your self-hosted OpenConnector broker.",
+    instructions: ["Ask the broker operator to enroll this company (mints a scoped oc_… runtime token).", "Paste the broker MCP URL, then the oc_… token when prompted."],
+    setupUrl: "https://github.com/oomol-lab/open-connector",
+    dashboardUrl: "https://github.com/oomol-lab/open-connector",
+    defaultUrl: "", placeholder: "Paste the broker MCP URL",
+    urlHelp: "Use the broker's MCP URL (for example https://connector.pilibala.in/mcp). Loopback endpoints are allowed while bringing a broker up.",
+    authHelp: "Use the company-scoped oc_… runtime token from broker enrollment as the bearer. The broker holds the vendor credentials.",
   },
 };

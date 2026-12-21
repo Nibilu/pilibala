@@ -149,11 +149,15 @@ describe("Browse Pilibala source filter", () => {
     expect(CATALOG_SOURCES.slice(0, 3)).toEqual(["all", "pilibala", "composio"]);
   });
 
-  it("shows only the connector-clip broker entry when the Pilibala filter is active", async () => {
+  it("lists the broker's curated services when the Pilibala filter is active", async () => {
     await renderBrowseAt("/PAP/apps?source=pilibala");
 
     await vi.waitFor(() => {
-      expect(visibleTileSlugs()).toEqual(["open-connector"]);
+      const slugs = visibleTileSlugs();
+      expect(slugs).toContain("open-connector");
+      expect(slugs).toContain("qq-mail");
+      expect(slugs).toContain("dingtalk-bot");
+      expect(slugs).not.toContain("slack");
     });
   });
 

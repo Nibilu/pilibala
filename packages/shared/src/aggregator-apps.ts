@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ComposioAppSnapshot, ComposioAppSyncState } from "./composio-app-setup.js";
 import type { AppCatalogAggregator } from "./aggregator-app-catalog.js";
 
-export const AGGREGATOR_NAMES = { composio: "Composio", arcade: "Arcade", executor: "Executor" } as const;
+export const AGGREGATOR_NAMES = { composio: "Composio", arcade: "Arcade", executor: "Executor", "open-connector": "Pilibala" } as const;
 export function isAppAggregator(value: unknown): value is AppCatalogAggregator {
   return typeof value === "string" && Object.hasOwn(AGGREGATOR_NAMES, value);
 }

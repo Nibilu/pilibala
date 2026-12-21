@@ -264,6 +264,11 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
   async function aggregatorDiscoveryState(connection: typeof toolConnections.$inferSelect, actor: ActorInfo, retryUnsupported = false): Promise<AggregatorAppsResponse["discovery"]> {
     const provider = aggregatorProvider(connection);
     if (connection.status !== "active" || !connection.enabled) return { availability: "disabled", message: "Restore this gateway to check its accounts." };
+    // Account sync for the self-hosted broker lands with its per-service setup flow;
+    // until then its gateway must not enter the executor MCP discovery path.
+    if (provider === "open-connector") {
+      return { availability: "unsupported", message: "Pilibala broker account sync is not available on this instance yet." };
+    }
     if (provider === "arcade") {
       const discovery = asRecord(asRecord(connection.config.aggregatorDiscovery)[aggregatorUserId(actor)]);
       const headers = projectedConnectionHeaders(connection);

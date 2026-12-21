@@ -964,10 +964,13 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
       if (categoryId) return rowCategory(row) === categoryId;
       if (source === "all") return true;
       if (source === "installed") return isInstalled(row);
-      // "pilibala" = what the self-hosted connector-clip broker provides. Today that is the
-      // broker's own catalog entry; broker-sourced apps join here as the broker's list_apps
-      // directory is ingested into the catalog.
-      if (source === "pilibala") return row.slug === "open-connector";
+      // "pilibala" = what the self-hosted connector-clip broker provides: the broker's own
+      // entry, its curated catalog services, and broker-observed accounts once synced.
+      if (source === "pilibala") {
+        return row.slug === "open-connector"
+          || Boolean(row.aggregatorApp?.routes.some(route => route.provider === "open-connector"))
+          || Boolean(row.upstreamApps?.some(snapshot => snapshot.provider === "open-connector" && snapshot.accounts.length > 0));
+      }
       return isAppAggregator(source) && (
         row.slug === source && isInstalled(row)
         || row.upstreamApps?.some(snapshot => snapshot.provider === source && snapshot.accounts.length > 0)
@@ -1008,6 +1011,7 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
     composio: aggregatorGateways.filter(connection => appConnectionSourceSlug(connection) === "composio"),
     arcade: aggregatorGateways.filter(connection => appConnectionSourceSlug(connection) === "arcade"),
     executor: aggregatorGateways.filter(connection => appConnectionSourceSlug(connection) === "executor"),
+    "open-connector": aggregatorGateways.filter(connection => appConnectionSourceSlug(connection) === "open-connector"),
   }), [aggregatorGateways]);
   function changeQuery(value: string) {
     setQuery(value); setPage(1);

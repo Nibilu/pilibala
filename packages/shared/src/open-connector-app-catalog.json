@@ -1,0 +1,85 @@
+{
+  "apps": [
+    {
+      "slug": "qq-mail",
+      "toolkit": "qq_mail",
+      "name": "QQ Mail",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["QQ Mail", "qq_mail", "QQ 邮箱"],
+      "category": "productivity"
+    },
+    {
+      "slug": "netease-mail",
+      "toolkit": "netease_mail",
+      "name": "163 Mail",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["163 Mail", "NetEase Mail", "netease_mail", "163 邮箱"],
+      "category": "productivity"
+    },
+    {
+      "slug": "weixin-bot",
+      "toolkit": "weixin_bot",
+      "name": "WeChat Personal",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["WeChat Personal", "weixin_bot", "个人微信"],
+      "category": "communication"
+    },
+    {
+      "slug": "weixin-official-account",
+      "toolkit": "weixin_official_account",
+      "name": "WeChat Official Account",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["WeChat Official Account", "weixin_official_account", "微信公众号"],
+      "category": "communication"
+    },
+    {
+      "slug": "wecom-bot",
+      "toolkit": "wecom_bot",
+      "name": "WeCom Bot",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["WeCom Bot", "wecom_bot", "企业微信"],
+      "category": "communication"
+    },
+    {
+      "slug": "feishu",
+      "toolkit": "feishu",
+      "name": "Feishu",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Feishu", "feishu", "飞书"],
+      "category": "productivity"
+    },
+    {
+      "slug": "feishu-app-bot",
+      "toolkit": "feishu_app_bot",
+      "name": "Feishu App Bot",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Feishu App Bot", "feishu_app_bot", "飞书应用机器人"],
+      "category": "communication"
+    },
+    {
+      "slug": "dingtalk-bot",
+      "toolkit": "dingtalk_bot",
+      "name": "DingTalk Bot",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["DingTalk Bot", "dingtalk_bot", "钉钉"],
+      "category": "communication"
+    },
+    {
+      "slug": "generic-imap",
+      "toolkit": "generic_imap",
+      "name": "IMAP Mail",
+      "logoUrl": "/brands/apps/open-connector.svg",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["IMAP Mail", "generic_imap", "IMAP"],
+      "category": "productivity"
+    }
+  ]
+}

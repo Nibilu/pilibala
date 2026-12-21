@@ -1,7 +1,8 @@
 import composio from "./composio-search-catalog.json" with { type: "json" };
 import arcade from "./arcade-app-catalog.json" with { type: "json" };
+import openConnector from "./open-connector-app-catalog.json" with { type: "json" };
 
-export type AppCatalogAggregator = "composio" | "arcade" | "executor";
+export type AppCatalogAggregator = "composio" | "arcade" | "executor" | "open-connector";
 
 export interface AggregatorAppRoute {
   provider: AppCatalogAggregator;
@@ -62,6 +63,13 @@ for (const [toolkit, name] of composio.toolkits) {
 for (const app of arcade.apps) {
   add(app.name, app.slug, app.aliases, {
     provider: "arcade", toolkit: app.toolkit, logoUrl: app.logoUrl, docsUrl: app.docsUrl,
+  }, app.category);
+}
+// Curated self-hosted broker services. The broker holds the vendor credentials;
+// Pilibala only records the observed accounts (see the open-connector aggregator docs).
+for (const app of openConnector.apps) {
+  add(app.name, app.slug, app.aliases, {
+    provider: "open-connector", toolkit: app.toolkit, logoUrl: app.logoUrl, docsUrl: app.docsUrl,
   }, app.category);
 }
 
