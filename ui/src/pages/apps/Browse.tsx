@@ -508,6 +508,7 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get("source") === "installed") setSource("installed");
+    if (params.get("source") === "pilibala") setSource("pilibala");
     if (params.get("source") === "composio") {
       setAggregatorToConnect((params.get("targetToolkit") ? findComposioCatalogApp(params.get("targetToolkit")!) : null) ?? null);
       setInitialAggregatorProvider("composio");
@@ -963,6 +964,10 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
       if (categoryId) return rowCategory(row) === categoryId;
       if (source === "all") return true;
       if (source === "installed") return isInstalled(row);
+      // "pilibala" = what the self-hosted connector-clip broker provides. Today that is the
+      // broker's own catalog entry; broker-sourced apps join here as the broker's list_apps
+      // directory is ingested into the catalog.
+      if (source === "pilibala") return row.slug === "open-connector";
       return isAppAggregator(source) && (
         row.slug === source && isInstalled(row)
         || row.upstreamApps?.some(snapshot => snapshot.provider === source && snapshot.accounts.length > 0)
