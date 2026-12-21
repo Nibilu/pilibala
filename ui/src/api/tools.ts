@@ -119,16 +119,6 @@ export type ToolGalleryResponse = {
   };
 };
 export type ToolMcpGatewaysResponse = { gateways: ToolMcpGatewayWithTokens[] };
-export type CloudConnectorEnrollmentStatus = {
-  configured: boolean;
-  status: "not_configured" | "unenrolled" | "pending" | "active" | "suspended" | "unverified" | "misconfigured" | "unreachable";
-  brokerBaseUrl: string;
-  instanceId: string | null;
-  environment: "development" | "test" | "staging" | "production";
-  origins: string[];
-  verificationUrl?: string;
-  expiresAt?: string;
-};
 export type CreateGatewayTokenInput = Omit<CreateToolMcpGatewayToken, "expiresAt"> & {
   expiresAt?: string | Date | null;
 };
@@ -306,10 +296,8 @@ export type ToolPolicyTestResponse = {
 };
 
 export const toolsApi = {
-  getCloudConnectorEnrollment: () =>
-    api.get<CloudConnectorEnrollmentStatus>("/tools/oauth/cloud-connector/enrollment"),
-  startCloudConnectorEnrollment: (companyId: string, label?: string, returnTo?: string) =>
-    api.post<CloudConnectorEnrollmentStatus>("/tools/oauth/cloud-connector/enrollment", { companyId, label, returnTo }),
+  // Platform-managed sign-in (Pilibala Cloud connector) is retired — the
+  // self-hosted OpenConnector broker app (MCP + Bearer) replaces it.
   // --- Applications ---
   listGallery: (companyId: string) =>
     api.get<ToolGalleryResponse>(`/companies/${companyId}/tools/gallery`).then((gallery) => {

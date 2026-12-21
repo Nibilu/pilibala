@@ -544,24 +544,6 @@ export function GitHubChatSetup() {
           )}
           {footer()}
         </>
-      ) : state?.state === "enrollment" ? (
-        <>
-          <p className="text-sm">
-            Pilibala Cloud receives GitHub events and securely delivers them to
-            this instance.
-          </p>
-          {footer("Connect Pilibala Cloud", async () => {
-            authorization.reserve();
-            const result = await toolsApi.startCloudConnectorEnrollment(
-              selectedCompanyId!,
-              undefined,
-              `/apps/chat/connect${window.location.search}`,
-            );
-            if (!result.verificationUrl)
-              throw new Error("Cloud enrollment could not be started");
-            await authorization.open(result.verificationUrl);
-          })}
-        </>
       ) : state?.state === "recovery" ? (
         <>
           <p role="status" className="text-sm">

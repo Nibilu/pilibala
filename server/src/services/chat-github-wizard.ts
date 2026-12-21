@@ -273,12 +273,11 @@ export function githubChatWizardService(
           state: "create",
           registration: await options.startDirect(id, userId, input, managementContext),
         } satisfies GitHubAppWizardState;
-      return {
-        endpointId: id,
-        state: "enrollment",
-        message:
-          "Use Pilibala Cloud to receive GitHub events for this local instance.",
-      } satisfies GitHubAppWizardState;
+      // Pilibala Cloud enrollment is retired (connector-broker S4): direct
+      // registration needs a public HTTPS address for webhook delivery.
+      throw badRequest(
+        "GitHub App setup needs this instance to be reachable at a public HTTPS address (the Pilibala Cloud relay is retired)",
+      );
     }
     if (!(await cloud.githubAppsAvailable()))
       throw conflict(
@@ -735,13 +734,12 @@ export function githubChatWizardService(
         throw forbidden(
           "The configuring member must complete this registration",
         );
+      // Pilibala Cloud enrollment is retired (connector-broker S4): an
+      // unfinished Cloud registration cannot be resumed.
       if (!cloud)
-        return {
-          endpointId: id,
-          state: "enrollment",
-          message:
-            "Restore this instance's Pilibala Cloud enrollment to resume.",
-        };
+        throw conflict(
+          "This registration was started with the retired Pilibala Cloud relay; reconnect this App from connection settings",
+        );
       const [connection] = await db
         .select({ refs: toolConnections.credentialSecretRefs })
         .from(toolConnections)

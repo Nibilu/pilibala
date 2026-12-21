@@ -276,9 +276,9 @@ describeEmbeddedPostgres("retrying an unconfirmed Google access removal", () => 
   });
 
   it.each([
-    ["a board member", false, 0],
-    ["an instance admin", true, 1],
-  ] as const)("starts the removed-instance cleanup from the status check only for %s", async (_label, isInstanceAdmin, rows) => {
+    ["a board member", false],
+    ["an instance admin", true],
+  ] as const)("retired status check starts no removed-instance cleanup for %s", async (_label, isInstanceAdmin) => {
     const fixture = await connectManagedGmail();
     const app = express();
     app.use(express.json());
@@ -293,11 +293,15 @@ describeEmbeddedPostgres("retrying an unconfirmed Google access removal", () => 
     app.use("/api", toolAccessRoutes(db, { pilibalaCloudConnector: fixture.connector as unknown as PilibalaCloudConnector }));
     app.use(errorHandler);
 
+    // Pilibala Cloud connector enrollment is retired (connector-broker S4):
+    // the status check is a hard 410 and must not run the removed-instance
+    // Google-access cleanup as a side effect anymore.
     const response = await request(app).get("/api/tools/oauth/cloud-connector/enrollment");
 
-    expect(response.status).toBe(200);
-    expect(await db.select().from(googlePendingRevocations)).toHaveLength(rows);
-    expect(await liveSecretCount(fixture.company.id)).toBe(rows === 1 ? 1 : 2);
+    expect(response.status).toBe(410);
+    expect(response.body.error).toContain("retired");
+    expect(await db.select().from(googlePendingRevocations)).toHaveLength(0);
+    expect(await liveSecretCount(fixture.company.id)).toBe(2);
   });
 
   async function pinOlderRefreshVersion(fixture: Awaited<ReturnType<typeof connectManagedGmail>>) {

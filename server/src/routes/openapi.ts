@@ -774,6 +774,10 @@ const responses = {
     description: "Not found",
     content: { "application/json": { schema: ErrorSchema } },
   },
+  gone: {
+    description: "Gone",
+    content: { "application/json": { schema: ErrorSchema } },
+  },
   conflict: {
     description: "Conflict",
     content: { "application/json": { schema: ErrorSchema } },
@@ -13393,23 +13397,19 @@ registerCurrentRoute({
   method: "get",
   path: "/api/tools/oauth/cloud-connector/enrollment",
   tags: ["tool-access"],
-  summary: "Get Pilibala Cloud connector enrollment status",
+  summary: "Retired: Pilibala Cloud connector enrollment (use the self-hosted OpenConnector broker app)",
+  responses: {
+    410: r.gone,
+  },
 });
 
 registerCurrentRoute({
   method: "post",
   path: "/api/tools/oauth/cloud-connector/enrollment",
   tags: ["tool-access"],
-  summary: "Start Pilibala Cloud connector enrollment",
-  body: z
-    .object({ companyId: z.string().min(1), label: z.string().optional() })
-    .strict(),
+  summary: "Retired: Pilibala Cloud connector enrollment (use the self-hosted OpenConnector broker app)",
   responses: {
-    201: r.ok(),
-    400: r.badRequest,
-    401: r.unauthorized,
-    403: r.forbidden,
-    422: r.unprocessable,
+    410: r.gone,
   },
 });
 
@@ -13417,14 +13417,10 @@ registerCurrentRoute({
   method: "get",
   path: "/api/tools/oauth/cloud-connector/enrollment-callback",
   tags: ["tool-access"],
-  summary: "Complete Pilibala Cloud connector enrollment",
-  query: z
-    .object({
-      enrollment_id: z.string().min(1),
-      approval_code: z.string().min(1),
-      state: z.string().min(1),
-    })
-    .strict(),
+  summary: "Retired: Pilibala Cloud connector enrollment callback",
+  responses: {
+    410: r.gone,
+  },
 });
 
 registerCurrentRoute({

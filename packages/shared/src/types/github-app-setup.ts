@@ -43,8 +43,7 @@ export type GitHubAppWizardState = {
     | "identity"
     | "verify"
     | "connected"
-    | "recovery"
-    | "enrollment";
+    | "recovery";
   registration?: {
     registrationUrl: string;
     manifest: Record<string, unknown>;

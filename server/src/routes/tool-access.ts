@@ -70,14 +70,12 @@ import { filterConnectionManagementRows, filterConnectionManagementPolicies, con
 import { assertAgentConnectionInstallAccess, connectionManagementService } from "../services/connection-management.js";
 import { validate } from "../middleware/validate.js";
 import { getActorInfo, assertBoard, assertBoardOrAgent, assertCompanyAccess, assertInstanceAdmin, getAccessibleResource, hasCompanyAccess } from "./authz.js";
-import { badRequest, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
+import { badRequest, forbidden, gone, HttpError, notFound, unprocessable } from "../errors.js";
 import { accessService, logActivity, toolAccessPolicyService, toolAccessService, vercelConnectIntegrationStatus } from "../services/index.js";
 import { ToolGatewayHttpError, type ToolGatewayService } from "../services/tool-gateway.js";
 import { authorizationService } from "../services/authorization.js";
 import { mcpAppViewsService } from "../services/mcp-app-views.js";
 import { createConnectionContentDeletion } from "../services/tool-access/connections/content-deletion.js";
-import { revokeGoogleAccessForRemovedInstance } from "../services/tool-access/connections/google-pending-revocation.js";
-import { secretService } from "../services/secrets.js";
 import { logger } from "../middleware/logger.js";
 import { getRunLogStore } from "../services/run-log-store.js";
 import { listCompanyProviderToolIcons } from "../services/tool-access/catalog/icons.js";
@@ -87,20 +85,13 @@ import type { VercelConnectClient } from "../services/vercel-connect.js";
 import {
   appWithPilibalaCloudConnectorAvailability,
   isPilibalaCloudConnectorStrategy,
-  invalidatePilibalaCloudConnectorCapabilities,
   type PilibalaCloudConnector,
   pilibalaCloudConnectorCapabilitiesFromEnv,
 } from "../services/pilibala-cloud-connector.js";
 import { pilibalaGoogleSignInAvailable } from "../services/google-sign-in-availability.js";
 import { runtimeCanonicalOrigin } from "../services/cloud-runtime-identity.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import {
-  completePilibalaCloudConnectorEnrollment,
-  loadPilibalaCloudConnectorIdentity,
-  startPilibalaCloudConnectorEnrollment,
-} from "../services/pilibala-cloud-connector-enrollment.js";
-import { reconcilePilibalaCloudConnectorEnrollmentStatus } from "../services/pilibala-cloud-connector-status.js";
-import { pilibalaCloudEnrollmentPrincipal } from "../services/pilibala-cloud-connector-principal.js";
+import { loadPilibalaCloudConnectorIdentity } from "../services/pilibala-cloud-connector-enrollment.js";
 import {
   OAUTH_CLIENT_ID_METADATA_DOCUMENT_PATH,
   oauthClientIdMetadataDocument,
@@ -269,43 +260,6 @@ export function connectionIntentOAuthOutcomeHtml(input: {
   })();
   const targetOrigin = JSON.stringify(openerOrigin ?? "");
   return `<!doctype html><html><head><meta charset="utf-8"><title>Connection authorization</title></head><body><p>Returning to Pilibala…</p><script>const message=${message};const targetOrigin=${targetOrigin}||window.location.origin;if(window.opener&&window.opener!==window){window.opener.postMessage(message,targetOrigin);window.close();}else{window.location.replace(${fallback});}</script></body></html>`;
-}
-
-function normalizeCloudConnectorEnrollmentReturnTo(returnTo?: string | null): string | null {
-  if (!returnTo || returnTo.length > 2_048) return null;
-  try {
-    const parsed = new URL(returnTo, "http://pilibala.local");
-    if (
-      parsed.origin !== "http://pilibala.local"
-      || !["/apps/connect", "/apps/chat/connect", "/apps/tailscale"].includes(parsed.pathname)
-      || parsed.username
-      || parsed.password
-    ) return null;
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    return null;
-  }
-}
-
-export function cloudConnectorEnrollmentOutcomeHtml(issuePrefix: string, returnTo: string, issueId?: string): string {
-  const fallbackPath = issueId
-    ? `/${encodeURIComponent(issuePrefix)}/issues/${encodeURIComponent(issueId)}`
-    : cloudConnectorEnrollmentReturnPath(issuePrefix, returnTo);
-  const fallback = JSON.stringify(fallbackPath).replaceAll("<", "\\u003c");
-  // This document is served only after server-verified enrollment. The parent
-  // independently re-reads enrollment status; browser messages grant no access.
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Pilibala connected</title></head><body><p>Pilibala is connected. Return to your task to finish connecting the app.</p><script>if(window.opener&&window.opener!==window){window.close();}else{const link=document.createElement("a");link.href=${fallback};link.textContent=${JSON.stringify(issueId ? "Return to task" : "Continue setup")};document.body.append(link);}</script></body></html>`;
-}
-
-export function cloudConnectorEnrollmentReturnPath(issuePrefix: string, returnTo?: string | null): string {
-  const companyRoot = `/${encodeURIComponent(issuePrefix)}`;
-  const normalizedReturnTo = normalizeCloudConnectorEnrollmentReturnTo(returnTo);
-  if (normalizedReturnTo) {
-    const parsed = new URL(normalizedReturnTo, "http://pilibala.local");
-    parsed.searchParams.set("cloud_connector", "enrolled");
-    return `${companyRoot}${parsed.pathname}${parsed.search}`;
-  }
-  return `${companyRoot}/apps/connections?cloud_connector=enrolled`;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -558,10 +512,6 @@ export function toolAccessRoutes(
     if (!company) throw new Error("OAuth callback connection belongs to a missing company");
     return `/${company.issuePrefix}/apps/${connectionId}/permissions`;
   }
-
-function connectorEnrollmentPrincipal(req: Request): string {
-  return pilibalaCloudEnrollmentPrincipal(req.actor);
-}
 
 /**
    * A failed first authorization is still an incomplete setup, not an app
@@ -1300,110 +1250,28 @@ function connectorEnrollmentPrincipal(req: Request): string {
     res.json({ ...result, ...requiredConnectionUserAction(req, { type: "connection", id: existing.id, companyId: existing.companyId }, result.authorizationUrl, "Authenticate the selected account and consent to the requested provider access.") });
   });
 
-  router.get("/tools/oauth/cloud-connector/enrollment", async (req, res) => {
-    assertBoard(req);
-    const canEndInstanceAccess = req.actor.type === "board" && (req.actor.isInstanceAdmin || req.actor.source === "local_implicit");
-    res.json(await reconcilePilibalaCloudConnectorEnrollmentStatus(process.env, fetch, canEndInstanceAccess ? async () => {
-      try {
-        await revokeGoogleAccessForRemovedInstance(db, (secretId, expectedVersion) => secretService(db).remove(secretId, { expectedVersion }));
-      } catch (error) {
-        logger.warn({ errorName: error instanceof Error ? error.name : typeof error }, "Could not queue ending Google access after Pilibala Cloud removed this instance");
-      }
-    } : undefined));
-  });
-
-  router.post("/tools/oauth/cloud-connector/enrollment", async (req, res) => {
-    assertInstanceAdmin(req);
-    const companyId = typeof req.body?.companyId === "string" ? req.body.companyId : "";
-    if (!companyId) throw badRequest("Pilibala Cloud enrollment requires a company");
-    assertCompanyAccess(req, companyId);
-    const origin = new URL(oauthRedirectUri(req)).origin;
-    const returnTo = normalizeCloudConnectorEnrollmentReturnTo(
-      typeof req.body?.returnTo === "string" ? req.body.returnTo : undefined,
-    ) ?? undefined;
-    let status;
-    try {
-      status = await startPilibalaCloudConnectorEnrollment({
-        origin,
-        companyId,
-        initiatedBy: connectorEnrollmentPrincipal(req),
-        label: typeof req.body?.label === "string" ? req.body.label : undefined,
-        returnTo,
-      });
-    } catch {
-      throw unprocessable("Pilibala Cloud enrollment could not be started", {
-        code: "pilibala_cloud_connector_enrollment_failed",
-      });
-    }
-    await logActivity(db, {
-      companyId,
-      actorType: "user",
-      actorId: req.actor.userId ?? "board",
-      action: "pilibala_cloud_connector.enrollment_started",
-      entityType: "connector_instance",
-      entityId: status.instanceId ?? "pending",
-      details: { environment: status.environment, status: status.status },
+  // Platform-managed sign-in (Pilibala Cloud connector) is retired — the
+  // self-hosted OpenConnector broker app (MCP + Bearer) replaces it. The
+  // routes stay registered so old clients get an explicit verdict (410)
+  // instead of a confusing 404, but can never (re)activate the protocol.
+  router.get("/tools/oauth/cloud-connector/enrollment", async () => {
+    throw gone("Pilibala Cloud connector enrollment is retired; connect the self-hosted OpenConnector broker app instead", {
+      code: "pilibala_cloud_connector_enrollment_retired",
     });
-    res.status(201).json(status);
   });
 
-  router.get("/tools/oauth/cloud-connector/enrollment-callback", async (req, res) => {
-    assertInstanceAdmin(req);
-    const enrollmentId = typeof req.query.enrollment_id === "string" ? req.query.enrollment_id : "";
-    const approvalCode = typeof req.query.approval_code === "string" ? req.query.approval_code : "";
-    const state = typeof req.query.state === "string" ? req.query.state : "";
-    if (!enrollmentId || !approvalCode || !state) throw badRequest("Invalid Pilibala Cloud enrollment callback");
-    const pending = loadPilibalaCloudConnectorIdentity()?.pending;
-    if (pending?.companyId && !hasCompanyAccess(req, pending.companyId)) {
-      throw notFound("Pilibala Cloud enrollment not found");
-    }
-    if (pending?.initiatedBy && pending.initiatedBy !== connectorEnrollmentPrincipal(req)) {
-      throw notFound("Pilibala Cloud enrollment not found");
-    }
-    const [company] = pending?.companyId
-      ? await db
-        .select({ id: companies.id, issuePrefix: companies.issuePrefix })
-        .from(companies)
-        .where(eq(companies.id, pending.companyId))
-        .limit(1)
-      : [];
-    if (!company) throw notFound("Pilibala Cloud enrollment not found");
-    let status;
-    try {
-      status = await completePilibalaCloudConnectorEnrollment({ enrollmentId, approvalCode, state });
-      invalidatePilibalaCloudConnectorCapabilities();
-    } catch {
-      throw badRequest("Invalid or expired Pilibala Cloud enrollment callback");
-    }
-    if (pending?.companyId) {
-      await logActivity(db, {
-        companyId: pending.companyId,
-        actorType: "user",
-        actorId: req.actor.userId ?? "board",
-        action: "pilibala_cloud_connector.enrollment_completed",
-        entityType: "connector_instance",
-        entityId: status.instanceId ?? enrollmentId,
-        details: { environment: status.environment, status: status.status },
-      });
-    }
-    const returnTo = normalizeCloudConnectorEnrollmentReturnTo(pending?.returnTo);
-    if (returnTo && new URL(returnTo, "http://pilibala.local").searchParams.get("enrollment_host") === "dialog") {
-      res.set("Cache-Control", "no-store");
-      const intent = new URL(returnTo, "http://pilibala.local").searchParams.get("intent");
-      const parsedIntent = startToolOAuthSchema.safeParse({ interactionId: intent });
-      const interactionId = parsedIntent.success ? parsedIntent.data.interactionId : undefined;
-      const [interaction] = interactionId ? await db.select({ issueId: issueThreadInteractions.issueId })
-        .from(issueThreadInteractions)
-        .where(and(
-          eq(issueThreadInteractions.id, interactionId),
-          eq(issueThreadInteractions.companyId, company.id),
-          eq(issueThreadInteractions.addresseeUserId, req.actor.userId ?? ""),
-          eq(issueThreadInteractions.kind, "connection_intent"),
-        )).limit(1) : [];
-      res.type("html").send(cloudConnectorEnrollmentOutcomeHtml(company.issuePrefix, returnTo, interaction?.issueId));
-      return;
-    }
-    res.redirect(303, cloudConnectorEnrollmentReturnPath(company.issuePrefix, returnTo));
+  router.post("/tools/oauth/cloud-connector/enrollment", async () => {
+    throw gone("Pilibala Cloud connector enrollment is retired; connect the self-hosted OpenConnector broker app instead", {
+      code: "pilibala_cloud_connector_enrollment_retired",
+    });
+  });
+
+  router.get("/tools/oauth/cloud-connector/enrollment-callback", async () => {
+    // Enrollment is retired (connector-broker S4); the callback can no longer
+    // complete anything and only reports the retirement.
+    throw gone("Pilibala Cloud connector enrollment is retired; connect the self-hosted OpenConnector broker app instead", {
+      code: "pilibala_cloud_connector_enrollment_retired",
+    });
   });
 
   const handlePilibalaCloudConnectorCallback = async (req: Request, res: Response) => {

@@ -25,6 +25,10 @@ export function notFound(message = "Not found", details?: unknown) {
   return new HttpError(404, message, details);
 }
 
+export function gone(message = "Gone", details?: unknown) {
+  return new HttpError(410, message, details);
+}
+
 export function conflict(message: string, details?: unknown) {
   return new HttpError(409, message, details);
 }
