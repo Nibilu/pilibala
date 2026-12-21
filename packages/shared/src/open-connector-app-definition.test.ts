@@ -45,8 +45,11 @@ describe("open-connector app definition", () => {
     expect(connectionSetupVerbForMethod(method)).toBe("Add key");
   });
 
-  it("recognizes both broker deployments and the dev loopback in urlPatterns", () => {
+  it("recognizes only the HTTPS broker deployments in urlPatterns", () => {
+    // Curated api_key methods pin the endpoint (defaults.serverUrl) and reject
+    // provider links; loopback/HTTP brokers connect via the generic MCP path.
     expect(app?.urlPatterns).toContain("https://connector.pilibala.in/*");
-    expect(app?.urlPatterns).toContain("http://localhost:3124/*");
+    expect(app?.urlPatterns).toContain("https://connector.clip.nibilu.in/*");
+    expect(app?.urlPatterns.every((pattern) => pattern.startsWith("https://"))).toBe(true);
   });
 });
