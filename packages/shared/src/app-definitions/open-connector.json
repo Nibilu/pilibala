@@ -42,7 +42,7 @@
       ],
       "whenToUse": "Connect the company's self-hosted open-connector broker over MCP with its scoped runtime token.",
       "defaults": {
-        "serverUrl": "https://connector.pilibala.in/v1/mcp"
+        "serverUrl": "https://connector.pilibala.in/mcp"
       },
       "credentialFields": [
         {
@@ -60,7 +60,7 @@
         "name": "Authorization",
         "prefix": "Bearer "
       },
-      "guidanceMd": "Paste the MCP endpoint of your broker (default `https://connector.pilibala.in/v1/mcp`; for the dev broker use `http://localhost:3124/v1/mcp`) and the company-scoped `oc_…` runtime token from enrollment. The token is bearer auth: whoever holds it can run the company's broker connections, so keep it out of agent hands.",
+      "guidanceMd": "Paste the MCP endpoint of your broker (default `https://connector.pilibala.in/mcp`; for the dev broker use `http://localhost:3124/mcp`) and the company-scoped `oc_…` runtime token from enrollment. The token is bearer auth: whoever holds it can run the company's broker connections, so keep it out of agent hands.",
       "riskTier": "S3",
       "warnings": [
         "The broker stores provider OAuth tokens encrypted at rest; the runtime token grants execution across every connection in this company's scope."

@@ -28,7 +28,7 @@ describe("open-connector app definition", () => {
     const method = app?.methods.find((candidate) => candidate.key === "mcp");
     expect(method?.transport).toBe("mcp_remote");
     expect(method?.auth).toBe("api_key");
-    expect(method?.defaults?.serverUrl).toBe("https://connector.pilibala.in/v1/mcp");
+    expect(method?.defaults?.serverUrl).toBe("https://connector.pilibala.in/mcp");
     expect(method?.keyPlacement).toEqual({
       location: "header",
       name: "Authorization",
