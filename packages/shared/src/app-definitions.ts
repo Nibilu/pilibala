@@ -33,6 +33,7 @@ export const CONNECTABLE_APP_SLUGS = new Set([
   "context7",
   "shopify",
   "composio",
+  "open-connector",
   "gmail",
   "google-drive",
   "google-docs",

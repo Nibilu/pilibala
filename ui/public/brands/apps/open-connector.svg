@@ -1,0 +1,12 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- OpenConnector Broker mark: hub (broker) with three connected spokes (providers) -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#0F172A"/>
+  <circle cx="32" cy="32" r="7.5" stroke="#38BDF8" stroke-width="3"/>
+  <circle cx="32" cy="32" r="2.2" fill="#38BDF8"/>
+  <path d="M32 24.5V15.5" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
+  <path d="M25.4 35.7L17.7 40.2" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
+  <path d="M38.6 35.7L46.3 40.2" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="32" cy="13" r="3" stroke="#7DD3FC" stroke-width="2.4"/>
+  <circle cx="15.2" cy="41.5" r="3" stroke="#7DD3FC" stroke-width="2.4"/>
+  <circle cx="48.8" cy="41.5" r="3" stroke="#7DD3FC" stroke-width="2.4"/>
+</svg>

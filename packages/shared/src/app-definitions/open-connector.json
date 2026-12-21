@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "slug": "open-connector",
+  "name": "OpenConnector Broker",
+  "description": "Self-hosted open-connector broker: OAuth-hosted app connections and thousands of actions over MCP.",
+  "categories": [
+    "developer",
+    "productivity"
+  ],
+  "featured": false,
+  "branding": {
+    "logoUrl": "/brands/apps/open-connector.svg",
+    "darkLogoUrl": "/brands/apps/open-connector-dark.svg"
+  },
+  "urlPatterns": [
+    "https://connector.pilibala.in/*",
+    "https://connector.clip.nibilu.in/*",
+    "http://localhost:3124/*",
+    "http://127.0.0.1:3124/*",
+    "http://localhost:3125/*"
+  ],
+  "docsUrl": "https://github.com/oomol-lab/open-connector",
+  "setupPrerequisite": {
+    "title": "Broker enrollment token",
+    "description": "The broker holds your OAuth tokens, so access is granted with a scoped runtime token minted for this company at enrollment (one token per company; dev and production brokers are separate tenants).",
+    "steps": [
+      "Ask the broker operator to enroll this company on the broker (mints a company-scoped runtime token).",
+      "Copy the oc_… runtime token from the enrollment receipt.",
+      "Paste it below — it is stored in the Pilibala vault, never in agent hands."
+    ],
+    "actionLabel": "Open broker enrollment guide",
+    "actionUrl": "https://github.com/oomol-lab/open-connector#runtime-tokens"
+  },
+  "methods": [
+    {
+      "key": "mcp",
+      "label": "Broker MCP (Bearer)",
+      "transport": "mcp_remote",
+      "auth": "api_key",
+      "ownershipModes": [
+        "customer"
+      ],
+      "whenToUse": "Connect the company's self-hosted open-connector broker over MCP with its scoped runtime token.",
+      "defaults": {
+        "serverUrl": "https://connector.pilibala.in/v1/mcp"
+      },
+      "credentialFields": [
+        {
+          "key": "authorization",
+          "label": "Broker runtime token",
+          "type": "password",
+          "required": true,
+          "secret": true,
+          "placeholder": "oc_…",
+          "helperMd": "The company-scoped runtime token minted at broker enrollment (`oc_…`). It authorizes this company's connections only — dev and production brokers issue separate tokens. Stored in the Pilibala vault; rotate it on the broker to revoke."
+        }
+      ],
+      "keyPlacement": {
+        "location": "header",
+        "name": "Authorization",
+        "prefix": "Bearer "
+      },
+      "guidanceMd": "Paste the MCP endpoint of your broker (default `https://connector.pilibala.in/v1/mcp`; for the dev broker use `http://localhost:3124/v1/mcp`) and the company-scoped `oc_…` runtime token from enrollment. The token is bearer auth: whoever holds it can run the company's broker connections, so keep it out of agent hands.",
+      "riskTier": "S3",
+      "warnings": [
+        "The broker stores provider OAuth tokens encrypted at rest; the runtime token grants execution across every connection in this company's scope."
+      ]
+    }
+  ]
+}

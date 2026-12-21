@@ -765,6 +765,13 @@
       "localAsset": "/brands/apps/spreadjam.svg"
     },
     {
+      "slug": "open-connector",
+      "provider": "OpenConnector Broker",
+      "catalogVisible": true,
+      "localAsset": "/brands/apps/open-connector.svg",
+      "darkAsset": "/brands/apps/open-connector-dark.svg"
+    },
+    {
       "slug": "okara",
       "provider": "Okara",
       "catalogVisible": true,
