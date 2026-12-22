@@ -20,6 +20,9 @@ test("Hermes runtime shows connection before native provider/model settings", as
 
   await expect(connectionChoice).toBeVisible();
   await expect(nativeProvider).toBeVisible();
+  // Fork divergence: the upstream schema 'Provider' select is suppressed for
+  // hermes_local; the pilibala provider surface is the only provider control.
+  await expect(page.getByText("Provider", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Model", { exact: true })).toBeVisible();
   const connectionBeforeProvider = await connectionChoice.evaluate((connection, provider) => {
     return Boolean(connection.compareDocumentPosition(provider) & Node.DOCUMENT_POSITION_FOLLOWING);

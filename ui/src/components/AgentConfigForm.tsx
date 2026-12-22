@@ -1380,7 +1380,17 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
   const renderAdapterFields = (section: AdapterConfigSection) => (
     <>
       {adapterType === "claude_local" && <ClaudeLocalAdvancedFields {...adapterFieldProps} section={section} />}
-      <fieldsUiAdapter.ConfigFields {...adapterFieldProps} section={section} hideModel={isLocal} />
+      {/* hermes_local: suppress the upstream schema 'provider' select (static
+          VALID_PROVIDERS, no registry catalog, no model linkage). The pilibala
+          provider surface below — the native 'Model provider' select for
+          Hermes-native routing and the managed-connection linkage lane — is
+          the single provider control in the runtime/harness settings. */}
+      <fieldsUiAdapter.ConfigFields
+        {...adapterFieldProps}
+        section={section}
+        hideModel={isLocal}
+        hiddenKeys={adapterType === "hermes_local" ? ["provider"] : undefined}
+      />
     </>
   );
   // Popover states
@@ -2370,7 +2380,10 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
           {isLocal && cloudHarnessAllowed && adapterType === "hermes_local" && (<>
               {/* Keep the native provider control only for Hermes-native routing;
                   when a managed connection is selected, the linked model lane
-                  below supplies its own connection-scoped provider filter. */}
+                  below supplies its own connection-scoped provider filter. The
+                  upstream schema 'provider' select is suppressed in
+                  renderAdapterFields (hiddenKeys) — this surface is the only
+                  provider control. */}
               {hasProviderCatalog && !usesManagedConnection && (
                 <Field
                   label="Model provider"

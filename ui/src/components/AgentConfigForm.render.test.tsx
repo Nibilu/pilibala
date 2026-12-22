@@ -769,6 +769,10 @@ describe("AgentConfigForm session replay masking", () => {
 
     const providerSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Model provider"]');
     expect(providerSelect!.options[0].textContent).toContain("Default (Hermes config) — nvidia");
+    // Fork divergence: the upstream schema 'Provider' select is suppressed for
+    // hermes_local — the richer pilibala 'Model provider' surface is the only
+    // provider control in the runtime settings.
+    expect([...container.querySelectorAll("label")].some(label => label.textContent === "Provider")).toBe(false);
     const renderedText = container.textContent ?? "";
     expect(renderedText).not.toContain("Advanced: Connect a provider account");
     expect(renderedText).toContain("Choose a managed connection");
