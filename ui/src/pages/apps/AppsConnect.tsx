@@ -6,7 +6,7 @@ import { AiProviderSetup } from "@/components/ai-connections/AiProviderSetup";
 import { AiConnectionPoolConnector } from "@/components/ai-connections/AiConnectionPoolConnector";
 import { useEffect } from "react";
 import { isPluginAppSlug, isRetiredComposioConnection } from "@pilibalaai/shared";
-import { findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
+import { findAggregatorApp, findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
 import { toolsApi } from "@/api/tools";
 import { queryKeys } from "@/lib/queryKeys";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
@@ -47,15 +47,24 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
   const reuseComposio = source === "composio" && Boolean(toolkit && findComposioCatalogApp(toolkit))
     && searchParams.get("new") !== "1" && !searchParams.get("resume") && !searchParams.get("reconnect")
     && !byoOnly && credentialSource === "pilibala_vault";
+  // A broker gateway already being saved turns the per-service deep link back into the
+  // Apps page, where the direct authorization dialog for the requested service opens.
+  const reuseOpenConnector = source === "open-connector" && Boolean(toolkit && findAggregatorApp("open-connector", toolkit))
+    && searchParams.get("new") !== "1" && !searchParams.get("resume") && !searchParams.get("reconnect")
+    && !byoOnly && credentialSource === "pilibala_vault";
   const saved = useQuery({ queryKey: queryKeys.tools.connections(selectedCompanyId ?? "__none__"),
-    queryFn: () => toolsApi.listConnections(selectedCompanyId!), enabled: reuseComposio && Boolean(selectedCompanyId) });
+    queryFn: () => toolsApi.listConnections(selectedCompanyId!), enabled: (reuseComposio || reuseOpenConnector) && Boolean(selectedCompanyId) });
   const savedView = useQueryView(saved);
   const hasSavedComposio = reuseComposio && saved.data?.connections.some(connection =>
     connection.config?.sourceTemplateKey === "composio" && connection.transport === "mcp_remote"
     && connection.status === "active" && connection.enabled && !isRetiredComposioConnection(connection));
+  const hasSavedOpenConnector = reuseOpenConnector && saved.data?.connections.some(connection =>
+    connection.config?.sourceTemplateKey === "open-connector" && connection.transport === "mcp_remote"
+    && connection.status === "active" && connection.enabled);
   useEffect(() => {
     if (hasSavedComposio) navigate(`/apps?source=composio&targetToolkit=${encodeURIComponent(toolkit!)}`, { replace: true });
-  }, [hasSavedComposio, toolkit, navigate]);
+    if (hasSavedOpenConnector) navigate(`/apps?source=open-connector&targetToolkit=${encodeURIComponent(toolkit!)}`, { replace: true });
+  }, [hasSavedComposio, hasSavedOpenConnector, toolkit, navigate]);
   const legacyCopilotLink = source === "github" && searchParams.get("method") === "copilot-token";
   const legacyAntigravityLink = source === "google" || source === "google-ai";
   useEffect(() => {
@@ -66,9 +75,9 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
     navigate(`/apps/connect?${params.toString()}`, { replace: true });
   }, [legacyCopilotLink, legacyAntigravityLink, searchParams, navigate]);
   if (legacyCopilotLink || legacyAntigravityLink) return null;
-  if (reuseComposio && selectedCompanyId && (saved.isPending || savedView.kind === "reconnecting" || hasSavedComposio)) return <p role="status" className="text-sm text-muted-foreground">Checking saved Composio accounts…</p>;
-  if (reuseComposio && savedView.kind === "error") return <div className="space-y-3">
-    <QueryErrorState error={saved.error} action="load your Composio accounts" onRetry={savedView.retry} retrying={savedView.isFetching} />
+  if ((reuseComposio || reuseOpenConnector) && selectedCompanyId && (saved.isPending || savedView.kind === "reconnecting" || hasSavedComposio || hasSavedOpenConnector)) return <p role="status" className="text-sm text-muted-foreground">Checking saved accounts…</p>;
+  if ((reuseComposio || reuseOpenConnector) && savedView.kind === "error") return <div className="space-y-3">
+    <QueryErrorState error={saved.error} action="load your saved accounts" onRetry={savedView.retry} retrying={savedView.isFetching} />
     <Button variant="ghost" onClick={() => navigate("/apps")}>Cancel</Button>
   </div>;
   const returningToSkills = source === "github" && selectedCompanyId && skillSourceReturnPath(selectedCompanyId);
