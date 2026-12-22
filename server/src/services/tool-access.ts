@@ -61,6 +61,7 @@ import { createToolActivityService } from "./tool-access/activity/service.js";
 import { createToolActionReviewQueue } from "./tool-access/activity/review-queue.js";
 import { createToolAccessAudit } from "./tool-access/audit.js";
 import { createConnectionTokenBroker } from "./tool-access/token-broker/service.js";
+import { createConnectorBrokerEnrollment, type ConnectorBrokerEnrollment } from "./tool-access/connector-broker/enrollment.js";
 
 import { createToolProfileService } from "./tool-access/profiles/service.js";
 import { createToolProfileResolver } from "./tool-access/profiles/resolution.js";
@@ -865,8 +866,23 @@ export function toolAccessService(
   const defaultCatalogAccess = createCatalogDefaultAccess(db);
   const { enableCatalogEntriesByDefault, upsertAskFirstPolicies } = defaultCatalogAccess;
   const catalogDiscovery = createToolCatalogDiscovery(db, { now, audit, secrets, credentials: credentialAccess, vercel: vercelCredentials, vercelConnect, setupPolicy, requestRemoteHttpEndpoint, resolveOAuthGrantSecret, discoverOAuthEndpoints, localTools });
-  const connectionHealth = createConnectionHealth(db, { now, audit, getConnectionRow, discovery: catalogDiscovery, setupPolicy, resolveCredentialHeaders, vaultGrantForConnection, refreshManagedGitHubGrantAccess, ensureRuntimeSlot, stdioTemplateId });
+  // AMB-508 S5a — broker auto-enrollment observes every connection health
+  // outcome so a rejected broker credential self-heals (rotate + recheck) and
+  // repeated broker failures escalate. The service itself is constructed right
+  // after the health module; the hook resolves it lazily at call time.
+  let connectorBrokerEnrollment: ConnectorBrokerEnrollment | null = null;
+  const connectionHealth = createConnectionHealth(db, { now, audit, getConnectionRow, discovery: catalogDiscovery, setupPolicy, resolveCredentialHeaders, vaultGrantForConnection, refreshManagedGitHubGrantAccess, ensureRuntimeSlot, stdioTemplateId, onConnectionHealthOutcome: async (input) => {
+    if (!connectorBrokerEnrollment) return;
+    await connectorBrokerEnrollment.handleConnectionHealthOutcome(input);
+  } });
   const { updateConnectionHealth, checkConnectionHealth, sweepConnectionHealth } = connectionHealth;
+  const connectorBrokerEnrollmentService = createConnectorBrokerEnrollment(db, {
+    connectGalleryApp: withPluginApps(connectGalleryApp),
+    reconnectGalleryApp: withPluginApps(reconnectGalleryApp),
+    finishGalleryAppConnection,
+    checkConnectionHealth,
+  }, { now });
+  connectorBrokerEnrollment = connectorBrokerEnrollmentService;
   const publishCatalog = createToolCatalogPublication(db, { now, audit, getConnectionRow, discoverTools: catalogDiscovery.discoverTools, discoverSkills: catalogDiscovery.discoverSkills, assertConnectorConnectionSetupEnabled, updateConnectionHealth, vaultGrantForConnection, ensureRuntimeSlot, enableCatalogEntriesByDefault });
   // Every catalog refresh (setup, scheduled discovery, or a read that
   // refreshes) classifies tools from the connector definition, so make sure
@@ -2280,10 +2296,44 @@ export function toolAccessService(
     const isGoogleSheetsRobotMethod =
       galleryEntry?.slug === GOOGLE_SHEETS_GALLERY_KEY &&
       method?.key === "local";
+    // AMB-508 S5a — a curated method may allow a per-connection server URL
+    // override (broker auto-enrollment points a dev instance at the dev
+    // broker). The override is removed from methodConfig before normalization
+    // (it is not a tenant field) and validated against the app's urlPatterns
+    // below, so a curated card can never be pointed at an unrelated host.
+    const overrideConfigValues: Record<string, unknown> | undefined =
+      input.configValues
+        ? { ...input.configValues }
+        : undefined;
+    const configuredServerUrlRaw =
+      method?.allowConfiguredUrl &&
+      typeof overrideConfigValues?.serverUrl === "string" &&
+      overrideConfigValues.serverUrl.trim()
+        ? overrideConfigValues.serverUrl.trim()
+        : undefined;
+    delete overrideConfigValues?.serverUrl;
+    let configuredServerUrl: string | null = null;
+    if (configuredServerUrlRaw !== undefined) {
+      let parsedOverride: URL;
+      try {
+        parsedOverride = new URL(configuredServerUrlRaw);
+      } catch {
+        throw badRequest("That server URL override is not a valid URL");
+      }
+      if (parsedOverride.protocol !== "https:") {
+        throw badRequest("Connection server URL must use HTTPS");
+      }
+      if (!galleryEntry || !getAppDefinitionForUrl(configuredServerUrlRaw, [galleryEntry])) {
+        throw badRequest(
+          `That server URL does not belong to ${galleryEntry?.name ?? "this app"}`,
+        );
+      }
+      configuredServerUrl = parsedOverride.toString();
+    }
     const normalizedMethodConfig =
       isGoogleSheetsRobotMethod || !method
         ? null
-        : normalizeConnectionMethodConfig(method, input.configValues ?? asRecord(asRecord(retainedConnection?.config).methodConfig));
+        : normalizeConnectionMethodConfig(method, overrideConfigValues ?? asRecord(asRecord(retainedConnection?.config).methodConfig));
     const remoteUrlCredential =
       transport === "mcp_remote" && input.link
         ? splitRemoteUrlCredential(input.link)
@@ -2293,6 +2343,7 @@ export function toolAccessService(
       : (transport === "mcp_remote" || transport === "rest_api")
         ? {
             url:
+              configuredServerUrl ??
               (remoteMcpConnector ? remoteUrlCredential?.publicUrl : undefined) ??
               normalizedMethodConfig?.url ??
               method?.defaults?.serverUrl ??
@@ -4297,6 +4348,9 @@ export function toolAccessService(
     getAwsSetup,
 
     reconnectGalleryApp: withPluginApps(reconnectGalleryApp),
+
+    /** AMB-508 S5a — automatic OpenConnector Broker enrollment service. */
+    connectorBrokerEnrollment: connectorBrokerEnrollmentService,
 
     storeConnectorOAuthSecret: createOrRotateOAuthSecret,
     resolveConnectorOAuthGrantSecret: resolveOAuthGrantSecret,

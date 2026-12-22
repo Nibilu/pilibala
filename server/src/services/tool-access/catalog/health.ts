@@ -1,6 +1,7 @@
 import { notifyChatConnectionObservation } from "../../chat-channels/configuration-work-notifications.js";
 import { assertPluginConnectionWorker, PLUGIN_CONNECTOR_UNAVAILABLE_CODE } from "../../plugin-connector-runtime.js";
 import { findPluginWorkerUnavailableError } from "../../plugin-worker-unavailable-error.js";
+import { logger } from "../../../middleware/logger.js";
 import { notifyToolConnectionHealth, writeToolConnectionHealthChange } from "../../tool-connection-health-notifications.js";
 import { connectionActorUserId } from "../actor.js";
 import { assertSupportedConnection } from "../connections/setup-policy.js";
@@ -145,9 +146,20 @@ type HealthDependencies = {
   refreshManagedGitHubGrantAccess: ReturnType<typeof createGitHubGrantContinuity>["refreshManagedGitHubGrantAccess"];
   ensureRuntimeSlot: ReturnType<typeof createToolRuntimeSlots>["ensureRuntimeSlot"];
   stdioTemplateId(companyId: string, config: Record<string, unknown>): Promise<string>;
+  /**
+   * AMB-508 S5a — post-check observer shared by immediate checks and the
+   * 15-minute sweep. The broker enrollment service uses it to self-heal a
+   * rejected broker credential and to count repeated failures. Observer
+   * errors must never change the check's own result.
+   */
+  onConnectionHealthOutcome?: (input: {
+    connection: typeof toolConnections.$inferSelect;
+    outcome: "ok" | "failed";
+    failure?: { status: ToolConnectionHealthStatus; code: string; message: string };
+  }) => Promise<void>;
 };
 
-export function createConnectionHealth(db: Db, { now, audit, getConnectionRow, discovery, setupPolicy, resolveCredentialHeaders, vaultGrantForConnection, refreshManagedGitHubGrantAccess, ensureRuntimeSlot, stdioTemplateId }: HealthDependencies) {
+export function createConnectionHealth(db: Db, { now, audit, getConnectionRow, discovery, setupPolicy, resolveCredentialHeaders, vaultGrantForConnection, refreshManagedGitHubGrantAccess, ensureRuntimeSlot, stdioTemplateId, onConnectionHealthOutcome }: HealthDependencies) {
   const { discoverTools, remoteTools, validateAgentMailConnection, validateCogneeConnection } = discovery;
   const { assertConnectorConnectionSetupEnabled } = setupPolicy;
   async function updateConnectionHealth(
@@ -309,6 +321,13 @@ export function createConnectionHealth(db: Db, { now, audit, getConnectionRow, d
               ? "Approved stdio template is ready."
               : "Remote MCP server responded to tools/list.",
       );
+      if (onConnectionHealthOutcome) {
+        try {
+          await onConnectionHealthOutcome({ connection: updated, outcome: "ok" });
+        } catch (observerError) {
+          logger.warn({ connectionId: connection.id, error: observerError instanceof Error ? observerError.message : String(observerError) }, "Connection health outcome observer failed");
+        }
+      }
       const runtimeSlot = await ensureRuntimeSlot(updated);
       await audit({
         companyId: connection.companyId,
@@ -332,6 +351,13 @@ export function createConnectionHealth(db: Db, { now, audit, getConnectionRow, d
         failure.status,
         failure.message,
       );
+      if (onConnectionHealthOutcome) {
+        try {
+          await onConnectionHealthOutcome({ connection: updated, outcome: "failed", failure });
+        } catch (observerError) {
+          logger.warn({ connectionId: connection.id, error: observerError instanceof Error ? observerError.message : String(observerError) }, "Connection health outcome observer failed");
+        }
+      }
       const runtimeSlot =
         connection.transport === "local_stdio"
           ? await ensureRuntimeSlot(updated)

@@ -907,6 +907,10 @@ export function toolAccessRoutes(
     assertBoardOrAgent(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    // AMB-508 S5a — first browse of the Apps directory triggers broker
+    // enrollment (idempotent, single-flight, read-throttled) so the curated
+    // broker card works without a manual token.
+    void svc.connectorBrokerEnrollment.ensureEnrollment(companyId, { trigger: "read" }).catch(() => undefined);
     const advertisedProfiles = options.pilibalaCloudConnector === undefined
       ? await pilibalaCloudConnectorCapabilitiesFromEnv()
       : options.pilibalaCloudConnector
@@ -1890,6 +1894,10 @@ export function toolAccessRoutes(
     assertBoardOrAgent(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    // AMB-508 S5a — the first browse of the company's connections triggers
+    // broker enrollment (idempotent, single-flight, read-throttled). The
+    // managed connection appears on the next browse if it is still minting.
+    void svc.connectorBrokerEnrollment.ensureEnrollment(companyId, { trigger: "read" }).catch(() => undefined);
     const connections = await svc.listConnections(companyId, connectionRequestUserId(req) ?? undefined);
     const canManageConnections = await isToolConnectionManagerQuiet(req, companyId);
     let visible = filterVisibleToolConnections(connections, { userId: connectionRequestUserId(req), canManageConnections });

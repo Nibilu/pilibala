@@ -151,6 +151,7 @@ import { routineRoutes } from "./routes/routines.js";
 import { routineSuggestionRoutes } from "./routes/routine-suggestions.js";
 import { environmentRoutes } from "./routes/environments.js";
 import { tailscaleConnectionRoutes } from "./routes/tailscale-connections.js";
+import { connectorBrokerRoutes } from "./routes/connector-broker.js";
 import { workloadIdentityPublicRoutes, workloadIdentityRoutes } from "./routes/workload-identity.js";
 import { agentSetupProgressAgentRoutes, agentSetupProgressBoardRoutes } from "./routes/agent-setup-progress.js";
 import { setWorkloadIdentityConfiguredPublicOrigin } from "./services/workload-identity.js";
@@ -911,6 +912,7 @@ export async function createApp(
   }) }));
   api.use(routineRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(tailscaleConnectionRoutes(db));
+  api.use(connectorBrokerRoutes(db));
   api.use(workloadIdentityRoutes(db));
   api.use(agentSetupProgressBoardRoutes(db));
   api.use(routineSuggestionRoutes(db, { pluginWorkerManager: workerManager }));
