@@ -213,6 +213,13 @@ export {
   toolAccessAuditEvents,
 } from "./tool_access.js";
 export {
+  connectorBrokerEnrollments,
+} from "./connector_broker_enrollment.js";
+export type {
+  ConnectorBrokerEnrollmentRow,
+  NewConnectorBrokerEnrollment,
+} from "./connector_broker_enrollment.js";
+export {
   companySkills,
   companySkillMutationReceipts,
   companySkillVersions, companySkillRepositorySnapshots, skillPackageDeletions,

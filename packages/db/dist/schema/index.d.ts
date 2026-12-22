@@ -132,6 +132,8 @@ export { companySecretProposals } from "./company_secret_proposals.js";
 export { userSecretDeclarations } from "./user_secret_declarations.js";
 export { secretAccessEvents } from "./secret_access_events.js";
 export { toolApplications, toolConnections, connectionGrants, connectionGrantMembers, connectionGrantDelegations, toolConnectionInstalls, toolOauthStates, toolCatalogEntries, toolProfiles, toolProfileEntries, toolProfileBindings, toolMcpGateways, toolMcpGatewayTokens, toolPolicies, toolRuntimeSlots, toolRuntimeMetricCounters, toolStdioCommandTemplates, toolGatewaySessions, connectionTokenIssuances, toolInvocations, toolMcpAppViews, toolMcpSkills, toolMcpSkillFiles, toolMcpTasks, toolMcpElicitations, toolActionRequests, toolCallEvents, toolRateLimitCounters, toolGatewayRateLimitCounters, toolAccessAuditEvents, } from "./tool_access.js";
+export { connectorBrokerEnrollments, } from "./connector_broker_enrollment.js";
+export type { ConnectorBrokerEnrollmentRow, NewConnectorBrokerEnrollment, } from "./connector_broker_enrollment.js";
 export { companySkills, companySkillMutationReceipts, companySkillVersions, companySkillRepositorySnapshots, skillPackageDeletions, companySkillStars, companySkillComments, companySkillTestInputs, companySkillTestRunTemplates, companySkillTestRuns, } from "./company_skills.js";
 export type { SkillPackageStorageReceipt, SkillPackageUpload, SkillPackageRestoreRecipe, SkillPackageFileMapping } from "./company_skills.js";
 export { plugins } from "./plugins.js";

@@ -3655,6 +3655,13 @@
       "when": 1795142568991,
       "tag": "0523_overrated_ozymandias",
       "breakpoints": true
+    },
+    {
+      "idx": 524,
+      "version": "7",
+      "when": 1797911317157,
+      "tag": "0524_lame_rattler",
+      "breakpoints": true
     }
   ]
 }
