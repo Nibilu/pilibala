@@ -37,14 +37,15 @@ async function fixture(t, agent, behavior = {}) {
       const wire = `
         const readline = require('node:readline');
         const send = value => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...value})+'\\n');
+        const advertised = ${JSON.stringify(behavior.modelOptions ?? [{value:'advertised-model',name:'Advertised'},{value:'custom/model[variant=x]',name:'Variant'}])};
         const config = currentValue => [{id:'model',name:'Model',category:'model',type:'select',currentValue,
-          options:[{value:'advertised-model',name:'Advertised'},{value:'custom/model[variant=x]',name:'Variant'}]}];
+          options:advertised}];
         readline.createInterface({input:process.stdin}).on('line',line=>{
           const m=JSON.parse(line);
           if(m.method==='initialize') send({id:m.id,result:{protocolVersion:1,agentCapabilities:${JSON.stringify({loadSession:true,...(behavior.resume ? {sessionCapabilities:{resume:{}}} : {})})},authMethods:[]}});
           else if(m.method==='session/new'||m.method==='session/load'||m.method==='session/resume') send({id:m.id,result:{sessionId:'session-1',
             ...(${JSON.stringify(response === "missing")} ? {} : {configOptions:config(${JSON.stringify(behavior.currentModel ?? "default")}),
-            models:{currentModelId:${JSON.stringify(behavior.currentModel ?? "default")},availableModels:[{modelId:'advertised-model',name:'Advertised'},{modelId:'custom/model[variant=x]',name:'Variant'}]}})}});
+            models:{currentModelId:${JSON.stringify(behavior.currentModel ?? "default")},availableModels:advertised.map(option=>({modelId:option.value,name:option.name}))}})}});
           else if(m.method==='session/set_config_option') {
             if(${JSON.stringify(response)}==='reject') send({id:m.id,error:{code:-32602,message:'fixture provider rejected model'}});
             else send({id:m.id,result:{configOptions:config(${JSON.stringify(response)}==='mismatch'?'wrong-model':m.params.value)}});
@@ -112,6 +113,25 @@ test("an unadvertised model is rejected before it reaches the provider", async t
   await assert.rejects(f.open(), /did not advertise that model/);
   assert.deepEqual(f.selected(), []);
   assert.equal(f.requests.some(r => r.method === "session/prompt"), false);
+});
+
+// AMB-508: hermes-acp advertises only the providers that carry a
+// client-visible catalog (openrouter:*), while the host's config default
+// pair stays the session's own currentModelId (nvidia:z-ai/glm-5.3-flash).
+// A run requesting that host-default model must resolve to the session's
+// current id and apply as a no-op instead of dying as unadvertised at
+// startup — every retry re-hit the same gate with the full catalog in the
+// error text.
+test("a provider-qualified current model resolves an unadvertised host-default request to a no-op", async t => {
+  const f = await fixture(t, "pi", {
+    model: "z-ai/glm-5.3-flash",
+    currentModel: "nvidia:z-ai/glm-5.3-flash",
+    modelOptions: [{ value: "openrouter:anthropic/claude-opus-5.6", name: "OpenRouter · anthropic/claude-opus-5.6" }],
+  });
+  const owner = await f.open();
+  assert.equal((await f.prompt(owner)).status, "completed");
+  assert.deepEqual(f.selected(), [], "the session already runs the requested model; no replacement is sent");
+  assert.equal(f.requests.some(r => r.method === "session/prompt"), true);
 });
 
 test("Claude forwards a model outside its advertised list for the adapter to accept or reject", async t => {

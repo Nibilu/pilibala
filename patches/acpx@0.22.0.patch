@@ -11,10 +11,29 @@ index 5453d45909ec35041019b36f50342885b0a022dc..456d616d352bae8e75ec4ea30a7770a7
    replayDrainTimeoutMs?: number;
  };
 diff --git a/dist/queue-owner-runtime-ucHvXJ33.js b/dist/queue-owner-runtime-ucHvXJ33.js
-index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284bff3d8dc2 100644
+index dc6364202b515e19239636852849a771487cc1c9..eb6b0285bfeab1be884789e5504de1934379824d 100644
 --- a/dist/queue-owner-runtime-ucHvXJ33.js
 +++ b/dist/queue-owner-runtime-ucHvXJ33.js
-@@ -1869,7 +1869,7 @@ function observeAcpStream(base, options) {
+@@ -1738,7 +1738,17 @@ function formatAvailableModelIds(models) {
+ 	return ids.length > 0 ? ids.join(", ") : "none advertised";
+ }
+ function resolveRequestedModelId(params) {
+-	if (!params.models || !isCursorAcpCommandForModelAlias(params.agentCommand)) return params.requestedModel;
++	if (!params.models) return params.requestedModel;
++	// Pilibala fork (AMB-508): the session's own currentModelId is the
++	// server's asserted model state. A request matching it — exactly, or as
++	// the provider-qualified form (requested "z-ai/glm-5.3-flash" vs current
++	// "nvidia:z-ai/glm-5.3-flash": the host's config default pair whose
++	// provider carries no client-visible catalog) — is already selected
++	// server-side. Resolve to the current id so the support gate passes and
++	// the apply becomes a no-op instead of failing as unadvertised.
++	const currentModelId = params.models.currentModelId;
++	if (typeof currentModelId === "string" && currentModelId.length > 0 && (currentModelId === params.requestedModel || currentModelId.endsWith(`:${params.requestedModel}`))) return currentModelId;
++	if (!isCursorAcpCommandForModelAlias(params.agentCommand)) return params.requestedModel;
+ 	if (params.models.availableModels.some((model) => model.modelId === params.requestedModel)) return params.requestedModel;
+ 	const candidates = params.models.availableModels.map((model) => model.modelId).filter((modelId) => modelId.startsWith(`${params.requestedModel}[`));
+ 	if (candidates.length > 1) throw new RequestedModelUnsupportedError(`Cannot select model "${params.requestedModel}": multiple advertised Cursor models match (${candidates.join(", ")}). Use an exact advertised model ID.`, "unadvertised-model", { ambiguous: true });
+@@ -1869,7 +1879,7 @@ function observeAcpStream(base, options) {
  		return options.suppressReplaySessionUpdates() && isSessionUpdateNotification(message);
  	};
  	const observeInbound = (message) => {
@@ -23,7 +42,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		if (requestId !== void 0) {
  			elicitationRequestIds.add(requestId);
  			return;
-@@ -1884,16 +1884,21 @@ function observeAcpStream(base, options) {
+@@ -1884,16 +1894,21 @@ function observeAcpStream(base, options) {
  					const { value, done } = await reader.read();
  					if (done) break;
  					if (!value) continue;
@@ -46,7 +65,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  			const promptOwner = promptRequestOwner(message);
  			const activePrompt = promptOwner ? options.bindPromptOwner(promptOwner) : void 0;
  			const id = responseId(message);
-@@ -2468,7 +2473,7 @@ function hasLivePid(pids) {
+@@ -2468,7 +2483,7 @@ function hasLivePid(pids) {
  	return false;
  }
  // src/acp/client.ts
@@ -55,7 +74,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  const REPLAY_DRAIN_TIMEOUT_MS = 5e3;
  const DRAIN_POLL_INTERVAL_MS = 20;
  const AGENT_CLOSE_TERM_GRACE_MS = 1500;
-@@ -2572,6 +2577,32 @@ function childProcessIsRunning(agent) {
+@@ -2572,6 +2587,32 @@ function childProcessIsRunning(agent) {
  function cancelledPermissionResponse() {
  	return { outcome: { outcome: "cancelled" } };
  }
@@ -88,7 +107,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  var AcpClient = class {
  	options;
  	connection;
-@@ -2615,7 +2646,9 @@ var AcpClient = class {
+@@ -2615,7 +2656,9 @@ var AcpClient = class {
  			agentProcessEnvBlock: snapshotEnvNames("agentProcessEnvBlock", options.agentProcessEnvBlock),
  			authPolicy: options.authPolicy ?? "skip",
  			permissionPolicy: snapshotPermissionPolicy(options.permissionPolicy),
@@ -99,7 +118,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		};
  		this.eventHandlers = {
  			onAcpMessage: this.options.onAcpMessage,
-@@ -2764,12 +2797,12 @@ var AcpClient = class {
+@@ -2764,12 +2807,12 @@ var AcpClient = class {
  			this.rejectPendingConnectionRequests(error);
  			connection?.close(error);
  		}));
@@ -114,7 +133,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		connection = this.createConnection(stream, launch, capabilities);
  		const onConnectionClose = () => {
  			this.handleAgentDisconnect(child, "connection_close", child.exitCode ?? null, child.signalCode ?? null);
-@@ -2876,10 +2909,15 @@ var AcpClient = class {
+@@ -2876,10 +2919,15 @@ var AcpClient = class {
  		assertControlAuthority(authority);
  		let spawnedChild;
  		try {
@@ -132,7 +151,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  			await waitForSpawn(spawnedChild);
  		} catch (error) {
  			const spawnError = new AgentSpawnError(this.options.agentCommand, error, {
-@@ -3004,6 +3042,9 @@ var AcpClient = class {
+@@ -3004,6 +3052,9 @@ var AcpClient = class {
  		}).onRequest(methods.client.elicitation.create, async ({ params, requestId, signal }) => {
  			return await this.handleElicitationRequest(params, requestId, signal);
  		});
@@ -142,7 +161,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		if (capabilities.fs?.readTextFile) app.onRequest(methods.client.fs.readTextFile, async ({ params, signal }) => {
  			return await this.handleReadTextFile(params, signal);
  		});
-@@ -3061,7 +3102,37 @@ var AcpClient = class {
+@@ -3061,7 +3112,37 @@ var AcpClient = class {
  		throw normalizedError;
  	}
  	createTappedStream(base) {
@@ -180,7 +199,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  			onMessage: (direction, message) => {
  				this.eventHandlers.onAcpOutputMessage?.(direction, message);
  				this.eventHandlers.onAcpMessage?.(direction, message);
-@@ -3131,7 +3202,7 @@ var AcpClient = class {
+@@ -3131,7 +3212,7 @@ var AcpClient = class {
  				mcpServers: this.options.mcpServers ?? [],
  				_meta: this.sessionMeta()
  			}), options.authority);
@@ -189,7 +208,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		} finally {
  			this.suppressSessionUpdates = previousSuppression;
  		}
-@@ -3278,6 +3349,13 @@ var AcpClient = class {
+@@ -3278,6 +3359,13 @@ var AcpClient = class {
  		});
  		return resolveRequestedModelId(params);
  	}
@@ -203,7 +222,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  	async setSessionModelThroughConfig(sessionId, modelId, configId, authority) {
  		const connection = this.getConnection();
  		return normalizeConfigOptionAcknowledgement(await this.runConnectionRequest(() => connection.agent.request(methods.agent.session.setConfigOption, {
-@@ -3649,6 +3727,89 @@ var AcpClient = class {
+@@ -3649,6 +3737,89 @@ var AcpClient = class {
  	hasPermissionOwner(sessionId) {
  		return !this.pendingPromptOwners.some((owner) => owner.permissionHandler !== void 0) || this.pendingPromptOwners.some((owner) => owner.sessionId === sessionId);
  	}
@@ -293,7 +312,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  	async handleElicitationRequest(request, requestId, requestSignal) {
  		const resolved = this.resolveElicitationOwner(request);
  		if ("response" in resolved) return resolved.response;
-@@ -3991,10 +4152,11 @@ var AcpClient = class {
+@@ -3991,10 +4162,11 @@ var AcpClient = class {
  		});
  		await this.sessionUpdateChain;
  	}
@@ -306,7 +325,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		let lastObserved = this.observedSessionUpdates;
  		let idleSince = Date.now();
  		while (Date.now() <= deadline) {
-@@ -4003,14 +4165,16 @@ var AcpClient = class {
+@@ -4003,14 +4175,16 @@ var AcpClient = class {
  				lastObserved = observed;
  				idleSince = Date.now();
  			}
@@ -325,7 +344,7 @@ index dc6364202b515e19239636852849a771487cc1c9..bd594f220eb4679e62a0f45d7cbd284b
  		throw new Error(`Timed out waiting for session replay drain after ${normalizedTimeoutMs}ms`);
  	}
  	async waitForSessionUpdatesIdle(options) {
-@@ -5289,6 +5453,7 @@ async function loadRuntimeSession(params, resume) {
+@@ -5289,6 +5463,7 @@ async function loadRuntimeSession(params, resume) {
  	try {
  		const loadResult = await withTimeout(resume ? params.client.resumeSession(params.record.acpSessionId, params.record.cwd, params.authority) : params.client.loadSessionWithOptions(params.record.acpSessionId, params.record.cwd, {
  			suppressReplayUpdates: true,
