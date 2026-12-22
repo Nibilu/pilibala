@@ -30,6 +30,7 @@ import { createToolAppAttention } from "./tool-access/catalog/attention.js";
 import { createToolCatalogPublication } from "./tool-access/catalog/publication.js";
 import { createToolCatalogReader } from "./tool-access/catalog/reader.js";
 import { createAggregatorAccounts } from "./tool-access/catalog/aggregator-accounts.js";
+import { createOpenConnectorAccounts } from "./tool-access/catalog/open-connector-accounts.js";
 import { actorBinding } from "./tool-access/actor.js";
 import { toApplication } from "./tool-access/applications/projection.js";
 import { groupedActions } from "./tool-access/catalog/action-summary.js";
@@ -894,6 +895,7 @@ export function toolAccessService(
   const catalogReader = createToolCatalogReader(db, options, now, getConnectionRow, refreshCatalog, toCatalogEntryForConnection);
   const listAppsNeedingAttention = createToolAppAttention(db, now);
   const aggregatorAccounts = createAggregatorAccounts(db, { options, secrets, audit, credentials: credentialAccess, getConnectionRow, requestRemoteHttpEndpoint, remoteTools: catalogDiscovery.remoteTools });
+  const openConnectorAccounts = createOpenConnectorAccounts(db, { audit, resolveCredentialHeaders, getConnectionRow });
   const oauthState = createOAuthStateStore(db);
   const { peekOAuthState } = oauthState;
   const finishOAuthCatalogWithRecommendedDefaults = createOAuthCatalogCompletion(db, finishGalleryAppConnection);
@@ -4334,6 +4336,7 @@ export function toolAccessService(
       return toStdioCommandTemplate(row);
     },
     ...aggregatorAccounts,
+    ...openConnectorAccounts,
 
     connectGalleryApp: withPluginApps(async (companyId: string, input: ConnectToolApp, actor?: ActorInfo) =>
       retireIfPluginAppUnavailable(await connectGalleryApp(companyId, input, actor), actor)),
