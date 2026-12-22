@@ -2389,7 +2389,6 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                   model={String(eff("adapterConfig", "model", config.model) ?? "")}
                   environmentId={currentDefaultEnvironmentId || undefined}
                   legacy
-                  advancedConnection
                   onBindingChange={binding => {
                     mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: binding });
                     // A managed connection owns provider routing at run time

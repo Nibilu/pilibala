@@ -769,6 +769,8 @@ describe("AgentConfigForm session replay masking", () => {
 
     const providerSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Model provider"]');
     expect(providerSelect!.options[0].textContent).toContain("Default (Hermes config) — nvidia");
+    expect(container.textContent).not.toContain("Advanced: Connect a provider account");
+    expect(container.textContent).toContain("Choose a managed connection");
     expect(container.textContent).toContain("Hermes default: nvidia/llama-3.3-flash");
     // Provider-scoped discovery: the adapter-models query carries the effective provider.
     await vi.waitFor(() => expect(mockAgentsApi.adapterModels).toHaveBeenCalledWith(
