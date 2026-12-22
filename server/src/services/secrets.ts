@@ -1028,6 +1028,14 @@ export function secretService(db: Db | DbTransaction) {
      * grandfathered instead of blocking an unrelated edit (AMB-392).
      */
     priorAdapterConfig?: unknown;
+    /**
+     * True when a managed AI connection owns the provider side of the pair at
+     * run time (the connection projection overrides the stored provider).
+     * Handed to the adapter's write-guard as `context.managedAiBinding` so
+     * its NATIVE pair rules — which judge the host Hermes routing — do not
+     * reject a connection-scoped (provider-less) model as an orphan.
+     */
+    managedAiBinding?: boolean;
   };
 
   async function getById(id: string, source: Pick<Db | DbTransaction, "select"> = db) {
@@ -2053,7 +2061,10 @@ export function secretService(db: Db | DbTransaction) {
       const adapter = findActiveServerAdapter(opts.adapterType);
       if (adapter?.validateConfig) {
         try {
-          await adapter.validateConfig(normalized, { priorConfig: asRecord(opts?.priorAdapterConfig) });
+          await adapter.validateConfig(normalized, {
+            priorConfig: asRecord(opts?.priorAdapterConfig),
+            managedAiBinding: opts?.managedAiBinding === true,
+          });
         } catch (err) {
           throw badRequest(
             err instanceof Error ? err.message : "Adapter config failed validation",

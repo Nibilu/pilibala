@@ -2292,6 +2292,14 @@ export function agentRoutes(
     constraintAdapterConfig?: Record<string, unknown>;
     setupOnly?: boolean;
     priorAdapterConfig?: unknown;
+    /**
+     * True when a managed AI connection owns the provider side of the pair at
+     * run time. Handed to the adapter write-guard so its NATIVE provider↔model
+     * rules (which judge the HOST Hermes routing) do not reject a
+     * connection-scoped model as an orphan; the binding side is validated by
+     * validateManagedAgentBinding against the connection's own catalog.
+     */
+    managedAiBinding?: boolean;
   }): Promise<Record<string, unknown>> {
     const normalizedAdapterConfig = await secretsSvc.normalizeAdapterConfigForPersistence(
       input.companyId,
@@ -2300,6 +2308,7 @@ export function agentRoutes(
         strictMode: strictSecretsMode,
         adapterType: input.adapterType ?? null,
         priorAdapterConfig: input.priorAdapterConfig,
+        managedAiBinding: input.managedAiBinding,
       },
     );
     const incompleteModelSetup = input.setupOnly && input.adapterType === "pilibala_runner"
@@ -4927,10 +4936,17 @@ export function agentRoutes(
       ),
       "add",
     );
+    // A hire may carry the managed AI binding in its runtime config; when it
+    // does, the connection owns the provider side of the pair and the native
+    // write-guard must not judge the connection-scoped model as an orphan.
+    const hireIncomingAiBinding = aiRuntimeConnectionBindingSchema.safeParse(
+      asRecord(hireInput.runtimeConfig)?.aiConnection,
+    ).data;
     const normalizedAdapterConfig = await normalizeMediatedAdapterConfigForPersistence({
       companyId,
       adapterType: hireInput.adapterType,
       adapterConfig: desiredSkillAssignment.adapterConfig,
+      managedAiBinding: Boolean(hireIncomingAiBinding && hireIncomingAiBinding.mode !== "router"),
     });
     const normalizedRuntimeConfig = await normalizeCreatedAgentRuntimeConfig(req, companyId, hireInput.adapterType, normalizedAdapterConfig, hireInput.runtimeConfig);
     const normalizedHireInput = {
@@ -5271,11 +5287,18 @@ export function agentRoutes(
       ),
       "add",
     );
+    // A create may carry the managed AI binding in its runtime config; when it
+    // does, the connection owns the provider side of the pair and the native
+    // write-guard must not judge the connection-scoped model as an orphan.
+    const createIncomingAiBinding = aiRuntimeConnectionBindingSchema.safeParse(
+      asRecord(createInput.runtimeConfig)?.aiConnection,
+    ).data;
     const normalizedAdapterConfig = await normalizeMediatedAdapterConfigForPersistence({
       companyId,
       adapterType: createInput.adapterType,
       adapterConfig: desiredSkillAssignment.adapterConfig,
       setupOnly: Boolean(setupId),
+      managedAiBinding: Boolean(createIncomingAiBinding && createIncomingAiBinding.mode !== "router"),
     });
     const normalizedRuntimeConfig = await normalizeCreatedAgentRuntimeConfig(req, companyId, createInput.adapterType, normalizedAdapterConfig, createInput.runtimeConfig);
     await assertAgentEnvironmentSelection(companyId, createInput.adapterType, createInput.defaultEnvironmentId);
@@ -6138,6 +6161,10 @@ export function agentRoutes(
         adapterConfig: effectiveAdapterConfigForPersistence,
         priorAdapterConfig: priorAdapterConfigForPersistence,
         setupOnly: existing.lifecycleHolds?.includes("setup"),
+        // Same condition as stripConnectionOwnedProvider: when a managed
+        // connection owns the provider side (non-router binding), the native
+        // pair guard must not judge the connection-scoped model as an orphan.
+        managedAiBinding: Boolean(effectiveHermesAiBinding && effectiveHermesAiBinding.mode !== "router"),
       });
       patchData.adapterConfig = syncInstructionsBundleConfigFromFilePath(existing, normalizedEffectiveAdapterConfig);
       assertExternalInstructionsAdmin(req, {
@@ -6150,7 +6177,14 @@ export function agentRoutes(
       await assertAntigravityCandidateCoversEnvironment(existing.companyId, requestedAdapterType, nextAiConfig,
         hasOwn(patchData, "defaultEnvironmentId") ? patchData.defaultEnvironmentId as string | null : existing.defaultEnvironmentId);
     }
-    if (existing.runtimeConfig.aiConnection && requestedRuntimeConfig && !requestedRuntimeConfig.aiConnection
+    // `aiConnection: null` is the explicit "use this agent's default config"
+    // choice and must clear the binding. Only an OMITTED key means "not
+    // addressed by this patch", so the re-add safety net below keeps the
+    // existing binding for a partial runtimeConfig edit. (Fork semantics from
+    // aad868f9ad — the 2026-12 upstream sync merge flattened this back to the
+    // upstream `!…` shape, which made every UI "Default connection" clear a
+    // silent no-op whenever the stored binding was still compatible.)
+    if (existing.runtimeConfig.aiConnection && requestedRuntimeConfig && requestedRuntimeConfig.aiConnection === undefined
       && !isAgentSetupDraft(existing)) {
       const existingBinding = aiRuntimeConnectionBindingSchema.safeParse(existing.runtimeConfig.aiConnection).data;
       if (existingBinding && agentHarnessType(existing.adapterType, existing.adapterConfig) === agentHarnessType(requestedAdapterType, nextAiConfig)

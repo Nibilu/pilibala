@@ -213,3 +213,45 @@ describe("validateHermesAdapterConfig grandfathering (AMB-392)", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("validateHermesAdapterConfig managed AI binding (connection-owned provider)", () => {
+  // Under a managed binding the server strips the provider before the guard
+  // (the connection projection owns it at run time) and validates the binding
+  // side itself. The native rules judge the HOST Hermes routing and would
+  // misjudge every connection-scoped model as an orphan — blocking exactly
+  // the connection switches and model updates the binding flow exists for.
+  test("skips the orphan-model rule when a managed binding owns the provider", async () => {
+    await expect(
+      validateHermesAdapterConfig(
+        { model: "glm-5.3-flash" },
+        {
+          ...depsWith({}),
+          detectModel: async () => ({ model: "z-ai/glm-5.3-flash" }),
+          managedAiBinding: true,
+        },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("skips the native live-catalog pair rule when a managed binding owns the provider", async () => {
+    await expect(
+      validateHermesAdapterConfig(
+        { provider: "nvidia", model: "not-in-any-catalog" },
+        { ...depsWith({}), managedAiBinding: true },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("keeps the native rules when no managed binding is present", async () => {
+    await expect(
+      validateHermesAdapterConfig(
+        { model: "glm-5.3-flash" },
+        {
+          ...depsWith({}),
+          detectModel: async () => ({ model: "z-ai/glm-5.3-flash" }),
+          managedAiBinding: false,
+        },
+      ),
+    ).rejects.toThrow(/without a provider/);
+  });
+});

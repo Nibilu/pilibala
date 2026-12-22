@@ -244,7 +244,10 @@ export function createServerAdapter(): ServerAdapterModule {
     // predates the guard.
     validateConfig: async (adapterConfig, context) => {
       const { validateHermesAdapterConfig } = await import("./server/model-pair.js");
-      await validateHermesAdapterConfig(adapterConfig, { priorConfig: context?.priorConfig ?? null });
+      await validateHermesAdapterConfig(adapterConfig, {
+        priorConfig: context?.priorConfig ?? null,
+        managedAiBinding: context?.managedAiBinding === true,
+      });
     },
   };
 }

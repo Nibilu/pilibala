@@ -625,10 +625,19 @@ export interface ServerAdapterModule {
    * one: the boundary guards NEW incoherent pairs, so an unrelated edit (a
    * runtime toggle, an env binding) must not be blocked by a stored pair that
    * predates the guard.
+   *
+   * `context.managedAiBinding` is true when a managed AI connection owns the
+   * provider side of the pair at run time (the server's connection projection
+   * overrides the stored provider). The server then validates the binding and
+   * its model catalog itself, so the adapter's NATIVE pair rules (orphan
+   * model, unknown provider, live catalog) must not gate the write.
    */
   validateConfig?: (
     adapterConfig: Record<string, unknown>,
-    context?: { priorConfig?: Record<string, unknown> | null },
+    context?: {
+      priorConfig?: Record<string, unknown> | null;
+      managedAiBinding?: boolean;
+    },
   ) => Promise<void>;
   /**
    * Optional: return a declarative config schema so the UI can render

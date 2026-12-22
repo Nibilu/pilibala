@@ -13,7 +13,7 @@ import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notificatio
 import { notifyExternalConversationSettlement } from "./external-conversation-settlement-notifications.js";
 import { and, eq } from "drizzle-orm";
 import { agents, assets, agentConfigRevisions, agentTaskSessions, agentRuntimeState, issues, type Db } from "@pilibalaai/db";
-import { extractAgentMentionIds, normalizeAgentUrlKey } from "@pilibalaai/shared";
+import { aiRuntimeConnectionBindingSchema, extractAgentMentionIds, normalizeAgentUrlKey } from "@pilibalaai/shared";
 import { normalizePilibalaRunnerAdapterConfig } from "@pilibalaai/adapter-utils/server-utils";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { agentRecordQueries, type UpdateAgentOptions, type AgentConfigurationPatch, type AgentConfigurationRecord, isPlainRecord, buildConfigSnapshot,
@@ -115,12 +115,24 @@ export async function prepareAgentConfiguration(db: Db, existing: AgentConfigura
     // A patch that switches the adapter type validates with no prior.
     const changingAdapterType = normalizedPatch.adapterType !== undefined
       && normalizedPatch.adapterType !== existing.adapterType;
+    // Second persistence pass for every svc.update carrying an adapterConfig
+    // (the route paths already normalized it). Mirror the route's binding
+    // flag: when a managed AI connection owns the provider side (non-router
+    // binding in the patch, else the stored one), the hermes write-guard's
+    // NATIVE pair rules must not judge the connection-scoped model as an
+    // orphan — the binding's own catalog is the pair's truth here.
+    const passThroughAiBinding = aiRuntimeConnectionBindingSchema.safeParse(
+      isPlainRecord(normalizedPatch.runtimeConfig)
+        ? normalizedPatch.runtimeConfig.aiConnection
+        : isPlainRecord(existing.runtimeConfig) ? existing.runtimeConfig.aiConnection : undefined,
+    ).data;
     const normalizedAdapterConfig = await secretService(db).normalizeAdapterConfigForPersistence(
       existing.companyId,
       normalizedPatch.adapterConfig,
       {
         adapterType: (normalizedPatch.adapterType ?? existing.adapterType) as string,
         priorAdapterConfig: changingAdapterType ? null : existing.adapterConfig,
+        managedAiBinding: Boolean(passThroughAiBinding && passThroughAiBinding.mode !== "router"),
       },
     );
     normalizedPatch.adapterConfig = normalizePilibalaRunnerAdapterConfig(

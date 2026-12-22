@@ -46,6 +46,17 @@ export interface HermesModelPairDeps {
    * either side of the pair re-enables full validation.
    */
   priorConfig?: Record<string, unknown> | null;
+  /**
+   * True when a managed AI connection owns the provider side at run time (the
+   * server's connection projection overrides the stored provider, and the
+   * server strips it before this guard runs). The connection's own catalog —
+   * validated server-side by validateManagedAgentBinding — is then the
+   * pair's truth, so the NATIVE pair rules below (orphan model, unknown
+   * provider, live catalog) must not gate the write: under a binding, a
+   * connection-scoped model such as `glm-5.3-flash` is a complete pair, not
+   * an orphan, even though it is not the host Hermes default.
+   */
+  managedAiBinding?: boolean;
 }
 
 function configString(value: unknown): string {
@@ -59,6 +70,15 @@ export async function validateHermesAdapterConfig(
   const provider = configString(config.provider);
   const model = configString(config.model);
   if (provider === "auto") return;
+
+  // A managed AI connection owns the provider side at run time: its own
+  // catalog is the pair's truth (validated by the server's
+  // validateManagedAgentBinding), and the connection projection overrides the
+  // stored provider at execution. The native rules below judge the HOST
+  // Hermes routing and would misjudge every connection-scoped model as an
+  // orphan ("Model X is set without a provider") — blocking exactly the
+  // connection switches and model updates the binding flow exists for.
+  if (deps.managedAiBinding) return;
 
   // Grandfather an unchanged pair (AMB-392): this guard rejects NEW incoherent
   // pairs at the write boundary. When the write keeps the stored (provider,
