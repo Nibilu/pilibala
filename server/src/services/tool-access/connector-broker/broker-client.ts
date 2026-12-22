@@ -3,12 +3,14 @@
  * admin API (runtime token management).
  *
  * The broker's own source (`open-connector`, `src/server/api/policy-routes.ts`)
- * defines the contract this client speaks:
+ * defines the contract this client speaks — all admin-scoped, all verified
+ * against the live dev deployment (connector-clip.nibilu.in, 2026-12-22):
  *   GET    /api/runtime-tokens        → RuntimeTokenSummary[]
  *   POST   /api/runtime-tokens        → { token, record }  (token value only
  *                                        ever returned by creation)
  *   DELETE /api/runtime-tokens/:id    → { id, revoked: true }
- *   GET    /v1/health                 → { ok: true, runtime: "oomol-connect" }
+ * `/v1/health` exists but is runtime-token-scoped and rejects the admin
+ * credential, so liveness is checked through the admin token list instead.
  * A runtime token's `scope` and `allowConnect` are immutable; rotation is
  * revoke + create. Administration requires the deployment's admin token
  * (`OOMOL_CONNECT_ADMIN_TOKEN`) as a Bearer credential.
@@ -198,11 +200,10 @@ export function createConnectorBrokerClient(options: ConnectorBrokerClientOption
   return {
     baseUrl,
     async health() {
-      const body = await request("/v1/health", { method: "GET" });
-      if (!isRecord(body) || body.ok !== true) {
-        throw new ConnectorBrokerClientError("malformed_response", "Broker health response missing ok flag");
-      }
-      return { ok: true };
+      // /v1/health is runtime-token-scoped on real deployments; the admin token
+      // proves liveness through the admin token list instead.
+      await this.listTokens();
+      return { ok: true as const };
     },
     async listTokens() {
       const body = await request("/api/runtime-tokens", { method: "GET" });

@@ -39,11 +39,11 @@ describe("connector broker admin client", () => {
     ).toThrow(ConnectorBrokerClientError);
   });
 
-  it("checks health with the admin bearer credential", async () => {
+  it("checks health through the admin token list (verified live: /v1/health is runtime-scoped)", async () => {
     const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
-      expect(String(url)).toBe("https://broker.example.test/v1/health");
+      expect(String(url)).toBe("https://broker.example.test/api/runtime-tokens");
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer admin-secret");
-      return jsonResponse(200, { ok: true, runtime: "oomol-connect" });
+      return jsonResponse(200, [summary]);
     });
     await expect(client(fetchImpl).health()).resolves.toEqual({ ok: true });
   });

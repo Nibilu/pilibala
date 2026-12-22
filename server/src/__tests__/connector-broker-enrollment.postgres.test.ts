@@ -259,7 +259,7 @@ describePostgres("connector broker enrollment", () => {
     await service.resume(companyId, { userId: "operator-1" });
     const snapshot = await service.ensureEnrollment(companyId, { trigger: "read" });
     expect(snapshot.state).toBe("enrolled");
-    expect(broker.health).toHaveBeenCalled();
+    expect(broker.listTokens).toHaveBeenCalled();
   });
 
   it("escalates three consecutive non-auth health failures exactly once", async () => {

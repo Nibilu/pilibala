@@ -442,12 +442,13 @@ export function createConnectorBrokerEnrollment(
     const client = brokerClientFor(adminToken.token, mcpUrl);
 
     try {
-      await withRetries(() => client.health(), "broker health");
-
-      // Idempotency: find our token by name and verify the stored credential
-      // actually works before reusing it; a dead credential is rotated.
+      // Idempotency: find our token by scope (immutable and company-unique on
+      // this broker; earlier e2e minted tokens under different names) and
+      // verify the stored credential actually works before reusing it; a dead
+      // credential is rotated. The list call doubles as the broker liveness
+      // probe (admin-scoped; /v1/health needs the runtime token).
       const tokens = await withRetries(() => client.listTokens(), "list runtime tokens");
-      const existing = tokens.find((token) => token.name === tokenName && token.scope === scope);
+      const existing = tokens.find((token) => token.scope === scope);
       let token: ConnectorBrokerTokenSummary;
       let tokenValue: string;
       if (existing && row.brokerTokenId === existing.id && row.connectionId && (await storedCredentialVerified(row))) {
