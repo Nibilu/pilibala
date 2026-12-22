@@ -28,10 +28,15 @@
     "actionLabel": "Open broker enrollment guide",
     "actionUrl": "https://github.com/oomol-lab/open-connector#runtime-tokens"
   },
+  "agentInstructions": {
+   "id": "open-connector.broker",
+   "version": 1,
+   "text": "These tools reach the company's self-hosted OpenConnector broker, which holds its OAuth and key-based service connections behind five tools: list_apps, list_connections, search_actions, get_action_guide, execute_action (your session exposes them under this connection's prefixed names). Workflow: search_actions with a focused query, optionally narrowed by service, to find the action; call get_action_guide whenever the input shape, required scopes, or behavior is unclear; then execute_action with an input object matching the guide. Results return ok:true with data, or ok:false with an error code and message. Use list_apps only to browse providers, and list_connections(service) to check whether the company has a connected account before choosing one; when several accounts exist, pass the returned connectionName instead of guessing. If a service is absent from list_apps, or list_connections returns none, tell the user the service is not connected yet and point them to the Pilibala Apps directory (Plugins → Pilibala) to authorize it; never ask for API keys, tokens, or passwords in chat, and never request credentials on the user's behalf — connection setup belongs to the person, in the Apps directory. Actions that create, update, delete, publish, or send take effect immediately on the external system: confirm the user's intent is explicit before executing them, prefer read-only actions for verification, and report the action id and outcome. A denied call is a policy boundary — surface it, do not retry around it."
+  },
   "methods": [
-    {
-      "key": "mcp",
-      "label": "Broker MCP (Bearer)",
+   {
+    "key": "mcp",
+    "label": "Broker MCP (Bearer)",
       "transport": "mcp_remote",
       "auth": "api_key",
       "ownershipModes": [
