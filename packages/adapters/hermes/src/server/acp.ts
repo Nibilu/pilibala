@@ -54,6 +54,7 @@ import {
 } from "@pilibalaai/adapter-utils/server-utils";
 
 import { HERMES_ACP_COMMAND } from "../shared/constants.js";
+import { probeHermesProviderCredential } from "./providers.js";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRootDir = path.resolve(moduleDir, "../..");
@@ -452,6 +453,36 @@ export async function testHermesAcpEnvironment(
     message: "Hermes ACP runtime execution is available through the shared ACP engine.",
     detail: `mode=${mode}; warmHandleIdleMs=${warmHandleIdleMs}`,
   });
+
+  // AMB-508: the engine checks above can all pass while the run would die at
+  // model application — a provider with no client-visible credential. For a
+  // managed run the connection owns the credential (validated at save); for
+  // an unmanaged run the host Hermes key state is the credential truth, so a
+  // positive absence fails the test HERE instead of at every run start.
+  const explicitProvider = asString(config.provider, "");
+  if (!config.managedAiRouting && explicitProvider && explicitProvider !== "auto") {
+    const resolvedEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(envConfig)) {
+      if (typeof value === "string" && value.length > 0) resolvedEnv[key] = value;
+    }
+    const probe = await probeHermesProviderCredential(explicitProvider, { extraEnv: resolvedEnv });
+    if (probe.status === "no_credential") {
+      checks.push({
+        code: "hermes_acp_provider_credential_missing",
+        level: "error",
+        message: `No credential for provider "${explicitProvider}" on this host (looked for ${probe.envVars.join(", ") || "the provider's credential env var"} in the process env, the agent's env secrets, and ~/.hermes/.env).`,
+        hint: "Bind a managed connection that serves this model, or add the API key to ~/.hermes/.env.",
+      });
+    } else if (probe.status === "ok") {
+      checks.push({
+        code: "hermes_acp_provider_credential_present",
+        level: "info",
+        message: `Credential available for provider "${explicitProvider}".`,
+      });
+    }
+    // unknown_provider / unverifiable degrade — availability never depends
+    // on discovery succeeding.
+  }
 
   return {
     adapterType: ctx.adapterType,

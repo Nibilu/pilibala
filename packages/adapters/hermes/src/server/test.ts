@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 
 import { HERMES_CLI, DEFAULT_MODEL, ADAPTER_TYPE, VALID_PROVIDERS } from "../shared/constants.js";
 import { detectModel } from "./detect-model.js";
+import { probeHermesProviderCredential } from "./providers.js";
 import { resolveHermesCommand } from "./execute.js";
 import { parseObject } from "@pilibalaai/adapter-utils/server-utils";
 import {
@@ -514,6 +515,38 @@ export async function testEnvironment(
   // 7. Provider/model consistency (live provider catalog)
   const providerCheck = await checkProviderConsistency(config);
   if (providerCheck) checks.push(providerCheck);
+
+  // 8. Provider credential availability (unmanaged runs): the host Hermes can
+  // only serve a provider whose credential env var it can see. Positive
+  // absence (no key in the process env, the agent's resolved secrets, or
+  // ~/.hermes/.env) is actionable HERE — the run would otherwise die at the
+  // provider call (AMB-508: a saved provider=nvidia agent with no host key
+  // passed every preflight and failed every run).
+  const explicitProvider = asString(config.provider);
+  if (explicitProvider && explicitProvider !== "auto") {
+    const resolvedEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries((config.env ?? {}) as Record<string, unknown>)) {
+      if (typeof value === "string" && value.length > 0) resolvedEnv[key] = value;
+    }
+    const probe = await probeHermesProviderCredential(explicitProvider, { extraEnv: resolvedEnv });
+    if (probe.status === "no_credential") {
+      checks.push({
+        level: "error",
+        code: "hermes_provider_credential_missing",
+        message: `No credential for provider "${explicitProvider}" on this host (looked for ${probe.envVars.join(", ") || "the provider's credential env var"} in the process env, the agent's env secrets, and ~/.hermes/.env).`,
+        hint: "Bind a managed connection that serves this model, or add the API key to ~/.hermes/.env.",
+      });
+    } else if (probe.status === "ok") {
+      checks.push({
+        level: "info",
+        code: "hermes_provider_credential_present",
+        message: `Credential available for provider "${explicitProvider}".`,
+      });
+    }
+    // unknown_provider is already covered by the consistency check above;
+    // unverifiable discovery must not fail the test (availability never
+    // depends on discovery succeeding).
+  }
 
   // Determine overall status
   const hasErrors = checks.some((c) => c.level === "error");

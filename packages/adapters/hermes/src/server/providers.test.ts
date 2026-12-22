@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from "vitest";
 import {
   listHermesProviders,
   listHermesProviderModels,
+  probeHermesProviderCredential,
   resetHermesDiscoveryCache,
 } from "./providers.js";
 
@@ -81,5 +82,89 @@ describe("listHermesProviderModels", () => {
       // Host without a key or network must still return the fallback list.
       expect(result.models.length).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe("probeHermesProviderCredential", () => {
+  // deps-injected like the model-pair guard: the probe must never depend on
+  // this host's real key state.
+  it("reports no_credential with the registry env vars when the entry exists but no key resolves", async () => {
+    const probe = await probeHermesProviderCredential("nvidia", {
+      extraEnv: {},
+      listProviders: async () => [{ name: "nvidia", envVars: ["NVIDIA_API_KEY"] }],
+      listProviderModels: async () => ({ provider: "nvidia", models: [], discovered: false, reason: "no_credential" }),
+      // The host's real pool is live state (Hermes adds entries at runtime) —
+      // never let it leak into a fixture verdict.
+      readCredentialPool: async () => [],
+    });
+    expect(probe.status).toBe("no_credential");
+    expect(probe.envVars).toContain("NVIDIA_API_KEY");
+  });
+
+  it("reports ok when the catalog is discovered (a credential served the call)", async () => {
+    const probe = await probeHermesProviderCredential("nvidia", {
+      listProviders: async () => [{ name: "nvidia", envVars: ["NVIDIA_API_KEY"] }],
+      listProviderModels: async () => ({ provider: "nvidia", models: ["z-ai/glm-5.3-flash"], discovered: true }),
+    });
+    expect(probe.status).toBe("ok");
+  });
+
+  it("resolves the extra env (the agent's resolved secrets) before declaring no credential", async () => {
+    let seenExtra: Record<string, string> | undefined;
+    const probe = await probeHermesProviderCredential("nvidia", {
+      extraEnv: { NVIDIA_API_KEY: "probe-only" },
+      listProviders: async () => [{ name: "nvidia", envVars: ["NVIDIA_API_KEY"] }],
+      listProviderModels: async (_provider, extraEnv) => {
+        seenExtra = extraEnv;
+        return { provider: "nvidia", models: ["z-ai/glm-5.3-flash"], discovered: true };
+      },
+    });
+    expect(seenExtra?.NVIDIA_API_KEY).toBe("probe-only");
+    expect(probe.status).toBe("ok");
+  });
+
+  it("reports unknown_provider without env vars", async () => {
+    const probe = await probeHermesProviderCredential("definitely-not-a-provider", {
+      listProviderModels: async () => ({ provider: "definitely-not-a-provider", models: [], discovered: false, reason: "unknown_provider" }),
+    });
+    expect(probe.status).toBe("unknown_provider");
+    expect(probe.envVars).toEqual([]);
+  });
+
+  it("accepts a provider held in the auth.json credential pool without an env var line", async () => {
+    // gemini lives in ~/.hermes/auth.json's credential pool, not in
+    // ~/.hermes/.env — a no_credential verdict would be a false positive.
+    const probe = await probeHermesProviderCredential("gemini", {
+      extraEnv: {},
+      listProviders: async () => [{ name: "gemini", envVars: ["GEMINI_API_KEY"] }],
+      listProviderModels: async () => ({ provider: "gemini", models: [], discovered: false, reason: "no_credential" }),
+      readCredentialPool: async () => ["openrouter", "gemini", "custom:proxy-router"],
+    });
+    expect(probe.status).toBe("ok");
+  });
+
+  it("keeps no_credential when neither the env nor the pool holds the provider", async () => {
+    const probe = await probeHermesProviderCredential("nvidia", {
+      extraEnv: {},
+      listProviders: async () => [{ name: "nvidia", envVars: ["NVIDIA_API_KEY"] }],
+      listProviderModels: async () => ({ provider: "nvidia", models: [], discovered: false, reason: "no_credential" }),
+      readCredentialPool: async () => ["openrouter", "copilot"],
+    });
+    expect(probe.status).toBe("no_credential");
+    expect(probe.envVars).toContain("NVIDIA_API_KEY");
+  });
+
+  it("degrades to unverifiable on discovery failure — availability never depends on discovery", async () => {
+    for (const reason of ["timeout", "http_429", "endpoint_unreachable", "empty_catalog"]) {
+      const probe = await probeHermesProviderCredential("nvidia", {
+        listProviders: async () => [{ name: "nvidia", envVars: ["NVIDIA_API_KEY"] }],
+        listProviderModels: async () => ({ provider: "nvidia", models: [], discovered: false, reason }),
+      });
+      expect(probe.status).toBe("unverifiable");
+    }
+    const probe = await probeHermesProviderCredential("nvidia", {
+      listProviderModels: async () => { throw new Error("boom"); },
+    });
+    expect(probe.status).toBe("unverifiable");
   });
 });

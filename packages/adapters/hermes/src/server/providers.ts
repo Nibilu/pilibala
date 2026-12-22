@@ -303,12 +303,41 @@ async function readHermesEnv(): Promise<Record<string, string>> {
   return values;
 }
 
-function authHeaderFor(entry: HermesProviderEntry, hermesEnv: Record<string, string>): string | null {
+/**
+ * Provider slugs holding a credential in ~/.hermes/auth.json's credential
+ * pool — Hermes's OTHER runtime key store besides ~/.hermes/.env. Entries are
+ * bare provider names ("nvidia") or slugged forms ("custom:proxy-router");
+ * only the key NAMES are read, never the credential values.
+ */
+async function readHermesCredentialPool(): Promise<string[]> {
+  try {
+    const content = await readFile(join(homedir(), ".hermes", "auth.json"), "utf-8");
+    const parsed = JSON.parse(content) as { credential_pool?: Record<string, unknown> };
+    const pool = parsed.credential_pool;
+    return pool && typeof pool === "object" ? Object.keys(pool) : [];
+  } catch {
+    return [];
+  }
+}
+
+function credentialPoolHolds(pool: string[], provider: string): boolean {
+  const wanted = provider.toLowerCase();
+  return pool.some((entry) => {
+    const name = entry.toLowerCase();
+    return name === wanted || name.endsWith(`:${wanted}`);
+  });
+}
+
+function authHeaderFor(
+  entry: HermesProviderEntry,
+  hermesEnv: Record<string, string>,
+  extraEnv: Record<string, string> = {},
+): string | null {
   const base = entry.baseUrl.trim();
   // Anthropic-style providers use x-api-key; everything Hermes lists on an
   // OpenAI-compatible base URL takes a bearer token.
   const key = entry.envVars
-    .map((name) => process.env[name] ?? hermesEnv[name])
+    .map((name) => process.env[name] ?? extraEnv[name] ?? hermesEnv[name])
     .find((value) => typeof value === "string" && value.length > 0);
   if (!key) return null;
   if (base.includes("api.anthropic.com")) return `x-api-key: ${key}`;
@@ -334,8 +363,10 @@ export async function listHermesProviders(): Promise<HermesProviderEntry[]> {
 
 export async function listHermesProviderModels(
   provider: string,
+  extraEnv: Record<string, string> = {},
 ): Promise<HermesModelListResult> {
-  const cached = modelCache.get(provider);
+  const cacheKey = extraEnv && Object.keys(extraEnv).length > 0 ? `${provider}::extra:${JSON.stringify(extraEnv)}` : provider;
+  const cached = modelCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
 
   const entries = await listHermesProviders();
@@ -351,19 +382,19 @@ export async function listHermesProviderModels(
     ...(entry ? {} : { reason: "unknown_provider" }),
   };
   if (!entry) {
-    modelCache.set(provider, { at: Date.now(), result: fallback });
+    modelCache.set(cacheKey, { at: Date.now(), result: fallback });
     return fallback;
   }
 
   const hermesEnv = await readHermesEnv();
-  const auth = authHeaderFor(entry, hermesEnv);
+  const auth = authHeaderFor(entry, hermesEnv, extraEnv);
   const url = modelsUrlFor(entry);
   if (!auth || !url) {
     const result: HermesModelListResult = {
       ...fallback,
       ...(auth ? {} : { reason: "no_credential" }),
     };
-    modelCache.set(provider, { at: Date.now(), result });
+    modelCache.set(cacheKey, { at: Date.now(), result });
     return result;
   }
 
@@ -384,7 +415,7 @@ export async function listHermesProviderModels(
         ...fallback,
         reason: `http_${response.status}`,
       };
-      modelCache.set(provider, { at: Date.now(), result });
+      modelCache.set(cacheKey, { at: Date.now(), result });
       return result;
     }
     const payload = (await response.json()) as {
@@ -397,7 +428,7 @@ export async function listHermesProviderModels(
     const result: HermesModelListResult = models.length
       ? { provider, models, discovered: true }
       : { ...fallback, reason: "empty_catalog" };
-    modelCache.set(provider, { at: Date.now(), result });
+    modelCache.set(cacheKey, { at: Date.now(), result });
     return result;
   } catch (error) {
     const result: HermesModelListResult = {
@@ -406,7 +437,7 @@ export async function listHermesProviderModels(
         ? "timeout"
         : "endpoint_unreachable",
     };
-    modelCache.set(provider, { at: Date.now(), result });
+    modelCache.set(cacheKey, { at: Date.now(), result });
     return result;
   } finally {
     clearTimeout(timer);
@@ -417,4 +448,59 @@ export async function listHermesProviderModels(
 export function resetHermesDiscoveryCache(): void {
   providerCache = null;
   modelCache.clear();
+}
+
+export type HermesProviderCredentialStatus = "ok" | "no_credential" | "unknown_provider" | "unverifiable";
+
+export interface HermesProviderCredentialProbe {
+  status: HermesProviderCredentialStatus;
+  /** The registry entry's credential env var names (empty unless no_credential). */
+  envVars: string[];
+}
+
+/**
+ * Credential-availability probe for ONE provider, resolved against the same
+ * truth the run-time provider calls use: the provider registry entry's
+ * credential env vars, looked up in the process env, the caller's extra env
+ * (the agent's resolved adapter-config secrets), and ~/.hermes/.env.
+ *
+ * `no_credential` is positive evidence (the entry exists, no key anywhere);
+ * `unverifiable` covers discovery degradation (timeout, HTTP error, empty
+ * catalog) and must never fail a caller — availability never depends on
+ * discovery succeeding.
+ */
+export async function probeHermesProviderCredential(
+  provider: string,
+  options: {
+    extraEnv?: Record<string, string>;
+    /** The caller may pass a narrowed entry shape; only name + envVars are read. */
+    listProviders?: () => Promise<Array<{ name: string; envVars?: string[] }>>;
+    listProviderModels?: (provider: string, extraEnv?: Record<string, string>) => Promise<HermesModelListResult>;
+    readCredentialPool?: () => Promise<string[]>;
+  } = {},
+): Promise<HermesProviderCredentialProbe> {
+  const models = options.listProviderModels
+    ? await options.listProviderModels(provider, options.extraEnv).catch(() => null)
+    : await listHermesProviderModels(provider, options.extraEnv).catch(() => null);
+  if (!models) return { status: "unverifiable", envVars: [] };
+  if (models.reason === "unknown_provider") return { status: "unknown_provider", envVars: [] };
+  if (models.reason === "no_credential") {
+    // The registry env vars are one store; ~/.hermes/auth.json's credential
+    // pool is Hermes's other runtime key store. A provider held there is
+    // served by the runtime even when no env var resolves — declaring
+    // no_credential for it would be a false positive (e.g. gemini held in
+    // the pool without a GEMINI_API_KEY line in ~/.hermes/.env).
+    const pool = options.readCredentialPool
+      ? await options.readCredentialPool().catch(() => [])
+      : await readHermesCredentialPool();
+    if (credentialPoolHolds(pool, provider)) return { status: "ok", envVars: [] };
+    const entries = options.listProviders
+      ? await options.listProviders().catch(() => [])
+      : await listHermesProviders().catch(() => []);
+    const entry = entries.find((candidate) => candidate.name.toLowerCase() === provider.toLowerCase());
+    return { status: "no_credential", envVars: entry?.envVars ?? [] };
+  }
+  if (models.discovered) return { status: "ok", envVars: [] };
+  // Degraded discovery without positive credential evidence.
+  return { status: "unverifiable", envVars: [] };
 }
