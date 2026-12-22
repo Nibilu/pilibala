@@ -2342,14 +2342,35 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
             </Field>
           )}
 
+          {isLocal && cloudHarnessAllowed && adapterType === "hermes_local" && !isExternalRunner && !isCreate && selectedCompanyId && (
+            <ProviderModelLinkageConnection
+              companyId={selectedCompanyId}
+              agentId={props.agent.id}
+              agentName={props.agent.name}
+              harness={aiRoutingHarness(adapterType, eff("adapterConfig", "provider", config.provider), eff("adapterConfig", "acpxAgent", config.acpxAgent))}
+              routerAdapterType={adapterType}
+              binding={runtimeAiBinding}
+              model={String(eff("adapterConfig", "model", config.model) ?? "")}
+              environmentId={currentDefaultEnvironmentId || undefined}
+              legacy
+              onBindingChange={binding => {
+                mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: binding });
+                // The managed connection owns provider routing at run time;
+                // clear any stale native provider and refresh its model catalog.
+                mark("adapterConfig", "provider", undefined);
+                if (accountBoundCatalog && hashKey([modelAiBinding ?? null]) === hashKey([binding ?? null])) void refreshConnectionModels();
+              }}
+              onBindingClear={() => {
+                mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: null });
+                mark("adapterConfig", "provider", undefined);
+              }}
+            />
+          )}
           {renderAdapterFields("adapter")}
           {isLocal && cloudHarnessAllowed && adapterType === "hermes_local" && (<>
-              {/* Pre-merge hermes native path (AMB-431/AMB-326): the native
-                  provider select leads with "Default (Hermes config)" — the
-                  agent's own host Hermes provider/model; the managed connection
-                  binding lives behind the collapsed Advanced section of the
-                  linkage, and the model picker auto-rebinds when the bound
-                  connection does not serve the chosen model. */}
+              {/* Keep the native provider control only for Hermes-native routing;
+                  when a managed connection is selected, the linked model lane
+                  below supplies its own connection-scoped provider filter. */}
               {hasProviderCatalog && !usesManagedConnection && (
                 <Field
                   label="Model provider"
@@ -2377,33 +2398,6 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                     </p>
                   )}
                 </Field>
-              )}
-              {!isExternalRunner && !isCreate && selectedCompanyId && (
-                <ProviderModelLinkageConnection
-                  companyId={selectedCompanyId}
-                  agentId={props.agent.id}
-                  agentName={props.agent.name}
-                  harness={aiRoutingHarness(adapterType, eff("adapterConfig", "provider", config.provider), eff("adapterConfig", "acpxAgent", config.acpxAgent))}
-                  routerAdapterType={adapterType}
-                  binding={runtimeAiBinding}
-                  model={String(eff("adapterConfig", "model", config.model) ?? "")}
-                  environmentId={currentDefaultEnvironmentId || undefined}
-                  legacy
-                  onBindingChange={binding => {
-                    mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: binding });
-                    // A managed connection owns provider routing at run time
-                    // (the projection overrides adapterConfig.provider), so a
-                    // stale provider value must not survive a bind change on
-                    // the hermes pair guard; the account-bound catalogs also
-                    // need their model list refresh.
-                    mark("adapterConfig", "provider", undefined);
-                    if (accountBoundCatalog && hashKey([modelAiBinding ?? null]) === hashKey([binding ?? null])) void refreshConnectionModels();
-                  }}
-                  onBindingClear={() => {
-                    mark("runtime", "runtimeConfig", { ...runtimeConfig, aiConnection: null });
-                    mark("adapterConfig", "provider", undefined);
-                  }}
-                />
               )}
               <ProviderModelLinkageModelSelect
                 companyId={selectedCompanyId}
