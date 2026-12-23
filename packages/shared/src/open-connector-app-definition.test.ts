@@ -60,11 +60,12 @@ describe("open-connector app definition", () => {
     // Curated api_key methods pin the endpoint (defaults.serverUrl) and reject
     // provider links; loopback/HTTP brokers connect via the generic MCP path.
     expect(app?.urlPatterns).toContain("https://connector.pilibala.in/*");
-    expect(app?.urlPatterns).toContain("https://connector.clip.nibilu.in/*");
     // AMB-509 — the dev broker's real public origin; auto-enrollment overrides
     // the server URL with it (PILIBALA_CONNECTOR_BROKER_MCP_URL), so it must
-    // be an accepted host.
+    // be an accepted host. AMB-510 replaced the publicly unresolvable
+    // connector.clip.nibilu.in entry with this domain.
     expect(app?.urlPatterns).toContain("https://connector-clip.nibilu.in/*");
+    expect(app?.urlPatterns).not.toContain("https://connector.clip.nibilu.in/*");
     expect(app?.urlPatterns.every((pattern) => pattern.startsWith("https://"))).toBe(true);
   });
 

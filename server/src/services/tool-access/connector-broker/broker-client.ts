@@ -74,7 +74,7 @@ export interface ConnectorBrokerClient {
 }
 
 export interface ConnectorBrokerClientOptions {
-  /** Broker origin, e.g. `https://connector.clip.nibilu.in`. HTTPS only. */
+  /** Broker origin, e.g. `https://connector-clip.nibilu.in` (dev) or `https://connector.pilibala.in` (prod). HTTPS only. */
   baseUrl: string;
   /** The deployment's admin token (`OOMOL_CONNECT_ADMIN_TOKEN`). */
   adminToken: string;

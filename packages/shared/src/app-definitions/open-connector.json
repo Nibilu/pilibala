@@ -13,9 +13,8 @@
     "darkLogoUrl": "/brands/apps/open-connector-dark.svg"
   },
   "urlPatterns": [
-      "https://connector.pilibala.in/*",
-      "https://connector.clip.nibilu.in/*",
-      "https://connector-clip.nibilu.in/*"
+    "https://connector.pilibala.in/*",
+    "https://connector-clip.nibilu.in/*"
   ],
   "docsUrl": "https://github.com/oomol-lab/open-connector",
   "setupPrerequisite": {
@@ -64,7 +63,7 @@
         "name": "Authorization",
         "prefix": "Bearer "
       },
-      "guidanceMd": "Paste the company-scoped `oc_…` runtime token from broker enrollment. The endpoint is fixed to `https://connector.pilibala.in/mcp` (dev: `https://connector.clip.nibilu.in/mcp` once that domain is live). To reach a loopback/HTTP broker on this machine (e.g. `http://localhost:3124/mcp` during bring-up), use \"Connect your own MCP server\" with Bearer auth instead — curated broker endpoints are HTTPS-only.",
+      "guidanceMd": "Paste the company-scoped `oc_…` runtime token from broker enrollment. The endpoint is fixed to `https://connector.pilibala.in/mcp` (dev: `https://connector-clip.nibilu.in/mcp`). To reach a loopback/HTTP broker on this machine (e.g. `http://localhost:3124/mcp` during bring-up), use \"Connect your own MCP server\" with Bearer auth instead — curated broker endpoints are HTTPS-only.",
       "riskTier": "S3",
       "warnings": [
         "The broker stores provider OAuth tokens encrypted at rest; the runtime token grants execution across every connection in this company's scope."
