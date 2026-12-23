@@ -175,8 +175,14 @@ export function createConnectorBrokerEnrollment(
     const secret = await secrets.getByKey(companyId, CONNECTOR_BROKER_ADMIN_SECRET_KEY);
     if (secret) {
       const resolved = await secrets.resolveSecretValue(companyId, secret.id, "latest", {
-        consumerType: "system",
-        consumerId: companyId,
+        // Attribute-only audit context. A Secrets-page secret has no binding
+        // row, so the consumer context must ride in accessContext: passing it
+        // bare would be read as a bindingContext and fail with binding_missing.
+        accessContext: {
+          consumerType: "system",
+          consumerId: companyId,
+          actorType: "system",
+        },
       }).catch(() => null);
       if (resolved?.trim()) return { token: resolved.trim(), source: "company_secret" };
     }
