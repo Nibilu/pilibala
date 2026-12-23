@@ -4415,7 +4415,7 @@ export function recoveryService(
     // design (the person's next message is its natural wake), so parking it
     // into done/in_review would fight the conversation's own lifecycle.
     if (latestRun && latestRun.status === "succeeded"
-      && await hasChatConversationDelivery(db, current, latestRun.id)) {
+      && await hasChatConversationDelivery(db, { companyId: current.companyId, issueId: current.id, runId: latestRun.id })) {
       await resolveDispositionRepairActionAsCovered(current, "chat_conversation_delivered");
       return "covered";
     }

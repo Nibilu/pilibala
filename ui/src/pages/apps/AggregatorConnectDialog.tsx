@@ -81,7 +81,7 @@ export function AggregatorConnectDialog({ app, connections, initialProvider, onC
         </div> : null}
 
       </div>}
-      {selected && selected.provider !== "composio" && selected.provider !== "open-connector" ? <DialogFooter className="sm:items-center sm:justify-between">
+      {(!selected || (selected.provider !== "composio" && selected.provider !== "open-connector")) ? <DialogFooter className="sm:items-center sm:justify-between">
         <Button variant="ghost" onClick={selected && canChooseProvider ? () => setSelected(null) : onClose}>{selected && canChooseProvider ? "Back" : "Cancel"}</Button>
         {selected ? <div className="flex flex-wrap items-center gap-3">
           {managementUrl ? <Button asChild><a href={managementUrl} target="_blank" rel="noopener noreferrer" onClick={onClose}>Continue<ExternalLink className="size-4" /></a></Button> : null}

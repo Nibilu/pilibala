@@ -53,6 +53,14 @@ function providerTools(provider: RemoteMcpProviderId, broad = false): RemoteMcpT
       action("execute", "Execute code", "Run code using the sources configured in your Executor workspace.", codeSchema, true),
       action("resume", "Resume execution", "Continue a paused execution after its provider approval.", { type: "object", required: ["executionId", "action"], properties: { executionId: { type: "string", default: "review-execution-001" }, action: { type: "string", enum: ["accept", "decline", "cancel"], default: "accept" }, content: { type: "string", default: "{}" } } }, true),
     ];
+    case "open-connector": return broad ? [
+      readAction("list_apps", "List broker services", "List the services this Pilibala broker can authorize."),
+      readAction("list_connections", "List connected services", "Check which service accounts the company has connected."),
+      action("execute_action", "Execute a broker action", "Run one action of a service connected through the broker.", querySchema, true),
+    ] : [
+      readAction("search_actions", "Search broker actions", "Find the action of a connected service that matches the request."),
+      action("get_action_guide", "Read an action guide", "Fetch the input shape and required scopes for a broker action.", { type: "object", required: ["action"], properties: { action: { type: "string", default: "github_list_my_repositories" } } }),
+    ];
   }
 }
 

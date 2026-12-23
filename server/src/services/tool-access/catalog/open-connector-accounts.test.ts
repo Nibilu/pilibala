@@ -1,0 +1,311 @@
+import { describe, expect, it, vi } from "vitest";
+import { toolConnections } from "@pilibalaai/db";
+import { OPEN_CONNECTOR_BROKER_TOKEN_MISSING } from "@pilibalaai/shared";
+import { HttpError } from "../../../errors.js";
+import {
+  brokerRestBase,
+  createOpenConnectorAccounts,
+  type OpenConnectorFetcher,
+} from "./open-connector-accounts.js";
+
+type ToolConnectionRow = typeof toolConnections.$inferSelect;
+
+function brokerRow(overrides: Partial<Record<string, unknown>> = {}): ToolConnectionRow {
+  return {
+    id: "gw-1",
+    companyId: "co-1",
+    name: "OpenConnector Broker",
+    transport: "mcp_remote",
+    status: "active",
+    enabled: true,
+    config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp" },
+    ...overrides,
+  } as unknown as ToolConnectionRow;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+/** Stub fetch that dispatches on URL so broker calls and iLink pairing calls share one stub. */
+function stubFetch(handler: (url: URL, init?: RequestInit) => Response | Promise<Response>): OpenConnectorFetcher & { calls: { url: URL; init?: RequestInit }[] } {
+  const calls: { url: URL; init?: RequestInit }[] = [];
+  const fetchImpl = ((input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    calls.push({ url, init });
+    return Promise.resolve(handler(url, init)).then((response) => response ?? jsonResponse({ success: true, data: null }));
+  }) as OpenConnectorFetcher & { calls: typeof calls };
+  fetchImpl.calls = calls;
+  return fetchImpl;
+}
+
+function buildService(overrides: {
+  row?: ToolConnectionRow | null;
+  headers?: Record<string, string> | null;
+  fetchImpl?: OpenConnectorFetcher;
+  audit?: ReturnType<(typeof import("../audit.js"))["createToolAccessAudit"]>;
+} = {}) {
+  const row = overrides.row === null ? null : overrides.row ?? brokerRow();
+  const headers = overrides.headers === null ? {} : overrides.headers ?? { authorization: "Bearer broker-token" };
+  const audits: { action: string; details: unknown; outcome: string }[] = [];
+  const audit = overrides.audit ?? (async (entry: { action: string; details?: unknown; outcome?: string }) => {
+    audits.push({ action: entry.action, details: entry.details, outcome: entry.outcome ?? "success" });
+  });
+  const service = createOpenConnectorAccounts({} as never, {
+    audit: audit as never,
+    resolveCredentialHeaders: async () => headers,
+    getConnectionRow: async (id: string) => {
+      if (!row || row.id !== id) throw new HttpError(404, "Connection not found");
+      return row;
+    },
+    fetchImpl: overrides.fetchImpl,
+  });
+  return { service, audits };
+}
+
+const actor = { actorType: "user" as const, actorId: "user-1" };
+
+describe("brokerRestBase", () => {
+  it("derives the REST origin from the MCP URL, with or without a path", () => {
+    expect(brokerRestBase({ url: "https://broker.example/mcp" }).origin).toBe("https://broker.example");
+    expect(brokerRestBase({ url: "https://broker.example/clip/mcp" }).origin).toBe("https://broker.example");
+    expect(brokerRestBase({ url: "https://broker.example" }).origin).toBe("https://broker.example");
+  });
+
+  it("rejects a gateway without a usable URL", () => {
+    expect(() => brokerRestBase(null)).toThrow(HttpError);
+    expect(() => brokerRestBase({ url: "not-a-url" })).toThrow(HttpError);
+    expect(() => brokerRestBase({ url: "ftp://broker.example" })).toThrow(HttpError);
+  });
+});
+
+describe("open-connector provider setup discovery", () => {
+  it("proxies GET /v1/providers/:service/setup with the gateway's saved credential", async () => {
+    const fetchImpl = stubFetch((url) => {
+      expect(url.pathname).toBe("/v1/providers/github/setup");
+      return jsonResponse({ success: true, data: { service: "github", auth: [{ type: "oauth2", clientFields: [], scopes: ["repo"], supportsScopeSelection: false }] } });
+    });
+    const { service, audits } = buildService({ fetchImpl });
+    const setup = await service.openConnectorProviderSetup("gw-1", "github", actor);
+    expect(setup.service).toBe("github");
+    expect(fetchImpl.calls[0]!.init?.headers).toMatchObject({ authorization: "Bearer broker-token" });
+    expect(audits.map((entry) => entry.action)).toEqual(["tool_connection.broker_provider_setup"]);
+  });
+
+  it("fails closed when the gateway has no saved credential", async () => {
+    const { service } = buildService({ headers: null });
+    await expect(service.openConnectorProviderSetup("gw-1", "github", actor)).rejects.toMatchObject({
+      status: 422,
+      details: { code: OPEN_CONNECTOR_BROKER_TOKEN_MISSING },
+    });
+  });
+
+  it("propagates the broker's status, code and message", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: false, status: 401, errorCode: "broker_token_invalid", message: "token rejected" }, 401));
+    const { service } = buildService({ fetchImpl });
+    await expect(service.openConnectorProviderSetup("gw-1", "github", actor)).rejects.toMatchObject({
+      status: 401,
+      message: "token rejected",
+      details: { code: "broker_token_invalid" },
+    });
+  });
+
+  it("rejects unknown service slugs before any network call", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: true, data: {} }));
+    const { service } = buildService({ fetchImpl });
+    await expect(service.openConnectorProviderSetup("gw-1", "../etc", actor)).rejects.toMatchObject({ status: 404 });
+    await expect(service.startOpenConnectorOAuth("gw-1", "../etc", {}, actor)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("refuses connections that are not OpenConnector broker gateways", async () => {
+    const { service } = buildService({ row: brokerRow({ config: { sourceTemplateKey: "composio" } }) });
+    await expect(service.openConnectorProviderSetup("gw-1", "github", actor)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("open-connector managed connections and OAuth", () => {
+  it("lists the broker's managed connections", async () => {
+    const fetchImpl = stubFetch((url) => {
+      expect(url.pathname).toBe("/v1/connections");
+      return jsonResponse({ success: true, data: [{ service: "github", status: "connected" }] });
+    });
+    const { service } = buildService({ fetchImpl });
+    expect(await service.openConnectorConnections("gw-1", actor)).toEqual([{ service: "github", status: "connected" }]);
+  });
+
+  it("starts OAuth by posting the authorization options and returns the poll handle", async () => {
+    const fetchImpl = stubFetch((url, init) => {
+      expect(url.pathname).toBe("/v1/connections/github/connect");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ authorizationOptionIds: ["both"] });
+      return jsonResponse({ success: true, data: { authorizationUrl: "https://github.com/login/oauth/authorize?x=1", connectionRequestId: "req-12345678", expiresAt: "2026-12-22T00:00:00Z" } });
+    });
+    const { service, audits } = buildService({ fetchImpl });
+    const started = await service.startOpenConnectorOAuth("gw-1", "github", { authorizationOptionIds: ["both"] }, actor);
+    expect(started.authorizationUrl).toContain("github.com/login/oauth/authorize");
+    expect(started.connectionRequestId).toBe("req-12345678");
+    expect(audits.map((entry) => entry.action)).toEqual(["tool_connection.broker_oauth_start"]);
+  });
+
+  it("fails when the broker omits the authorization URL or request id", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: true, data: { authorizationUrl: "https://github.com/login" } }));
+    const { service } = buildService({ fetchImpl });
+    await expect(service.startOpenConnectorOAuth("gw-1", "github", {}, actor)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("reads a connection request while it is pending", async () => {
+    const fetchImpl = stubFetch((url) => {
+      expect(url.pathname).toBe("/v1/connection-requests/req-12345678");
+      return jsonResponse({ success: true, data: { id: "req-12345678", status: "initiated" } });
+    });
+    const { service } = buildService({ fetchImpl });
+    expect(await service.openConnectorConnectionRequest("gw-1", "req-12345678", actor)).toMatchObject({ status: "initiated" });
+    await expect(service.openConnectorConnectionRequest("gw-1", "bad id!", actor)).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("open-connector credential connects", () => {
+  it("posts api-key credentials with extras and comments", async () => {
+    const fetchImpl = stubFetch((url, init) => {
+      expect(url.pathname).toBe("/v1/connections/qq_mail/connect/api-key");
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(Object.keys(body)).toContain("apiKey");
+      expect(body.extra).toEqual({ account: "someone@qq.com" });
+      expect(body.comment).toBe("from setup form");
+      return jsonResponse({ success: true, data: { service: "qq_mail", status: "connected" } });
+    });
+    const { service, audits } = buildService({ fetchImpl });
+    const connected = await service.connectOpenConnectorApiKey(
+      "gw-1",
+      "qq_mail",
+      { apiKey: "secret-code", extra: { account: "someone@qq.com" }, comment: "from setup form" },
+      actor,
+    );
+    expect(connected).toMatchObject({ service: "qq_mail", status: "connected" });
+    expect(audits.map((entry) => entry.action)).toEqual(["tool_connection.broker_api_key_connect"]);
+  });
+
+  it("posts custom-credential values as the only carrier of the user's typed secrets", async () => {
+    const fetchImpl = stubFetch((url, init) => {
+      expect(url.pathname).toBe("/v1/connections/wecom_bot/connect/custom-credential");
+      const body = JSON.parse(String(init?.body)) as { values: Record<string, string> };
+      expect(body.values).toEqual({ webhookUrl: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=x" });
+      return jsonResponse({ success: true, data: { service: "wecom_bot", status: "connected" } });
+    });
+    const { service } = buildService({ fetchImpl });
+    await service.connectOpenConnectorCustomCredential("gw-1", "wecom_bot", { values: { webhookUrl: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=x" } }, actor);
+  });
+});
+
+describe("weixin iLink QR pairing", () => {
+  it("starts pairing, shows the QR and reports the scanned phase", async () => {
+    let pollCount = 0;
+    const fetchImpl = stubFetch((url) => {
+      if (url.hostname.endsWith("weixin.qq.com")) {
+        if (url.pathname === "/ilink/bot/get_bot_qrcode") {
+          return jsonResponse({ qrcode: "qr-token", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/qr-token" });
+        }
+        if (url.pathname === "/ilink/bot/get_qrcode_status") {
+          pollCount += 1;
+          return jsonResponse({ status: pollCount === 1 ? "wait" : "scaned" });
+        }
+      }
+      return jsonResponse({ success: true, data: null });
+    });
+    const { service } = buildService({ fetchImpl });
+    const started = await service.startWeixinBotPairing("gw-1", actor);
+    expect(started.status).toBe("wait");
+    expect(started.qrContent).toBe("https://ilinkai.weixin.qq.com/qr/qr-token");
+    expect(await service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).toMatchObject({ status: "wait" });
+    expect(await service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).toMatchObject({ status: "scanned" });
+  });
+
+  it("delivers the paired bot token to the broker only, never back to the browser", async () => {
+    const fetchImpl = stubFetch((url, init) => {
+      if (url.hostname.endsWith("weixin.qq.com")) {
+        if (url.pathname === "/ilink/bot/get_bot_qrcode") return jsonResponse({ qrcode: "qr-token", qrcode_img_content: "https://weixin.qq.com/qr" });
+        if (url.pathname === "/ilink/bot/get_qrcode_status") return jsonResponse({ status: "confirmed", bot_token: "bot-secret-token", ilink_bot_id: "bot-42" });
+      }
+      if (url.pathname === "/v1/connections/weixin_bot/connect/custom-credential") {
+        const body = JSON.parse(String(init?.body)) as { values: Record<string, string> };
+        expect(body.values.botToken).toBe("bot-secret-token");
+        expect(body.values.accountId).toBe("bot-42");
+        return jsonResponse({ success: true, data: { service: "weixin_bot", status: "connected" } });
+      }
+      return jsonResponse({ success: true, data: null });
+    });
+    const { service, audits } = buildService({ fetchImpl });
+    const started = await service.startWeixinBotPairing("gw-1", actor);
+    const confirmed = await service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor);
+    expect(confirmed).toMatchObject({ status: "confirmed", accountId: "bot-42" });
+    expect(JSON.stringify(confirmed)).not.toContain("bot-secret-token");
+    expect(audits.map((entry) => entry.action)).toContain("tool_connection.broker_weixin_pairing_confirmed");
+  });
+
+  it("asks for the verification code when Weixin requires it and rides it on the next poll", async () => {
+    let seenVerifyCode: string | null = null;
+    const fetchImpl = stubFetch((url) => {
+      if (url.hostname.endsWith("weixin.qq.com")) {
+        if (url.pathname === "/ilink/bot/get_bot_qrcode") return jsonResponse({ qrcode: "qr-token", qrcode_img_content: "https://weixin.qq.com/qr" });
+        if (url.pathname === "/ilink/bot/get_qrcode_status") {
+          seenVerifyCode = url.searchParams.get("verify_code");
+          return jsonResponse({ status: seenVerifyCode ? "scaned" : "need_verifycode" });
+        }
+      }
+      return jsonResponse({ success: true, data: null });
+    });
+    const { service } = buildService({ fetchImpl });
+    const started = await service.startWeixinBotPairing("gw-1", actor);
+    expect(await service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).toMatchObject({ status: "need_verifycode" });
+    await expect(service.weixinBotPairingStatus("gw-1", started.pairingId, "code 9", actor)).rejects.toMatchObject({ status: 400 });
+    expect(await service.weixinBotPairingStatus("gw-1", started.pairingId, "code-9", actor)).toMatchObject({ status: "scanned" });
+    expect(seenVerifyCode).toBe("code-9");
+  });
+
+  it("rejects a Weixin redirect host outside weixin.qq.com", async () => {
+    const fetchImpl = stubFetch((url) => {
+      if (url.hostname.endsWith("weixin.qq.com")) {
+        if (url.pathname === "/ilink/bot/get_bot_qrcode") return jsonResponse({ qrcode: "qr-token", qrcode_img_content: "https://weixin.qq.com/qr" });
+        if (url.pathname === "/ilink/bot/get_qrcode_status") return jsonResponse({ status: "scaned_but_redirect", redirect_host: "evil.example.com" });
+      }
+      return jsonResponse({ success: true, data: null });
+    });
+    const { service } = buildService({ fetchImpl });
+    const started = await service.startWeixinBotPairing("gw-1", actor);
+    await expect(service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).resolves.toMatchObject({ status: "error" });
+  });
+
+  it("forgets pairings after the TTL and refuses foreign pairing ids", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = stubFetch((url) => {
+        if (url.hostname.endsWith("weixin.qq.com")) {
+          if (url.pathname === "/ilink/bot/get_bot_qrcode") return jsonResponse({ qrcode: "qr-token", qrcode_img_content: "https://weixin.qq.com/qr" });
+        }
+        return jsonResponse({ success: true, data: null });
+      });
+      const { service } = buildService({ fetchImpl });
+      const started = await service.startWeixinBotPairing("gw-1", actor);
+      vi.advanceTimersByTime(16 * 60_000);
+      await expect(service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps waiting when the polling endpoint times out", async () => {
+    const fetchImpl = stubFetch(() => {
+      throw new Error("network timeout");
+    });
+    const fetchOnce = ((input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname.endsWith("weixin.qq.com") && url.pathname === "/ilink/bot/get_bot_qrcode") {
+        return Promise.resolve(jsonResponse({ qrcode: "qr-token", qrcode_img_content: "https://weixin.qq.com/qr" }));
+      }
+      return fetchImpl(input, init);
+    }) as OpenConnectorFetcher;
+    const { service } = buildService({ fetchImpl: fetchOnce });
+    const started = await service.startWeixinBotPairing("gw-1", actor);
+    await expect(service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).resolves.toMatchObject({ status: "wait" });
+  });
+});
