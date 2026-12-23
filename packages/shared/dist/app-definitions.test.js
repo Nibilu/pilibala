@@ -768,7 +768,7 @@ describe("AppDefinition catalog", () => {
             "ticktick",
             "xero",
         ]);
-        expect(APP_STORE_DEFINITIONS).toHaveLength(94);
+        expect(APP_STORE_DEFINITIONS).toHaveLength(95);
         const connectableSlugs = new Set(CONNECTABLE_APP_DEFINITIONS.map((entry) => entry.slug));
         const storeSlugs = new Set(APP_STORE_DEFINITIONS.map((entry) => entry.slug));
         for (const slug of APP_STORE_HIDDEN_SLUGS) {

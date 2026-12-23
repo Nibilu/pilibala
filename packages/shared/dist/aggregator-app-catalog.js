@@ -1,5 +1,6 @@
 import composio from "./composio-search-catalog.json" with { type: "json" };
 import arcade from "./arcade-app-catalog.json" with { type: "json" };
+import openConnector from "./open-connector-app-catalog.json" with { type: "json" };
 // The public catalogs use different brand names for these same services.
 const SERVICE_IDENTITY_ALIASES = new Map([
     ["closeio", "close"],
@@ -40,6 +41,13 @@ for (const [toolkit, name] of composio.toolkits) {
 for (const app of arcade.apps) {
     add(app.name, app.slug, app.aliases, {
         provider: "arcade", toolkit: app.toolkit, logoUrl: app.logoUrl, docsUrl: app.docsUrl,
+    }, app.category);
+}
+// Curated self-hosted broker services. The broker holds the vendor credentials;
+// Pilibala only records the observed accounts (see the open-connector aggregator docs).
+for (const app of openConnector.apps) {
+    add(app.name, app.slug, app.aliases, {
+        provider: "open-connector", toolkit: app.toolkit, logoUrl: app.logoUrl, docsUrl: app.docsUrl,
     }, app.category);
 }
 export const AGGREGATOR_APP_CATALOG = [...entries.values()].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.slug.localeCompare(b.slug));

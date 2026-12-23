@@ -1,1 +1,1 @@
-{"version":3,"file":"app-definitions.generated.d.ts","sourceRoot":"","sources":["../src/app-definitions.generated.ts"],"names":[],"mappings":"AAoHA,OAAO,KAAK,EAAE,aAAa,EAAE,MAAM,2BAA2B,CAAC;AAC/D,eAAO,MAAM,eAAe,EAA4d,aAAa,EAAE,CAAC"}
+{"version":3,"file":"app-definitions.generated.d.ts","sourceRoot":"","sources":["../src/app-definitions.generated.ts"],"names":[],"mappings":"AAqHA,OAAO,KAAK,EAAE,aAAa,EAAE,MAAM,2BAA2B,CAAC;AAC/D,eAAO,MAAM,eAAe,EAAie,aAAa,EAAE,CAAC"}

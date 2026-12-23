@@ -27,7 +27,7 @@ export type GitHubVerificationCheck = {
 };
 export type GitHubAppWizardState = {
     endpointId: string;
-    state: "create" | "install" | "identity" | "verify" | "connected" | "recovery" | "enrollment";
+    state: "create" | "install" | "identity" | "verify" | "connected" | "recovery";
     registration?: {
         registrationUrl: string;
         manifest: Record<string, unknown>;

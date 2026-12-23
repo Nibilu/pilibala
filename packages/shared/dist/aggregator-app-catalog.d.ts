@@ -1,4 +1,4 @@
-export type AppCatalogAggregator = "composio" | "arcade" | "executor";
+export type AppCatalogAggregator = "composio" | "arcade" | "executor" | "open-connector";
 export interface AggregatorAppRoute {
     provider: AppCatalogAggregator;
     toolkit: string;

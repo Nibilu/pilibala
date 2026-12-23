@@ -87,7 +87,8 @@ export interface ConnectionMethodDef {
         };
         toolArgumentDefaults?: Record<string, unknown>;
         mcpSessionRequired?: boolean;
-    };
+    }; /** AMB-508 S5a: a `configValues.serverUrl` override is accepted at connect time and must still match this app's urlPatterns. */
+    allowConfiguredUrl?: boolean;
     tenantFields?: FieldDef[];
     extensionFields?: FieldDef[];
     configRequirements?: {
@@ -219,7 +220,8 @@ export interface ConnectionMethodDef {
         };
         toolArgumentDefaults?: Record<string, unknown>;
         mcpSessionRequired?: boolean;
-    };
+    }; /** AMB-508 S5a: a `configValues.serverUrl` override is accepted at connect time and must still match this app's urlPatterns. */
+    allowConfiguredUrl?: boolean;
     tenantFields?: FieldDef[];
     extensionFields?: FieldDef[];
     configRequirements?: {
