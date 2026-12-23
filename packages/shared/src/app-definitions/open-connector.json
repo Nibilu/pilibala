@@ -13,8 +13,9 @@
     "darkLogoUrl": "/brands/apps/open-connector-dark.svg"
   },
   "urlPatterns": [
-    "https://connector.pilibala.in/*",
-    "https://connector.clip.nibilu.in/*"
+      "https://connector.pilibala.in/*",
+      "https://connector.clip.nibilu.in/*",
+      "https://connector-clip.nibilu.in/*"
   ],
   "docsUrl": "https://github.com/oomol-lab/open-connector",
   "setupPrerequisite": {
