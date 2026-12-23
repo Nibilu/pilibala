@@ -112,8 +112,8 @@ describe("LinkedApprovalsStrip (AMB-462 design rev.3)", () => {
     const container = renderStrip(
       <LinkedApprovalsStrip
         approvals={[
-          approvalFixture({ id: "appr-old", payload: { approvalNo: "AMB-455_2", summary: "edit …/b.ts" }, updatedAt: new Date("2026-12-14T09:00:00Z").toISOString() }),
-          approvalFixture({ payload: { approvalNo: "AMB-455_3", summary: "edit …/a.ts" }, updatedAt: new Date("2026-12-14T10:00:00Z").toISOString() }),
+          approvalFixture({ id: "appr-old", payload: { approvalNo: "AMB-455_2", summary: "edit …/b.ts" }, updatedAt: new Date("2026-12-14T09:00:00Z") }),
+          approvalFixture({ payload: { approvalNo: "AMB-455_3", summary: "edit …/a.ts" }, updatedAt: new Date("2026-12-14T10:00:00Z") }),
         ]}
         agentMap={new Map()}
       />,

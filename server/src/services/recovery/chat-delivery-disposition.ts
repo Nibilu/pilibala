@@ -25,7 +25,8 @@ import { chatPublications, issueComments } from "@pilibalaai/db";
 export const CHAT_DELIVERY_AUTHORIZATION_REASON = "allow_chat_run_presentation";
 
 export type ChatDeliveryCommentEvidence = {
-  authorType: string;
+  /** The column is nullable; null simply never counts as the agent's presented turn. */
+  authorType: string | null;
   deletedAt: Date | string | null;
   authorizationReason: string | null;
 };

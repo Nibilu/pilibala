@@ -62,17 +62,17 @@ describe.skipIf(!support.supported)("chat conversation delivery disposition (R14
       {
         id: mirrorCommentId, companyId, issueId, authorType: "agent", authorAgentId: agentId,
         body: "收到 DM 01。…", createdByRunId: mirrorRunId,
-        metadata: { authorizationReason: "internal_agent_write", presentation: { surface: "chat" } },
+        metadata: { version: 1, sections: [], authorizationReason: "internal_agent_write" },
       },
       {
         id: stampedCommentId, companyId, issueId, authorType: "agent", authorAgentId: agentId,
         body: "Hello from akaaaa! 👋", createdByRunId: stampedRunId,
-        metadata: { authorizationReason: "allow_chat_run_presentation" },
+        metadata: { version: 1, sections: [], authorizationReason: "allow_chat_run_presentation" },
       },
       {
         id: mirrorOnlyCommentId, companyId, issueId, authorType: "agent", authorAgentId: agentId,
         body: "run-final mirror", createdByRunId: mirrorOnlyRunId,
-        metadata: { authorizationReason: "internal_agent_write" },
+        metadata: { version: 1, sections: [], authorizationReason: "internal_agent_write" },
       },
     ]);
   });
@@ -89,7 +89,7 @@ describe.skipIf(!support.supported)("chat conversation delivery disposition (R14
     await db.insert(chatPublications).values({
       id: "32000000-0000-4000-8000-00000000000c", companyId, endpointId, conversationId, issueId,
       commentId: mirrorCommentId, idempotencyKey: `run:${mirrorRunId}:completed:${endpointId}`,
-      payload: { text: "收到 DM 01。…", classification: "external", source: "safe_milestone" },
+      payload: { text: "收到 DM 01。…" },
       state: "published",
     });
     expect(await hasChatConversationDelivery(db, { companyId, issueId, runId: mirrorRunId })).toBe(true);
@@ -103,7 +103,7 @@ describe.skipIf(!support.supported)("chat conversation delivery disposition (R14
     await db.insert(chatPublications).values({
       id: "32000000-0000-4000-8000-00000000000d", companyId, endpointId, conversationId, issueId,
       commentId: mirrorOnlyCommentId, idempotencyKey: `run:${mirrorOnlyRunId}:working:${endpointId}`,
-      payload: { text: "working", classification: "external", source: "safe_milestone" },
+      payload: { text: "working" },
       state: "pending",
     });
     expect(await hasChatConversationDelivery(db, { companyId, issueId, runId: mirrorOnlyRunId })).toBe(false);

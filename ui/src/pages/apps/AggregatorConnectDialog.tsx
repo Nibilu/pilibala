@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AppLogo } from "./AppLogo";
 import { remoteMcpProviders } from "@/features/connections/remote-mcp/providers";
 import { ComposioAppSetup } from "./ComposioAppSetup";
+import { OpenConnectorServiceConnect } from "./OpenConnectorServiceConnect";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +45,8 @@ export function AggregatorConnectDialog({ app, connections, initialProvider, onC
         <DialogTitle>{provider ? `Connect ${app.name} through ${provider.name}` : `Connect ${app.name}`}</DialogTitle>
         <DialogDescription className={selected?.provider === "composio" ? "sr-only" : undefined}>{selected?.provider === "composio"
           ? `Choose a saved Composio account or connect a new one to use ${app.name}.`
+          : selected?.provider === "open-connector"
+          ? `Your Pilibala broker gateway is already saved. Authorize ${app.name} directly — vendor credentials stay on the broker.`
           : provider
           ? `Your ${provider.name} gateway is already saved. ${app.name} authorization is managed inside ${provider.name}.`
           : "Which service would you like to use? This service handles the connection and requests to this app."}</DialogDescription>
@@ -67,9 +70,18 @@ export function AggregatorConnectDialog({ app, connections, initialProvider, onC
         </div> : null}
         {selected.provider === "composio" ? <ComposioAppSetup name={app.name} toolkit={selected.toolkit} connections={existing.filter(connection => connection.status === "active" && connection.enabled && !isToolConnectionAttentionHealth(connection.healthStatus))} onClose={onClose}
           onBack={canChooseProvider ? () => setSelected(null) : undefined} onConnectNew={() => onNavigate(`${aggregatorAppConnectHref(selected)}&new=1`)} /> : null}
+        {selected.provider === "open-connector" && account ? <OpenConnectorServiceConnect
+          gateway={account} service={selected.toolkit} appName={app.name}
+          onClose={onClose} onConnected={onClose}
+          onBack={canChooseProvider ? () => setSelected(null) : undefined}
+          resumeHref={account.status === "draft" ? aggregatorAppConnectHref(selected, account) : undefined} /> : null}
+        {selected.provider === "open-connector" && !account ? <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">No broker gateway is saved yet. Set it up once, then every service authorizes directly from here.</p>
+          <Button className="w-full" onClick={() => onNavigate(aggregatorAppConnectHref(selected))}>Set up the broker gateway</Button>
+        </div> : null}
 
       </div>}
-      {selected?.provider !== "composio" ? <DialogFooter className="sm:items-center sm:justify-between">
+      {(!selected || (selected.provider !== "composio" && selected.provider !== "open-connector")) ? <DialogFooter className="sm:items-center sm:justify-between">
         <Button variant="ghost" onClick={selected && canChooseProvider ? () => setSelected(null) : onClose}>{selected && canChooseProvider ? "Back" : "Cancel"}</Button>
         {selected ? <div className="flex flex-wrap items-center gap-3">
           {managementUrl ? <Button asChild><a href={managementUrl} target="_blank" rel="noopener noreferrer" onClick={onClose}>Continue<ExternalLink className="size-4" /></a></Button> : null}

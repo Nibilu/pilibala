@@ -3,6 +3,15 @@ import type { ProviderToolIconsResponse } from "@pilibalaai/shared";
 import { setPluginAppDefinitions } from "@pilibalaai/shared";
 import type { ComposioAppAccountInput, ComposioAppSetupInput, ComposioAppSetupResult, ComposioAppSnapshot, ComposioAppsResponse } from "@pilibalaai/shared";
 import type {
+  OpenConnectorApiKeyInput,
+  OpenConnectorConnectionRequest,
+  OpenConnectorCustomCredentialInput,
+  OpenConnectorManagedConnection,
+  OpenConnectorOAuthStartInput,
+  OpenConnectorPairingState,
+  OpenConnectorProviderSetup,
+} from "@pilibalaai/shared";
+import type {
   ToolApplication,
   ConfigureRailwaySsh,
   RailwaySshSetup,
@@ -663,4 +672,43 @@ export const toolsApi = {
         `/tool-gateway/audit?companyId=${encodeURIComponent(companyId)}&window=30d&limit=${Math.min(limit, 100)}`,
       )
       .then((res) => res.events),
+  // --- OpenConnector broker per-service authorization (S5b). The Pilibala server
+  // proxies the broker REST surface with the gateway's vault credential, so these
+  // calls never touch the broker token directly. ---
+  openConnectorProviderSetup: (connectionId: string, service: string) =>
+    api.get<OpenConnectorProviderSetup>(
+      `/tool-connections/${connectionId}/open-connector/providers/${encodeURIComponent(service)}/setup`,
+      { fresh: true },
+    ),
+  openConnectorConnections: (connectionId: string) =>
+    api.get<OpenConnectorManagedConnection[]>(`/tool-connections/${connectionId}/open-connector/connections`, { fresh: true }),
+  startOpenConnectorOAuth: (connectionId: string, service: string, input: OpenConnectorOAuthStartInput = {}) =>
+    api.post<{ authorizationUrl: string; connectionRequestId: string; expiresAt: string }>(
+      `/tool-connections/${connectionId}/open-connector/providers/${encodeURIComponent(service)}/connect`,
+      input,
+    ),
+  openConnectorConnectionRequest: (connectionId: string, requestId: string) =>
+    api.get<OpenConnectorConnectionRequest>(
+      `/tool-connections/${connectionId}/open-connector/connection-requests/${encodeURIComponent(requestId)}`,
+      { fresh: true },
+    ),
+  connectOpenConnectorApiKey: (connectionId: string, service: string, input: OpenConnectorApiKeyInput) =>
+    api.post<OpenConnectorManagedConnection>(
+      `/tool-connections/${connectionId}/open-connector/providers/${encodeURIComponent(service)}/connect/api-key`,
+      input,
+    ),
+  connectOpenConnectorCustomCredential: (connectionId: string, service: string, input: OpenConnectorCustomCredentialInput) =>
+    api.post<OpenConnectorManagedConnection>(
+      `/tool-connections/${connectionId}/open-connector/providers/${encodeURIComponent(service)}/connect/custom-credential`,
+      input,
+    ),
+  startOpenConnectorWeixinPairing: (connectionId: string) =>
+    api.post<OpenConnectorPairingState>(`/tool-connections/${connectionId}/open-connector/weixin-bot/pairing/start`, {}),
+  openConnectorWeixinPairingStatus: (connectionId: string, pairingId: string, verifyCode?: string) =>
+    api.get<OpenConnectorPairingState>(
+      `/tool-connections/${connectionId}/open-connector/weixin-bot/pairing/${encodeURIComponent(pairingId)}/status${
+        verifyCode ? `?verifyCode=${encodeURIComponent(verifyCode)}` : ""
+      }`,
+      { fresh: true },
+    ),
 };

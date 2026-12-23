@@ -36,17 +36,23 @@ export function aggregatorSetupAgent(agents: SetupAgent[]) {
 }
 
 export function aggregatorAppSetupTask(appName: string, route: AggregatorAppRoute, account?: Pick<ToolConnection, "id" | "name">, agents: SetupAgent[] = []) {
-  const providerName = route.provider === "composio" ? "Composio" : "Arcade";
+  const isBroker = route.provider === "open-connector";
+  const providerName = route.provider === "composio" ? "Composio" : isBroker ? "the Pilibala broker" : route.provider === "executor" ? "Executor" : "Arcade";
   const accountInstruction = account ? ` Use the saved connection "${account.name}" (connection ID ${account.id}).` : "";
   const requiredAccess = route.provider === "composio"
     ? "For Composio setup, request COMPOSIO_SEARCH_TOOLS as Allowed and COMPOSIO_MANAGE_CONNECTIONS as Ask first; request any additional tool only when it is needed."
+    : isBroker
+    ? "For broker setup, request only the broker tools the workflow needs (list_apps, list_connections, search_actions, get_action_guide, execute_action), as Allowed."
     : "For Arcade setup, identify and request only the discovery and app authorization tools needed for the requested app.";
   const permissionInstruction = `Before using provider tools, call connections_search for ${providerName}, then connection_request with service "${route.provider}"${account ? `, connectionId "${account.id}"` : ""}${route.provider === "composio" ? ', and toolNames ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MANAGE_CONNECTIONS"]' : ", and the exact indexed toolNames needed for discovery and app authorization"}. If this agent lacks access, connection_request creates an embedded Grant access card for the human. ${requiredAccess} Wait for that card's recorded outcome and leave the task in_review while waiting. Do not replace it with a generic permission question or ask the human to change settings manually. Do not change permissions yourself or request access for all agents. After acceptance, verify the tools are available, then follow the provider steps below.`;
+  const continuation = route.provider === "open-connector"
+    ? "After connecting, call list_connections(service) to confirm the company account shows connected; if the service is absent from list_apps, tell the user the broker does not offer it yet and point them to the Pilibala Apps directory (Plugins → Pilibala). Never ask for API keys, tokens, or passwords in chat."
+    : aggregatorContinuationInstruction(route.provider, appName);
   const agent = aggregatorSetupAgent(agents);
   return {
     navigateOnCreate: true,
     ...(agent ? { assigneeAgentId: agent.id } : {}),
     title: `Connect ${appName} through ${providerName}`,
-    description: `Help me connect ${appName} through ${providerName}, using my existing ${providerName} gateway.${accountInstruction} The provider toolkit is ${route.toolkit}. Do not switch providers or create another gateway.\n\nHandle this connection setup directly. Do not hire agents or delegate the setup. If a human needs to sign in or authorize access, provide the browser link and wait for them.\n\n${permissionInstruction}\n\n${aggregatorContinuationInstruction(route.provider, appName)}`,
+    description: `Help me connect ${appName} through ${providerName}, using my existing ${providerName} gateway.${accountInstruction} The provider toolkit is ${route.toolkit}. Do not switch providers or create another gateway.\n\nHandle this connection setup directly. Do not hire agents or delegate the setup. If a human needs to sign in or authorize access, provide the browser link and wait for them.\n\n${permissionInstruction}\n\n${continuation}`,
   };
 }

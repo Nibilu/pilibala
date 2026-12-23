@@ -14,7 +14,8 @@ const runId = "31000000-0000-4000-8000-000000000006";
 const terminalRunId = "31000000-0000-4000-8000-00000000000a";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-type Tx = ReturnType<typeof createDb>;
+/** The transaction handle `db.transaction` hands its callback, not the full pool client. */
+type Tx = Parameters<Parameters<ReturnType<typeof createDb>["transaction"]>[0]>[0];
 
 describe.skipIf(!support.supported)("run ownership milestone supersession lock compatibility", () => {
   let temporary: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;

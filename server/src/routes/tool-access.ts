@@ -4,6 +4,7 @@ import { aiConnectionRouterPluginKey, isSamePilibalaInstance, pilibalaPeerFromMc
 import { aiConnectionRouterService } from "../services/ai-connection-router.js";
 import { loadPluginAppCatalog } from "../services/plugin-app-catalog.js";
 import { composioAppSetupSchema, composioAppsRefreshSchema, composioAppsSyncSchema, composioAppAccountSchema } from "@pilibalaai/shared";
+import { openConnectorServiceParam, openConnectorOAuthStartSchema, openConnectorApiKeySchema, openConnectorCustomCredentialSchema } from "@pilibalaai/shared";
 import { aggregatorAppsSyncSchema, aggregatorAppsRefreshSchema, arcadeDiscoverySetupSchema } from "@pilibalaai/shared/aggregator-apps";
 import { Router, type Request, type Response } from "express";
 import type { Db } from "@pilibalaai/db";
@@ -907,6 +908,10 @@ export function toolAccessRoutes(
     assertBoardOrAgent(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    // AMB-508 S5a — first browse of the Apps directory triggers broker
+    // enrollment (idempotent, single-flight, read-throttled) so the curated
+    // broker card works without a manual token.
+    void svc.connectorBrokerEnrollment.ensureEnrollment(companyId, { trigger: "read" }).catch(() => undefined);
     const advertisedProfiles = options.pilibalaCloudConnector === undefined
       ? await pilibalaCloudConnectorCapabilitiesFromEnv()
       : options.pilibalaCloudConnector
@@ -1890,6 +1895,10 @@ export function toolAccessRoutes(
     assertBoardOrAgent(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    // AMB-508 S5a — the first browse of the company's connections triggers
+    // broker enrollment (idempotent, single-flight, read-throttled). The
+    // managed connection appears on the next browse if it is still minting.
+    void svc.connectorBrokerEnrollment.ensureEnrollment(companyId, { trigger: "read" }).catch(() => undefined);
     const connections = await svc.listConnections(companyId, connectionRequestUserId(req) ?? undefined);
     const canManageConnections = await isToolConnectionManagerQuiet(req, companyId);
     let visible = filterVisibleToolConnections(connections, { userId: connectionRequestUserId(req), canManageConnections });
@@ -2358,6 +2367,83 @@ export function toolAccessRoutes(
     const result = await svc.setupComposioApp(connection.id, req.params.toolkit as string, req.body,
       { ...connectionRequestActor(req), });
     res.json(result);
+  });
+
+  // --- OpenConnector broker per-service authorization (S5b) ---
+
+  /** Company-level resolver so the per-service screens can find the auto-enrolled broker gateway. */
+  router.get("/companies/:companyId/tools/open-connector/broker", managementGuard("connections:read", "GET /companies/:companyId/tools/open-connector/broker", { personal: true }), async (req, res) => {
+    assertBoardOrAgent(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const actor = { ...connectionRequestActor(req) };
+    res.json(await svc.resolveOpenConnectorBroker(companyId, actor));
+  });
+
+  async function openConnectorGateway(req: Request, res: Response) {
+    const connection = await composioAppManager(req, res);
+    if (!connection) return null;
+    if (connection.transport !== "mcp_remote" || connection.config?.sourceTemplateKey !== "open-connector") {
+      res.status(404).json({ error: "Tool connection not found" });
+      return null;
+    }
+    return connection;
+  }
+
+  router.get("/tool-connections/:connectionId/open-connector/providers/:service/setup", managementGuard("connections:read", "GET /tool-connections/:connectionId/open-connector/providers/:service/setup", { personal: true }), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    const service = openConnectorServiceParam.parse(req.params.service);
+    res.json(await svc.openConnectorProviderSetup(connection.id, service, { ...connectionRequestActor(req) }));
+  });
+
+  router.get("/tool-connections/:connectionId/open-connector/connections", managementGuard("connections:read", "GET /tool-connections/:connectionId/open-connector/connections", { personal: true }), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    res.set("Cache-Control", "private, no-store");
+    res.json(await svc.openConnectorConnections(connection.id, { ...connectionRequestActor(req) }));
+  });
+
+  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect", { personal: true }), validate(openConnectorOAuthStartSchema), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    const service = openConnectorServiceParam.parse(req.params.service);
+    res.json(await svc.startOpenConnectorOAuth(connection.id, service, req.body, { ...connectionRequestActor(req) }));
+  });
+
+  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect/api-key", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect/api-key", { personal: true }), validate(openConnectorApiKeySchema), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    const service = openConnectorServiceParam.parse(req.params.service);
+    res.json(await svc.connectOpenConnectorApiKey(connection.id, service, req.body, { ...connectionRequestActor(req) }));
+  });
+
+  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect/custom-credential", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect/custom-credential", { personal: true }), validate(openConnectorCustomCredentialSchema), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    const service = openConnectorServiceParam.parse(req.params.service);
+    res.json(await svc.connectOpenConnectorCustomCredential(connection.id, service, req.body, { ...connectionRequestActor(req) }));
+  });
+
+  router.get("/tool-connections/:connectionId/open-connector/connection-requests/:requestId", managementGuard("connections:read", "GET /tool-connections/:connectionId/open-connector/connection-requests/:requestId", { personal: true }), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    res.set("Cache-Control", "private, no-store");
+    res.json(await svc.openConnectorConnectionRequest(connection.id, String(req.params.requestId), { ...connectionRequestActor(req) }));
+  });
+
+  router.post("/tool-connections/:connectionId/open-connector/weixin-bot/pairing/start", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/weixin-bot/pairing/start", { personal: true }), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    res.json(await svc.startWeixinBotPairing(connection.id, { ...connectionRequestActor(req) }));
+  });
+
+  router.get("/tool-connections/:connectionId/open-connector/weixin-bot/pairing/:pairingId/status", managementGuard("connections:read", "GET /tool-connections/:connectionId/open-connector/weixin-bot/pairing/:pairingId/status", { personal: true }), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    res.set("Cache-Control", "private, no-store");
+    const verifyCode = typeof req.query.verifyCode === "string" ? req.query.verifyCode : undefined;
+    res.json(await svc.weixinBotPairingStatus(connection.id, String(req.params.pairingId), verifyCode, { ...connectionRequestActor(req) }));
   });
 
   // An MCP Apps view's tools/call. It runs through the connection test-call

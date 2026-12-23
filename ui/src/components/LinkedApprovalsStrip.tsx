@@ -34,7 +34,7 @@ export function LinkedApprovalsStrip({
   const actionable = approvals
     .filter((approval) => ACTIONABLE_APPROVAL_STATUSES.has(approval.status))
     .slice()
-    .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt ?? "0") - Date.parse(a.updatedAt ?? a.createdAt ?? "0"));
+    .sort((a, b) => (b.updatedAt ?? b.createdAt).getTime() - (a.updatedAt ?? a.createdAt).getTime());
   if (!actionable.length) return null;
   const [newest, ...older] = actionable;
 

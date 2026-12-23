@@ -108,7 +108,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { AGGREGATOR_APP_CATALOG, aggregatorAppIdentity, findComposioCatalogApp, type AggregatorAppCatalogEntry } from "@pilibalaai/shared/aggregator-app-catalog";
+import { AGGREGATOR_APP_CATALOG, aggregatorAppIdentity, findAggregatorApp, findComposioCatalogApp, type AggregatorAppCatalogEntry } from "@pilibalaai/shared/aggregator-app-catalog";
 import { AggregatorConnectDialog, aggregatorAppConnectHref } from "./AggregatorConnectDialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buildCompanyUserProfileMap } from "@/lib/company-members";
@@ -1027,13 +1027,27 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
     executor: aggregatorGateways.filter(connection => appConnectionSourceSlug(connection) === "executor"),
     "open-connector": aggregatorGateways.filter(connection => appConnectionSourceSlug(connection) === "open-connector"),
   }), [aggregatorGateways]);
+  // A saved broker gateway deep-link (e.g. from /apps/connect after enrollment) opens the
+  // per-service authorization dialog directly; without a gateway the enrollment flow at
+  // /apps/connect stays the entry point, so this effect waits for the connections query.
+  const openConnectorDeepLink = useMemo(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get("source") === "open-connector" ? params.get("targetToolkit") : null;
+  }, [location.search]);
+  const openConnectorReady = connectionsQuery.isSuccess && aggregatorConnections["open-connector"].length > 0;
+  useEffect(() => {
+    if (!openConnectorDeepLink || !openConnectorReady) return;
+    setAggregatorToConnect(findAggregatorApp("open-connector", openConnectorDeepLink) ?? null);
+    setInitialAggregatorProvider("open-connector");
+  }, [openConnectorDeepLink, openConnectorReady]);
   function changeQuery(value: string) {
     setQuery(value); setPage(1);
   }
   function closeAggregatorSetup() {
     setAggregatorToConnect(null);
     void queryClient.invalidateQueries({ queryKey: ["tools", "aggregator-apps"] });
-    if (new URLSearchParams(location.search).get("source") === "composio") navigate("/apps", { replace: true });
+    const source = new URLSearchParams(location.search).get("source");
+    if (source === "composio" || source === "open-connector") navigate("/apps", { replace: true });
   }
   function navigateFromAggregatorSetup(href: string) {
     setAggregatorToConnect(null);

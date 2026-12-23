@@ -36,6 +36,10 @@ describe("open-connector app definition", () => {
     expect(method?.transport).toBe("mcp_remote");
     expect(method?.auth).toBe("api_key");
     expect(method?.defaults?.serverUrl).toBe("https://connector.pilibala.in/mcp");
+    // AMB-508 S5a — auto-enrollment may override the server URL per connection
+    // (dev instances point at the dev broker); any override must still match
+    // the app's urlPatterns, which is enforced at connect time.
+    expect(method?.allowConfiguredUrl).toBe(true);
     expect(method?.keyPlacement).toEqual({
       location: "header",
       name: "Authorization",

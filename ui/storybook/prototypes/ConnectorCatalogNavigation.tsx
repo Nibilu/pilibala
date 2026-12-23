@@ -12,7 +12,7 @@ import { TabFilters } from "@/components/TabBar";
 // This prototype keeps the five-source model it was reviewed with; the shipped page has since merged "Pilibala" into "All".
 const SOURCES = ["pilibala", "composio", "arcade", "installed", "all"] as const;
 type Source = (typeof SOURCES)[number];
-const SOURCE_NAMES = { pilibala: "Pilibala", composio: "Composio", arcade: "Arcade", executor: "Executor", installed: "Installed", all: "All" };
+const SOURCE_NAMES = { pilibala: "Pilibala", composio: "Composio", arcade: "Arcade", executor: "Executor", "open-connector": "Pilibala", installed: "Installed", all: "All" };
 
 type Row = ComponentProps<typeof ConnectorCard>["row"];
 const NATIVE_SLUGS = ["notion", "composio", "agentmail", "arcade", "browser-use-cloud", "discord", "executor", "github", "linear", "posthog", "railway", "slack", "telegram", "zapier"];

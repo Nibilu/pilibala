@@ -32,7 +32,7 @@ function readAccessDraft(key: string): Partial<RemoteMcpSetupState> {
 
 export function RemoteMcpProductionSetup({ providerId, connection, host = "page", interactionId,
   upstreamServiceName, requestedAgentId, requiredAgentId, setupAccess, existingConnections = [], forceNewConnection, onUseExisting, onComplete, onCancel, onPhaseChange,
-}: ConnectionSetupFlowProps & { providerId: RemoteMcpProviderId; connection?: ToolConnection }) {
+}: ConnectionSetupFlowProps & { providerId: Exclude<RemoteMcpProviderId, "open-connector">; connection?: ToolConnection }) {
   const provider = remoteMcpProviders[providerId];
   const { selectedCompanyId } = useCompany();
   const navigate = useNavigate();
