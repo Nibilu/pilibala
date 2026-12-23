@@ -159,8 +159,10 @@ export const heartbeatsApi = {
   log: (runId: string, offset = 0, limitBytes = 256000, options?: RequestOptions & { alignStartToRecord?: boolean }) =>
     api.get<{
       runId: string;
-      store: string;
-      logRef: string;
+      // Null when the run has no stored log yet (receipt/queued runs): the
+      // server answers 200 with empty content instead of a 404.
+      store: string | null;
+      logRef: string | null;
       content: string;
       nextOffset?: number;
     }>(

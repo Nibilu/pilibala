@@ -19,6 +19,10 @@ import {
 
 const LOG_POLL_INTERVAL_MS = 2000;
 const LOG_READ_LIMIT_BYTES = 256_000;
+// Bounded consecutive 404 retries per run before the fast retry loop stops
+// (see `notFoundRetryCountsRef`). Covers "running run whose log starts late";
+// anything longer waits for a status change, forced refresh or slow poll.
+const RUN_LOG_404_RETRY_CAP = 3;
 const REALTIME_FALLBACK_POLL_INTERVAL_MS = 30_000;
 const EMPTY_RUN_LOG_CHUNKS: RunLogChunk[] = [];
 // Retained transcript payload budget for full task views. A byte budget (rather
@@ -137,6 +141,7 @@ export function useLiveRunTranscripts({
   const [retryGeneration, setRetryGeneration] = useState(0);
   const retry = useCallback(() => {
     missingTerminalLogRunIdsRef.current.clear();
+    notFoundRetryCountsRef.current.clear();
     setRetryGeneration((value) => value + 1);
   }, []);
   const seenChunkKeysRef = useRef(new Set<string>());
@@ -188,6 +193,13 @@ export function useLiveRunTranscripts({
 
   const [truncatedRunIds, setTruncatedRunIds] = useState<ReadonlySet<string>>(new Set());
   const missingTerminalLogRunIdsRef = useRef(new Set<string>());
+  // Consecutive 404s per run in the current read loop. The `run` object inside
+  // a retry timer is an effect-closure snapshot; if the parent's runs data is
+  // itself stale, a run that already finished can keep looking "running" and
+  // the 2s retry loop would never stop (AMB-315: 18 consecutive 404s for one
+  // receipt run). A small bounded budget stops the loop; status changes,
+  // forced refreshes and the slow fallback poll resume it when warranted.
+  const notFoundRetryCountsRef = useRef(new Map<string, number>());
   // PAP-462 B3: buffered runs that dropped out of the `runs` list, mapped to the
   // wall-clock deadline (ms) after which their buffer may be pruned. A run still
   // inside its grace window is retained across the empty poll; `pruneTick` fires
@@ -469,6 +481,7 @@ export function useLiveRunTranscripts({
           if (cancelled) return;
           const binding = bindLog(run.id, result.store, result.logRef);
           if (binding === "stale") { failed = true; return; }
+          notFoundRetryCountsRef.current.delete(run.id);
           if (binding === "changed" && offset !== 0) { offset = 0; continue; }
           if (recordInitialWindow || binding === "changed") {
             const windowIsTruncated = offset > 0;
@@ -512,8 +525,13 @@ export function useLiveRunTranscripts({
             next.delete(run.id);
             return next;
           });
-          // A newly started run may not have created its log yet.
+          // A newly started run may not have created its log yet. Stop after
+          // a bounded budget: the snapshot `run.status` can be stale, so an
+          // unbounded retry loop here is the 404 storm, not a recovery path.
+          const notFoundAttempts = (notFoundRetryCountsRef.current.get(run.id) ?? 0) + 1;
+          notFoundRetryCountsRef.current.set(run.id, notFoundAttempts);
           if (isTerminalStatus(run.status)) { missingTerminalLogRunIdsRef.current.add(run.id); failed = false; }
+          else if (notFoundAttempts >= RUN_LOG_404_RETRY_CAP) { failed = false; }
         } else {
           setErrorsByRun((previous) => {
             if (previous.has(run.id)) return previous;
@@ -544,7 +562,7 @@ export function useLiveRunTranscripts({
 
     for (const run of readableRuns) {
       refreshByRunRef.current.set(run.id, (force = false) => {
-        if (force) { pendingRefresh.add(run.id); missingTerminalLogRunIdsRef.current.delete(run.id); }
+        if (force) { pendingRefresh.add(run.id); missingTerminalLogRunIdsRef.current.delete(run.id); notFoundRetryCountsRef.current.delete(run.id); }
         void readRunLog(run);
       });
       void readRunLog(run);

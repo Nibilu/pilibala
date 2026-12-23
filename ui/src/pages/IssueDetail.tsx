@@ -1664,8 +1664,13 @@ const IssueDetailChatTab = memo(function IssueDetailChatTab({
       ? activityApi.runsForIssue(issueQueryRef)
       : fetchRecentIssueRunWindow(queryClient, issueQueryRef, { conversationMode }),
     enabled: !!issueId,
-    refetchInterval:
-      hasLiveRuns || issueStatus === "in_progress" ? 1000 : false,
+    // Poll only while this issue has a running/queued run. An idle chat task
+    // stays "in_progress" forever, so gating on the status alone kept a 1Hz
+    // run-window poll alive on every open (and idle) chat page regardless of
+    // websocket health. Run lifecycle changes arrive via live events, and
+    // when the socket is down the 1Hz live-runs/active-run fallbacks flip
+    // `hasLiveRuns` and this poll resumes on its own.
+    refetchInterval: hasLiveRuns ? 1000 : false,
     placeholderData: historyExpanded ? queryClient.getQueryData<RecentIssueRunWindow>([...queryKeys.issues.runs(issueQueryRef), "recent-window"])?.runs : undefined,
   });
   const observedRunIds = useMemo(() => [...new Set([

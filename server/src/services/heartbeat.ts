@@ -4639,7 +4639,19 @@ export function heartbeatService(
       const runId =
         typeof runOrLookup === "string" ? runOrLookup : runOrLookup.id;
       if (!run) throw notFound("Heartbeat run not found");
-      if (!run.logStore || !run.logRef) throw notFound("Run log not found");
+      // A run without a stored log is a normal state, not an error: no-op
+      // receipt runs (empty wake receipts, skipped invocations) and queued
+      // runs never write one. Serving an empty log (200) instead of a 404
+      // lets transcript readers treat it as "nothing yet" and stop, instead
+      // of looping 404 retries that flood client consoles and journals.
+      if (!run.logStore || !run.logRef) {
+        return {
+          runId,
+          store: null,
+          logRef: null,
+          content: "",
+        };
+      }
 
       if (!isRunLogStoreType(run.logStore)) throw notFound("Run log backend not supported");
       const result = await readRecoverableRunLog(db, runLogStore,
