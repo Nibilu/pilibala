@@ -38,6 +38,11 @@ function makeCtx(config: Record<string, unknown>, onLog: (stream: string, chunk:
       taskKey: null,
     },
     config: {
+      // The skills-reconcile failure path under test is a CLI-lane behavior:
+      // without an explicit engine this case falls into the default ACP
+      // engine, spawns the real hermes gateway (a host-level singleton) and
+      // races with whatever gateway is live on the box (AMB-512).
+      engine: "cli",
       command: "/usr/bin/hermes",
       timeoutSec: 60,
       graceSec: 5,

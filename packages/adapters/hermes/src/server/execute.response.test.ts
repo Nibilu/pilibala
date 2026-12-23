@@ -23,7 +23,11 @@ vi.mock("@pilibalaai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-vi.mock("node:fs/promises", () => ({
+vi.mock("node:fs/promises", async (importOriginal) => ({
+  // execute.ts imports the module's DEFAULT export (import fs from …); a
+  // named-only mock makes every fs call undefined at runtime (AMB-512).
+  ...(await importOriginal()),
+  default: await importOriginal(),
   readFile: vi.fn(async () => ""),
   writeFile: vi.fn(async () => undefined),
   mkdir: vi.fn(async () => undefined),
@@ -53,6 +57,10 @@ describe("hermes_local execute — response cleaning", () => {
         taskKey: null,
       },
       config: {
+        // The response-cleaning path under test is a CLI-lane behavior; the
+        // default engine is "acp" (AMB-230), which would spawn the real
+        // hermes gateway here (AMB-512).
+        engine: "cli",
         command: "/usr/bin/hermes",
         timeoutSec: 60,
         graceSec: 5,

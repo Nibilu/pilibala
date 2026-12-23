@@ -38,6 +38,7 @@ console.log("Fixture completed\\nsession_id: ${SESSION_ID}");
       },
       runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: "task-synthetic" },
       config: {
+        engine: "cli",
         hermesCommand: command, provider: "openrouter", model: "fixture-model", cwd: dir,
         env: { CAPTURE_PATH: capturePath, FIXTURE_STDOUT: stdout }, timeoutSec: 10, graceSec: 1,
       },
