@@ -319,7 +319,9 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
       const service = typeof row?.service === "string" && OPEN_CONNECTOR_SERVICE_PATTERN.test(row.service) ? row.service : null;
       if (!service) continue;
       const status = typeof row.status === "string" ? row.status : "";
-      const healthy = status ? status === "connected" : row.available === true;
+      // The broker reports its managed connections as "active" | "reauth_required" (its
+      // ManagedConnectionSummary); "connected" is the connection-request vocabulary, not this one.
+      const healthy = status ? status === "active" || status === "connected" : row.available === true;
       const id = typeof row.connectionName === "string" && row.connectionName ? row.connectionName
         : typeof row.id === "string" && row.id ? row.id : service;
       byService.set(service, [...(byService.get(service) ?? []), {

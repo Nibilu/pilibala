@@ -91,9 +91,10 @@ if (!support.supported) console.warn(`Managed-account database tests unavailable
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.pathname === "/v1/connections") return Response.json({ success: true, data: [
-        { service: "gmail", status: "connected", connectionName: "acc-gmail-1", accountLabel: "yikuai@gmail.com" },
+        // The broker's /v1/connections vocabulary is "active" | "reauth_required", never "connected".
+        { service: "gmail", status: "active", connectionName: "acc-gmail-1", accountLabel: "yikuai@gmail.com" },
         { service: "gmail", status: "reauth_required", connectionName: "acc-gmail-2" },
-        { service: "weixin_bot", status: "connected", connectionName: "acc-weixin-1" },
+        { service: "weixin_bot", status: "active", connectionName: "acc-weixin-1" },
       ] });
       return new Response("unexpected broker call", { status: 404 });
     });
