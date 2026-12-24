@@ -57,7 +57,7 @@ export const remoteMcpProviders: Record<RemoteMcpProviderId, RemoteMcpProvider> 
     authHelp: "Keep any options in the copied URL. If using an API key, use a user key; workspace and organization keys cannot open an MCP session.",
   },
   "open-connector": {
-    id: "open-connector", name: "Pilibala", supportsBrowserAuth: false,
+    id: "open-connector", name: "Naive", supportsBrowserAuth: false,
     description: "Use the apps and actions served by your self-hosted OpenConnector broker.",
     instructions: ["Ask the broker operator to enroll this company (mints a scoped oc_… runtime token).", "Paste the broker MCP URL, then the oc_… token when prompted."],
     setupUrl: "https://github.com/oomol-lab/open-connector",
