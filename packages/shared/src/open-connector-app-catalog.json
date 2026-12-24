@@ -136,6 +136,15 @@
       "category": "communication"
     },
     {
+      "slug": "twitter",
+      "toolkit": "twitter",
+      "name": "Twitter",
+      "logoUrl": "https://logos.composio.dev/api/twitter",
+      "docsUrl": "https://github.com/oomol-lab/open-connector",
+      "aliases": ["Twitter", "twitter", "X"],
+      "category": "social"
+    },
+    {
       "slug": "generic-imap",
       "toolkit": "generic_imap",
       "name": "IMAP Mail",

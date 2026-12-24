@@ -27,8 +27,15 @@ describe("public aggregator app catalog", () => {
       expect(app.name).toBeTruthy();
       expect(new Set(app.routes.map((route) => route.provider)).size).toBe(app.routes.length);
       for (const route of app.routes) {
-        expect(new URL(route.logoUrl).protocol).toBe("https:");
-        expect(new URL(route.docsUrl).hostname).toBe(`docs.${route.provider}.dev`);
+        // Broker routes ship bundled brand paths ("/brands/apps/…"); resolve them against a base.
+        expect(new URL(route.logoUrl, "https://pilibala.test").protocol).toBe("https:");
+        // The broker's evidence URL is its upstream repo, not a docs.<provider>.dev site.
+        if (route.provider === "open-connector") {
+          expect(new URL(route.docsUrl).hostname).toBe("github.com");
+          expect(new URL(route.docsUrl).pathname).toBe("/oomol-lab/open-connector");
+        } else {
+          expect(new URL(route.docsUrl).hostname).toBe(`docs.${route.provider}.dev`);
+        }
       }
     }
   });
@@ -39,10 +46,16 @@ describe("public aggregator app catalog", () => {
     ["one_drive", "microsoft-onedrive"],
     ["share_point", "microsoft-sharepoint"],
     ["square", "squareup-api"],
-    ["twitter", "x"],
   ])("merges the same service despite different provider branding (%s)", (composioToolkit, arcadeToolkit) => {
     const app = findAggregatorApp("composio", composioToolkit)!;
     expect(findAggregatorApp("arcade", arcadeToolkit)).toBe(app);
     expect(app.routes.map((route) => route.provider)).toEqual(["composio", "arcade"]);
+  });
+
+  it("serves Twitter through the open-connector broker as well", () => {
+    const app = findAggregatorApp("composio", "twitter")!;
+    expect(findAggregatorApp("arcade", "x")).toBe(app);
+    expect(findAggregatorApp("open-connector", "twitter")).toBe(app);
+    expect(app.routes.map((route) => route.provider)).toEqual(["composio", "arcade", "open-connector"]);
   });
 });
