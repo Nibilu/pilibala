@@ -894,8 +894,8 @@ export function toolAccessService(
   };
   const catalogReader = createToolCatalogReader(db, options, now, getConnectionRow, refreshCatalog, toCatalogEntryForConnection);
   const listAppsNeedingAttention = createToolAppAttention(db, now);
-  const aggregatorAccounts = createAggregatorAccounts(db, { options, secrets, audit, credentials: credentialAccess, getConnectionRow, requestRemoteHttpEndpoint, remoteTools: catalogDiscovery.remoteTools });
   const openConnectorAccounts = createOpenConnectorAccounts(db, { audit, resolveCredentialHeaders, getConnectionRow });
+  const aggregatorAccounts = createAggregatorAccounts(db, { options, secrets, audit, credentials: credentialAccess, getConnectionRow, requestRemoteHttpEndpoint, remoteTools: catalogDiscovery.remoteTools, listBrokerConnections: (connectionId, actor) => openConnectorAccounts.openConnectorConnections(connectionId, actor) });
   const oauthState = createOAuthStateStore(db);
   const { peekOAuthState } = oauthState;
   const finishOAuthCatalogWithRecommendedDefaults = createOAuthCatalogCompletion(db, finishGalleryAppConnection);

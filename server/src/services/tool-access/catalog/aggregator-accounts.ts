@@ -6,7 +6,7 @@ import { AGGREGATOR_NAMES, isAppAggregator, type AggregatorAppsResponse, type Ar
 import { resolveAggregatorApp, type AppCatalogAggregator } from "@pilibalaai/shared/aggregator-app-catalog";
 import { AggregatorDiscoveryUnavailableError, discoverArcadeApps, discoverExecutorApps, type DiscoveredApp } from "../../aggregator-app-discovery.js";
 import { COMPOSIO_APP_TOOLKITS, findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
-import { COMPOSIO_SIGN_IN_LINK_MISSING, type ComposioAppAccount, type ComposioAppAccountInput, type ComposioAppSetupInput, type ComposioAppSetupResult, type ComposioAppSnapshot, type ComposioAppsResponse } from "@pilibalaai/shared";
+import { COMPOSIO_SIGN_IN_LINK_MISSING, OPEN_CONNECTOR_SERVICE_PATTERN, type ComposioAppAccount, type ComposioAppAccountInput, type ComposioAppSetupInput, type ComposioAppSetupResult, type ComposioAppSnapshot, type ComposioAppsResponse, type OpenConnectorManagedConnection } from "@pilibalaai/shared";
 import { composioAddAccountLink, composioAppAccounts, composioAppSetupResult } from "../../composio-app-setup.js";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
@@ -44,9 +44,11 @@ type AggregatorDependencies = {
   getConnectionRow(idOrUid: string, companyId?: string): Promise<typeof toolConnections.$inferSelect>;
   requestRemoteHttpEndpoint: ToolRemoteHttp["requestRemoteHttpEndpoint"];
   remoteTools: ToolCatalogDiscovery["remoteTools"];
+  /** Lists the OpenConnector broker's managed connections (its REST API, not the gateway MCP). */
+  listBrokerConnections(connectionId: string, actor: ActorInfo): Promise<OpenConnectorManagedConnection[]>;
 };
 
-export function createAggregatorAccounts(db: Db, { options, secrets, audit, credentials, getConnectionRow, requestRemoteHttpEndpoint, remoteTools }: AggregatorDependencies) {
+export function createAggregatorAccounts(db: Db, { options, secrets, audit, credentials, getConnectionRow, requestRemoteHttpEndpoint, remoteTools, listBrokerConnections }: AggregatorDependencies) {
   const { vaultGrantForConnection, resolveCredentialHeaders, resolvedRemoteEndpoint } = credentials;
   const composioSyncJobs = new Map<string, Promise<void>>();
 
@@ -264,11 +266,9 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
   async function aggregatorDiscoveryState(connection: typeof toolConnections.$inferSelect, actor: ActorInfo, retryUnsupported = false): Promise<AggregatorAppsResponse["discovery"]> {
     const provider = aggregatorProvider(connection);
     if (connection.status !== "active" || !connection.enabled) return { availability: "disabled", message: "Restore this gateway to check its accounts." };
-    // Account sync for the self-hosted broker lands with its per-service setup flow;
-    // until then its gateway must not enter the executor MCP discovery path.
-    if (provider === "open-connector") {
-      return { availability: "unsupported", message: "Pilibala broker account sync is not available on this instance yet." };
-    }
+    // The self-hosted broker reports its bound services over its REST API (never the
+    // executor MCP inventory path), so an active gateway needs no extra sync setup.
+    if (provider === "open-connector") return { availability: "available", message: null };
     if (provider === "arcade") {
       const discovery = asRecord(asRecord(connection.config.aggregatorDiscovery)[aggregatorUserId(actor)]);
       const headers = projectedConnectionHeaders(connection);
@@ -311,8 +311,30 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
     } };
   }
 
+  /** The broker's bound services arrive over its REST API; Pilibala only records observed accounts. */
+  async function brokerInventoryApps(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<DiscoveredApp[]> {
+    const rows = await listBrokerConnections(connection.id, actor);
+    const byService = new Map<string, ComposioAppAccount[]>();
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const service = typeof row?.service === "string" && OPEN_CONNECTOR_SERVICE_PATTERN.test(row.service) ? row.service : null;
+      if (!service) continue;
+      const status = typeof row.status === "string" ? row.status : "";
+      const healthy = status ? status === "connected" : row.available === true;
+      const id = typeof row.connectionName === "string" && row.connectionName ? row.connectionName
+        : typeof row.id === "string" && row.id ? row.id : service;
+      byService.set(service, [...(byService.get(service) ?? []), {
+        id,
+        alias: typeof row.accountLabel === "string" && row.accountLabel ? row.accountLabel : null,
+        status: healthy ? "ACTIVE" : "UNVERIFIED",
+        isDefault: row.isDefault === true || row.default === true,
+      }]);
+    }
+    return [...byService].map(([toolkit, accounts]) => ({ toolkit, accounts }));
+  }
+
   async function discoverAggregatorInventory(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<DiscoveredApp[]> {
     const provider = aggregatorProvider(connection);
+    if (provider === "open-connector") return brokerInventoryApps(connection, actor);
     const tools = await remoteTools(connection, undefined, actor);
     connection = await getConnectionRow(connection.id);
     const headers = { ...projectedConnectionHeaders(connection), ...(await resolveCredentialHeaders(connection, actor)) };

@@ -29,15 +29,21 @@ if (!support.supported) console.warn(`Managed-account database tests unavailable
     const database = await startEmbeddedPostgresTestDatabase("pilibala-aggregator-sync-"); db = createDb(database.connectionString); cleanup = database.cleanup;
   }, 90_000);
   afterAll(async () => { await cleanup?.(); });
-  async function fixture(provider: "arcade" | "executor" = "executor") {
+  async function fixture(provider: "arcade" | "executor" | "open-connector" = "executor") {
     const [company] = await db.insert(companies).values({ name: "Aggregator sync test", issuePrefix: randomUUID().slice(0, 6).toUpperCase() }).returning();
     const userId = randomUUID();
     await db.insert(companyMemberships).values({ companyId: company.id, principalType: "user", principalId: userId, membershipRole: "admin", status: "active" });
     const [application] = await db.insert(toolApplications).values({ companyId: company.id, applicationKey: randomUUID(), name: provider, type: "mcp_http", metadata: { sourceTemplateKey: provider } }).returning();
-    const [connection] = await db.insert(toolConnections).values({ companyId: company.id, applicationId: application.id, uid: randomUUID(), name: `${provider} gateway`, transport: "mcp_remote", authKind: "none", credentialPolicy: "shared", status: "active", enabled: true, config: { sourceTemplateKey: provider, url: provider === "arcade" ? "https://api.arcade.dev/mcp/test" : "https://executor.example/mcp", managementUrl: "https://executor.example/team/integrations" } }).returning();
+    const [connection] = await db.insert(toolConnections).values({ companyId: company.id, applicationId: application.id, uid: randomUUID(), name: `${provider} gateway`, transport: "mcp_remote", authKind: "none", credentialPolicy: "shared", status: "active", enabled: true, config: { sourceTemplateKey: provider, url: provider === "arcade" ? "https://api.arcade.dev/mcp/test" : provider === "open-connector" ? "https://broker.example/mcp" : "https://executor.example/mcp", ...(provider === "executor" ? { managementUrl: "https://executor.example/team/integrations" } : {}) } }).returning();
     await db.insert(connectionGrants).values({ companyId: company.id, connectionId: connection.id, kind: "organization", status: "active", isDefault: true });
-    const names = provider === "executor" ? ["integrations"] : ["Notion.ListPages"];
-    await db.insert(toolCatalogEntries).values(names.map(toolName => ({ companyId: company.id, connectionId: connection.id, name: toolName, toolName, versionHash: "v1", status: "active" as const, riskLevel: "read" as const })));
+    if (provider === "open-connector") {
+      // The enrolled broker gateway carries a vault-backed runtime token, like S5a saves.
+      const key = await secretService(db).create(company.id, { name: "Broker runtime token", provider: "local_encrypted", value: "broker-runtime-token" }, { userId });
+      await db.update(toolConnections).set({ authKind: "api_key", credentialRefs: [{ name: "authorization", secretId: key.id, placement: "header", key: "Authorization", prefix: "Bearer " }], credentialSecretRefs: [{ secretId: key.id, configPath: "credentials.authorization", versionSelector: "latest" }] }).where(eq(toolConnections.id, connection.id));
+      await secretService(db).createBinding({ companyId: company.id, secretId: key.id, targetType: "tool_connection", targetId: connection.id, configPath: "credentials.authorization" });
+    }
+    const names = provider === "executor" ? ["integrations"] : provider === "open-connector" ? [] : ["Notion.ListPages"];
+    if (names.length) await db.insert(toolCatalogEntries).values(names.map(toolName => ({ companyId: company.id, connectionId: connection.id, name: toolName, toolName, versionHash: "v1", status: "active" as const, riskLevel: "read" as const })));
     let accounts = [{ integration: "notion", owner: "user", connection: "Work", lastHealth: { status: "healthy", checkedAt: Date.now() } }];
     let fail = false;
     let partial = false;
@@ -79,6 +85,30 @@ if (!support.supported) console.warn(`Managed-account database tests unavailable
     expect(await db.select().from(connectionGrants).where(eq(connectionGrants.connectionId, f.connection.id))).toEqual(grants);
     f.disconnect();
     expect((await sync(f)).apps.flatMap(app => app.accounts)).toHaveLength(0);
+  });
+  it("imports the OpenConnector broker's bound services over its REST API, never the gateway MCP", async () => {
+    // The stub must precede fixture(): the accounts service captures fetch at creation.
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === "/v1/connections") return Response.json({ success: true, data: [
+        { service: "gmail", status: "connected", connectionName: "acc-gmail-1", accountLabel: "yikuai@gmail.com" },
+        { service: "gmail", status: "reauth_required", connectionName: "acc-gmail-2" },
+        { service: "weixin_bot", status: "connected", connectionName: "acc-weixin-1" },
+      ] });
+      return new Response("unexpected broker call", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const f = await fixture("open-connector");
+    try {
+      expect((await f.access.listAggregatorApps(f.connection.id, f.actor)).discovery.availability).toBe("available");
+      const result = await sync(f);
+      const gmail = result.apps.find(app => app.appSlug === "gmail");
+      expect(gmail).toMatchObject({ provider: "open-connector", toolkit: "gmail", status: "connected", appName: "Gmail" });
+      expect(gmail?.accounts.map(account => [account.id, account.status])).toEqual([["acc-gmail-1", "ACTIVE"], ["acc-gmail-2", "UNVERIFIED"]]);
+      expect(gmail?.accounts[0]).toMatchObject({ alias: "yikuai@gmail.com" });
+      expect(result.apps.find(app => app.toolkit === "weixin_bot")?.appSlug).toBe("weixin-bot");
+      expect(f.calls).toHaveLength(0);
+    } finally { vi.unstubAllGlobals(); }
   });
   it.each(["fail", "partial"] as const)("retains stale observations after %s and isolates users, gateways and credential changes", async failure => {
     const f = await fixture(); await sync(f); f[failure]();
