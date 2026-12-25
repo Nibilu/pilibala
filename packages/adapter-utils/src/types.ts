@@ -289,6 +289,20 @@ export interface AdapterExecutionContext {
     acpSessionId?: string;
     /** Approval surface tag persisted into the approvals payload; defaults to the legacy gateway tag. */
     source?: string;
+    /**
+     * Board-card identity callback (AMB-530): the host invokes it once the
+     * approval card exists (created or reused) and BEFORE it parks on the
+     * decision, so the adapter can emit a typed "waiting for approval"
+     * transcript event carrying the card link data. Optional: lanes that do
+     * not surface card identity never call it, and a failing callback must
+     * never fail the gate.
+     */
+    onApprovalCard?: (card: {
+      approvalId: string;
+      approvalNo: string | null;
+      /** Card summary (number + folded target) as shown on the board. */
+      summary: string | null;
+    }) => Promise<void>;
   }) => Promise<{ choice: string } | null>;
   /**
    * Reports the provider-side run identifier as soon as the adapter has
@@ -816,6 +830,7 @@ export type TranscriptEntry =
   | { kind: "stdout"; ts: string; text: string }
   | { kind: "diff"; ts: string; changeType: "add" | "remove" | "context" | "hunk" | "file_header" | "truncation"; text: string; toolUseId?: string; additions?: number; deletions?: number }
   | { kind: "provider_activity"; ts: string; family: ProviderActivityFamily; eventType: string; status: ProviderActivityStatus; title: string; summary: string; payload: Record<string, unknown> }
+  | { kind: "approval_wait"; ts: string; phase: "waiting" | "resolved"; toolName: string; summary?: string; approvalId?: string; approvalNo?: string; outcome?: "approved" | "denied" | "cancelled" }
   | { kind: "workspace_change"; ts: string; changeSetId: string; revision: number; source: "harness_reported" | "runner_verified"; complete: boolean; files: TranscriptWorkspaceChangeFile[]; totals: { files: number; additions: number | null; deletions: number | null }; patchArtifactRef: string | null }
   | { kind: "workspace_file_reference"; ts: string; referenceId: string; source: "harness_reported" | "runner_verified"; path: string; displayName: string; mediaType: string | null; presentation: "document" | "code" | "image" | "generic"; line: number | null; preview: string | null; previewTruncated: boolean; contentDigest: string | null }
   | { kind: "runtime_request"; ts: string; requestId: string; requestKind: "runtime" | "command_approval" | "file_approval" | "permission_approval" | "user_input" | "elicitation" | null; turnId: string | null; requestType: "permission" | "input"; status: "pending" | "resolved" | "expired" | "cancelled"; prompt: string; choices: Array<{ key: string; label: string }>; fields: Array<{ name: string; label: string; placeholder: string | null }>; questionSet?: PilibalaQuestionSet | null; resolvedAction?: string | null; response?: PilibalaQuestionResponse | null }

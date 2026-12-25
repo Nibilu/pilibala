@@ -40,10 +40,23 @@ export interface AcpxPermissionBridgeInput {
     choices: string[];
     acpSessionId?: string;
     source?: string;
+    /** Board-card identity callback (AMB-530); see AdapterExecutionContext. */
+    onApprovalCard?: (card: {
+      approvalId: string;
+      approvalNo: string | null;
+      summary: string | null;
+    }) => Promise<void>;
   }) => Promise<{ choice: string } | null>;
   /** The engine's resolved permission mode. Bridge only in approve-reads. */
   permissionMode: "approve-all" | "approve-reads" | "deny-all";
   log?: (line: string) => Promise<void>;
+  /**
+   * Typed transcript event sink (AMB-530): emits the structured
+   * `acpx.approval_wait` lines that replace the bare requesting log row as
+   * the run flow's "waiting for approval" representation. Absent sinks keep
+   * the plain-log-only behavior.
+   */
+  emitEvent?: (event: Record<string, unknown>) => Promise<void>;
 }
 
 function readOptions(request: AcpPermissionRequest): Array<{ kind: string }> {
