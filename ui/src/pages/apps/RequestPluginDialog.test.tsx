@@ -10,6 +10,46 @@ const createIssue = vi.hoisted(() => vi.fn());
 vi.mock("@/api/issues", () => ({ issuesApi: { create: createIssue } }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "local-qa" }) }));
 
+it("forwards the broker catalog origin and trigger label", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const capture = vi.fn();
+  startProductAnalytics({ token: "local", apiHost: "/_ph", uiHost: null, environment: "test", stackId: "local", replayEnabled: false }, {
+    load: async () => ({ init: vi.fn(), register: vi.fn(), identify: vi.fn(), reset: vi.fn(), group: vi.fn(), capture }),
+    schedule: (start) => { start(); return () => {}; },
+  });
+  let finishSave!: (issue: { identifier: string }) => void;
+  createIssue.mockReturnValue(new Promise(resolve => { finishSave = resolve; }));
+  const client = new QueryClient();
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <RequestPluginDialog searchedName="" label="Request new service" source="plugins_naive_catalog" />
+    </QueryClientProvider>));
+    expect(document.body.textContent).toContain("Request new service");
+    await act(async () => container.querySelector("button")!.click());
+    const form = document.querySelector("form")!;
+    form.querySelector<HTMLInputElement>('[name="name"]')!.value = "Freshdesk";
+    await act(async () => form.querySelector<HTMLButtonElement>('[type="submit"]')!.click());
+    await act(async () => {
+      finishSave({ identifier: "QA-2" });
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(1));
+    });
+    expect(createIssue).toHaveBeenCalledWith("local-qa", expect.objectContaining({
+      title: "Request plugin/tool: Freshdesk",
+    }));
+    expect(capture).toHaveBeenCalledWith("plugin_request_submitted", {
+      source: "plugins_naive_catalog", has_website: "false", notification_opt_in: "false",
+    }, expect.anything());
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    client.clear();
+    resetProductAnalyticsForTest();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("captures one plugin request after the issue is saved, with the submitted flags", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const capture = vi.fn();

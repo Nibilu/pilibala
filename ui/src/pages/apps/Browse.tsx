@@ -1224,7 +1224,8 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
           <p className="flex items-center gap-2"><Link2 className="h-4 w-4" />No connectors match “{query.trim()}”.</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => changeQuery("")}>Clear search</Button>
-            <RequestPluginDialog searchedName={query} />
+            <RequestPluginDialog searchedName={query}
+              source={source === "pilibala" ? "plugins_naive_catalog" : undefined} />
           </div>
         </div>
       ) : (
@@ -1298,6 +1299,15 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
       )}
 
       {accountLoadErrors.length ? <p role="alert" className="text-sm text-destructive">Couldn’t load {Array.from(new Set(accountLoadErrors)).join(" or ")} accounts. Use Refresh in the connection’s menu to try again.</p> : null}
+
+      {/* The broker catalog is a curated whitelist: the request entry is how a missing
+          service reaches the catalog backlog instead of a dead end. */}
+      {!loading && !pluginKey && source === "pilibala" && !nothingMatches ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          Service not in the catalog yet?
+          <RequestPluginDialog searchedName={query} label="Request new service" source="plugins_naive_catalog" />
+        </p>
+      ) : null}
 
       {!loading && !pluginKey && !marketplace && catalogRows.length > 0 ? <nav aria-label="Connector catalog pages" className="flex flex-wrap items-center justify-between gap-3 text-sm">
         <p className="text-muted-foreground" role="status">{pageStart + 1}–{Math.min(pageStart + CATALOG_PAGE_SIZE, catalogRows.length)} of {catalogRows.length.toLocaleString()} connectors</p>
