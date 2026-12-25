@@ -106,6 +106,7 @@ import type { createHeartbeatRunControl } from "./run-control.js";
 import type { createHeartbeatQueue } from "./queue.js";
 import { secretOutputForms, type createAgentIdentityRedactor } from "../agent-identity-redaction.js";
 import { logActivity } from "../activity-log.js";
+import { approvalRecords } from "../approvals.js";
 import { writeApprovalChange } from "../approval-work-notifications.js";
 import { createRunOutputSecretStore } from "../run-secret-redaction.js";
 import type { createAdapterExecutionControl } from "../adapter-execution-control.js";
@@ -664,12 +665,64 @@ async function autoApproveReversibleEdit(
 }
 
 /**
+ * AMB-528 dead-card close-out: when a board tool-approval wait ends without a
+ * decision — the run terminated (timeout / cancellation / crash) or its engine
+ * request died — the pending card must not linger: it would keep inflating the
+ * company-wide sidebar approval badge forever (AMB-516 evidence). Cancel it
+ * through the approval pipeline (`approvalRecords.cancel`) with the exit
+ * reason recorded in the decision note. Idempotent: the cancel is a no-op when
+ * the board already resolved the card.
+ *
+ * Cross-run reuse guard (AMB-455): a card can be waited on by several runs at
+ * once — every wait registers its run in payload.waiters (legacy rows fall
+ * back to the bound payload.runId). Cancel only when no other waiter's run is
+ * still running, so the last waiter to exit closes the card and a parallel
+ * run's parked wait is never killed. A waiter whose run is no longer running
+ * cannot still be waiting (the loop polls its own run each tick), so stale
+ * entries self-heal through the run-status filter.
+ */
+async function closeUnresolvedToolApprovalCard(
+  db: Db,
+  runId: string,
+  card: Pick<typeof approvals.$inferSelect, "id">,
+  runStatus: string | null,
+): Promise<void> {
+  const [fresh] = await db
+    .select({ status: approvals.status, payload: approvals.payload })
+    .from(approvals)
+    .where(eq(approvals.id, card.id))
+    .limit(1);
+  // Decided or cancelled elsewhere — nothing left to close.
+  if (!fresh || fresh.status !== "pending") return;
+  const payload = fresh.payload ?? {};
+  const registered = Array.isArray(payload.waiters)
+    ? payload.waiters.filter((id): id is string => typeof id === "string")
+    : typeof payload.runId === "string"
+      ? [payload.runId]
+      : [];
+  const otherWaiters = [...new Set(registered)].filter((id) => id !== runId);
+  if (otherWaiters.length > 0) {
+    const alive = await db
+      .select({ id: heartbeatRuns.id })
+      .from(heartbeatRuns)
+      .where(and(inArray(heartbeatRuns.id, otherWaiters), eq(heartbeatRuns.status, "running")));
+    if (alive.length > 0) return; // a parallel run is still parked on this card
+  }
+  const reason = runStatus === "timed_out"
+    ? "timeout: run ended before a board decision"
+    : `run-ended: run ${runStatus ?? "removed"} before a board decision`;
+  await approvalRecords(db).cancel(card.id, reason);
+}
+
+/**
  * Surface a remote engine's tool-approval request to the board as a real
  * Pilibala approval, then wait for the user's decision. Adapter-neutral:
  * the board's recorded decision scope maps back to the provider choice
  * ("once" stays single-shot; a plain approve keeps the AMB-455 allow_always
  * mapping), rejected → "deny". Returns null when the run ends or the decision
- * never arrives (the caller treats that as an unresolved gate).
+ * never arrives (the caller treats that as an unresolved gate); the exited
+ * wait then closes the card as cancelled (AMB-528) unless another run still
+ * waits on it.
  */
 export async function awaitBoardToolApproval(
   db: Db,
@@ -758,6 +811,10 @@ export async function awaitBoardToolApproval(
               requestId: request.requestId,
               ...(request.acpSessionId ? { acpSessionId: request.acpSessionId } : {}),
               runId: input.runId,
+              // AMB-528: this run is now actively waiting on the card; the
+              // close-out reads the registry to spare cards a parallel run
+              // still waits on (cross-run reuse, AMB-455).
+              waiters: [input.runId],
               agentName: input.agentName,
               choices: request.choices,
               // AMB-462: stable task-scoped number + ≤30-char summary, shown
@@ -815,6 +872,15 @@ export async function awaitBoardToolApproval(
             requestId: request.requestId,
             runId: input.runId,
             choices: request.choices,
+            // AMB-528: register the reusing run as an active waiter too, so a
+            // close-out after its run ends can tell a dead card from one the
+            // previous run is still parked on.
+            waiters: Array.from(new Set([
+              ...(Array.isArray(row.payload.waiters)
+                ? row.payload.waiters.filter((id): id is string => typeof id === "string")
+                : []),
+              input.runId,
+            ])),
             ...(approvalNo ? { approvalNo } : {}),
             ...(readPayloadString(row.payload, "summary") ? {} : { summary: buildToolApprovalSummary(request.toolName, request.command) }),
             reuseCount,
@@ -827,6 +893,10 @@ export async function awaitBoardToolApproval(
   }
   // Bounded by the run lifecycle: once the run is no longer running (timeout,
   // cancellation, crash) stop waiting — the gateway side is already settled.
+  // AMB-528: exiting without a board decision must not strand the card in
+  // pending — a dead card keeps inflating the sidebar approval badge. Close it
+  // as cancelled (reason notes timeout vs run-ended), unless another run still
+  // waits on it.
   while (true) {
     await new Promise((resolve) => setTimeout(resolve, APPROVAL_RESOLUTION_POLL_MS));
     const [runRow] = await db
@@ -834,7 +904,10 @@ export async function awaitBoardToolApproval(
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.id, input.runId))
       .limit(1);
-    if (!runRow || runRow.status !== "running") return null;
+    if (!runRow || runRow.status !== "running") {
+      await closeUnresolvedToolApprovalCard(db, input.runId, row, runRow?.status ?? null);
+      return null;
+    }
     const [current] = await db
       .select({ status: approvals.status, payload: approvals.payload })
       .from(approvals)

@@ -28,9 +28,9 @@
 | 审批决定三级 scope 映射 | `resolveApproval` payload.decision（once / this_session / allow_always）+ `readActiveToolApprovalGrant` | `once` 单发放行；`allow_always` 持久；`this_session` 随 deciding run 存活；拒绝是第四种显式 scope | AMB-455 / AMB-462 rev.3 |
 | 卡片编号 + 折叠摘要 | `nextApprovalNumber`（`<taskIdentifier>_<n>`）+ `buildToolApprovalSummary`（路径折叠 `…/<完整文件名>`，非路径文本 ≤40B） | Inbox 行 / Approvals 列表 / timeline 统一展示编号+摘要 | AMB-462 |
 | ACP 权限桥（inline 等待） | `packages/adapter-utils/src/acpx-engine/permission-bridge.ts` + `execute.ts` 的 stalled-tool 看门狗 | 权限请求 inline await 阻塞 turn（side pump 会输给同批 flush 的终态事件）；仅 `approve-reads` 模式启用桥 | AMB-405 / AMB-37 |
+| 死卡收口（等待结束无决定 → 卡转 cancelled） | `runtime-execution.ts` `awaitBoardToolApproval` 等待循环 run-ended 退出 + `closeUnresolvedToolApprovalCard`（经 `approvalRecords.cancel`） | 等待结束（run 终止/引擎请求已死/超时）且无 board 决定时，pending 卡转 `cancelled`，decisionNote 注明 `timeout:` / `run-ended:`；收口前按 payload.waiters（复用/legacy 回退 payload.runId）过滤仍有 running run 的等待者——**仅最后一个退出的等待者收口**，不误杀并行 run；badge 逻辑不变（cancelled 本就不计数） | AMB-528 |
 
 ### 已知未修缺陷（修复时更新本节）
 
 - Hermes 侧审批等待超时（`approvals.timeout`，本机 3600s）到期**自我拒绝**，与真人拒绝同文案（`Edit approval denied by ACP client`）——超时应分流为独立 outcome。
-- 引擎侧等待结束（run 终止/超时）无决定时，看板卡**不会转 cancelled** → 死卡虚增 sidebar badge（badge 数全公司 pending 审批）。
 - run 流水无 typed「等待审批」事件（bridge 的 requesting 行只是 log，折叠成 system message），看板上像 error 而非待批提示。

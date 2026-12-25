@@ -1046,6 +1046,69 @@ describe("awaitBoardToolApproval", () => {
       await expect(stopped).resolves.toBeNull();
     }, 20_000);
 
+    it("cancels the card with a timeout reason when the run times out without a board decision (AMB-528)", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-51", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      expect(await db.select().from(approvals)).toMatchObject([{ status: "pending" }]);
+
+      // Engine request timeout → the run leaves running → the wait returns
+      // null AND the dead card is closed as cancelled, so the sidebar badge
+      // stops counting it (badge counts pending + revision_requested only).
+      await db.update(heartbeatRuns).set({ status: "timed_out" }).where(eq(heartbeatRuns.id, run.id));
+      await expect(pending).resolves.toBeNull();
+      expect(await db.select().from(approvals)).toMatchObject([
+        { status: "cancelled", decisionNote: expect.stringContaining("timeout") },
+      ]);
+    }, 20_000);
+
+    it("cancels the card with a run-ended reason when the run is cancelled while waiting (AMB-528)", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-52", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      await db.update(heartbeatRuns).set({ status: "cancelled" }).where(eq(heartbeatRuns.id, run.id));
+      await expect(pending).resolves.toBeNull();
+      expect(await db.select().from(approvals)).toMatchObject([
+        { status: "cancelled", decisionNote: expect.stringContaining("run-ended") },
+      ]);
+    }, 20_000);
+
+    it("spares a reused card a parallel run still waits on and lets the last waiter close it (AMB-528)", async () => {
+      const { company, agent, run } = await seed();
+      const first = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-61", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+
+      // A second run of the same agent reuses the open card; both waiters are
+      // now registered on it.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const second = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-62", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [reused] = await db.select().from(approvals);
+      expect((reused.payload as Record<string, unknown>).waiters).toEqual([run.id, run2.id]);
+
+      // run2 dies first: its wait returns null, but run1 is still parked on
+      // the card — the card must stay pending (no mistaken close-out).
+      await db.update(heartbeatRuns).set({ status: "timed_out" }).where(eq(heartbeatRuns.id, run2.id));
+      await expect(second).resolves.toBeNull();
+      expect(await db.select().from(approvals)).toMatchObject([{ status: "pending" }]);
+
+      // The last waiter's run ends → the card closes as run-ended.
+      await db.update(heartbeatRuns).set({ status: "cancelled" }).where(eq(heartbeatRuns.id, run.id));
+      await expect(first).resolves.toBeNull();
+      expect(await db.select().from(approvals)).toMatchObject([
+        { status: "cancelled", decisionNote: expect.stringContaining("run-ended") },
+      ]);
+    }, 40_000);
+
     it("maps approved → allow_always when the provider offered the session outcome", async () => {
       const { company, agent, run } = await seed();
       const pending = awaitBoardToolApproval(db, {

@@ -33,11 +33,18 @@ git-tracked 仓库内文件的编辑**不开人工卡**：直接放行，并记 
 
 `session/request_permission` 经 `packages/adapter-utils/src/acpx-engine/permission-bridge.ts` 中继至 board 审批门时，turn **inline 阻塞等待**决定（side pump 会在同一 buffer flush 输给终态事件——gateway-lane 教训）；仅 `approve-reads` 权限模式启用桥（approve-all/deny-all 行为不变）。引擎侧 stalled-tool 看门狗（`execute.ts` `resolveStalledToolTimeoutMs`）语义保留。
 
+## R6 死卡收口（等待结束无决定 → 卡转 cancelled，AMB-528）
+
+`awaitBoardToolApproval` 的等待循环在 run 不再 running（超时/取消/崩溃/引擎请求已死）时退出且无 board 决定：pending 卡经 `approvalRecords.cancel` 转 `cancelled`，`decisionNote` 记 `timeout:` / `run-ended:`，sidebar badge 不再被死卡虚增（badge 口径不变，cancelled 本就不计数）。**复用卡保护**：每次等待把 runId 登记进 `payload.waiters`（legacy 卡回退绑定的 `payload.runId`）；收口前按运行状态过滤等待者，仅最后一个退出的等待者收口——不误杀并行 run 正在等待的卡。
+
+- 位置: `server/src/services/heartbeat/runtime-execution.ts` — `closeUnresolvedToolApprovalCard` + 等待循环 run-ended 退出 + 开卡/复用 payload `waiters` 登记
+- 验收: `runtime-execution.test.ts`「cancels the card with a timeout reason when the run times out…」「cancels the card with a run-ended reason…」「spares a reused card a parallel run still waits on and lets the last waiter close it」
+
 ## 升级/合并 watchlist（下次 sync 必查）
 
 上游若改动以下任一处，对照本文与 `doc/FORK-PRESERVE.md` 以 fork 语义为准，并重跑对应回归：
 
-- `runtime-execution.ts` 审批门（`awaitBoardToolApproval` 的 grant→去重→分类→开卡顺序）与分类器各函数
+- `runtime-execution.ts` 审批门（`awaitBoardToolApproval` 的 grant→去重→分类→开卡顺序、run-ended 收口 `closeUnresolvedToolApprovalCard`）与分类器各函数
 - `packages/adapter-utils/src/acpx-engine/permission-bridge.ts`、`execute.ts` stalled-tool 看门狗
 - `server/src/lib/approval-records.ts`（`resolveApproval` scope 落卡）、`server/src/routes/approvals.ts`（approve/reject/cancel 语义）
 - `server/src/services/sidebar-badges.ts` 审批计数口径
@@ -47,6 +54,5 @@ git-tracked 仓库内文件的编辑**不开人工卡**：直接放行，并记 
 
 ## 已知未修缺陷（修复时更新本节，并同步 FORK-PRESERVE）
 
-- 引擎侧等待结束（run 终止/引擎请求已死）无决定时，pending 卡不转 cancelled → 死卡虚增 badge（AMB-528 修复中）
 - Hermes 侧审批等待超时（`approvals.timeout`）自我拒绝，与真人拒绝同文案（AMB-529 修复中）
 - run 流水无 typed「等待审批」事件（AMB-530 修复中）
