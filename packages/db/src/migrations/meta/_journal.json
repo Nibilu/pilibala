@@ -3662,6 +3662,13 @@
       "when": 1797911317157,
       "tag": "0524_lame_rattler",
       "breakpoints": true
+    },
+    {
+      "idx": 525,
+      "version": "7",
+      "when": 1798171252114,
+      "tag": "0525_previous_fat_cobra",
+      "breakpoints": true
     }
   ]
 }

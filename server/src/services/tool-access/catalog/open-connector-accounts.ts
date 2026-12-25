@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@pilibalaai/db";
-import { toolConnections } from "@pilibalaai/db";
+import { authUsers, toolConnectionAccountBinds, toolConnections } from "@pilibalaai/db";
 import {
   OPEN_CONNECTOR_BROKER_TOKEN_MISSING,
   OPEN_CONNECTOR_SERVICE_PATTERN,
@@ -28,12 +28,6 @@ export type OpenConnectorFetcher = (input: string | URL, init?: RequestInit) => 
 /** Broker appId as stored in `GET /v1/connections[].id` (opaque local identifier). */
 const BROKER_APP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,200}$/;
 
-/** Who bound a broker account through Pilibala, recorded on the gateway connection's config. */
-export interface OpenConnectorBindingRecord {
-  userId: string;
-  boundAt: string;
-}
-
 interface PendingPairing {
   companyId: string;
   connectionId: string;
@@ -42,6 +36,16 @@ interface PendingPairing {
   pollingBase: string;
   verifyCode?: string;
   createdAt: number;
+}
+
+/**
+ * Stable identity of a broker managed connection, shared by bind records and
+ * inventory rows so both sides resolve the same account without guessing.
+ */
+export function brokerAccountKey(row: { id?: unknown; connectionName?: unknown }, service: string): string | null {
+  if (typeof row.id === "string" && row.id) return row.id;
+  if (typeof row.connectionName === "string" && row.connectionName) return row.connectionName;
+  return service || null;
 }
 
 export type OpenConnectorAccountsService = {
@@ -105,6 +109,8 @@ export function createOpenConnectorAccounts(
     return connection;
   }
 
+
+
   async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string> {
     const headers = await resolveCredentialHeaders(connection, actor);
     const authorization = headers["authorization"] ?? headers["Authorization"];
@@ -153,55 +159,38 @@ export function createOpenConnectorAccounts(
     if (!OPEN_CONNECTOR_SERVICE_PATTERN.test(service)) throw notFound("Unknown broker service");
   }
 
-  function bindingsOf(connection: typeof toolConnections.$inferSelect): Record<string, OpenConnectorBindingRecord> {
-    const raw = connection.config?.brokerBindings;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-    const bindings: Record<string, OpenConnectorBindingRecord> = {};
-    for (const [appId, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (value && typeof value === "object" && !Array.isArray(value)
-        && typeof (value as Record<string, unknown>).userId === "string") {
-        bindings[appId] = { userId: (value as Record<string, unknown>).userId as string, boundAt: String((value as Record<string, unknown>).boundAt ?? "") };
-      }
-    }
-    return bindings;
-  }
-
-  /** Persist one binding attribution on the gateway config (idempotent; first binder wins). */
-  async function recordBinding(
+  /**
+   * Record who bound a broker account (G3), resolved at the connect closure. Attribution is
+   * best-effort: the bind itself already succeeded and is audited, so a failed write never
+   * fails the connect — the account just stays without a recorded binder.
+   */
+  async function recordBrokerAccountBind(
     connection: typeof toolConnections.$inferSelect,
-    appId: string,
+    service: string,
+    accountKey: string | null,
     actor: ActorInfo,
   ): Promise<void> {
-    if (!BROKER_APP_ID_PATTERN.test(appId)) return;
+    if (!accountKey) return;
     const userId = connectionActorUserId(actor);
-    if (!userId) return; // Agents bind on behalf of their responsible user only when it resolves; skip otherwise.
-    await db.transaction(async (tx) => {
-      const [row] = await tx.select().from(toolConnections).where(eq(toolConnections.id, connection.id)).for("update");
-      if (!row) return;
-      const bindings = bindingsOf(row);
-      if (bindings[appId]?.userId) return;
-      const config = { ...row.config, brokerBindings: { ...bindings, [appId]: { userId, boundAt: new Date().toISOString() } } };
-      await tx.update(toolConnections).set({ config, transportConfig: config, updatedAt: new Date() }).where(eq(toolConnections.id, row.id));
-    });
-  }
-
-  async function clearBinding(connectionId: string, appId: string): Promise<void> {
-    await db.transaction(async (tx) => {
-      const [row] = await tx.select().from(toolConnections).where(eq(toolConnections.id, connectionId)).for("update");
-      if (!row) return;
-      const bindings = bindingsOf(row);
-      if (!bindings[appId]) return;
-      const { [appId]: _removed, ...rest } = bindings;
-      const config = { ...row.config, brokerBindings: rest };
-      await tx.update(toolConnections).set({ config, transportConfig: config, updatedAt: new Date() }).where(eq(toolConnections.id, row.id));
-    });
-  }
-
-  function connectedAppId(connected: OpenConnectorManagedConnection | null | undefined): string | null {
-    if (!connected) return null;
-    if (typeof connected.id === "string" && BROKER_APP_ID_PATTERN.test(connected.id)) return connected.id;
-    if (typeof connected.connectionName === "string" && BROKER_APP_ID_PATTERN.test(connected.connectionName)) return connected.connectionName;
-    return null;
+    try {
+      const [binder] = userId
+        ? await db.select({ name: authUsers.name }).from(authUsers).where(eq(authUsers.id, userId)).limit(1)
+        : [];
+      await db.insert(toolConnectionAccountBinds).values({
+        companyId: connection.companyId,
+        connectionId: connection.id,
+        service,
+        accountKey,
+        boundByUserId: userId,
+        boundByLabel: binder?.name ?? null,
+        boundAt: new Date(),
+      }).onConflictDoUpdate({
+        target: [toolConnectionAccountBinds.companyId, toolConnectionAccountBinds.connectionId, toolConnectionAccountBinds.service, toolConnectionAccountBinds.accountKey],
+        set: { boundByUserId: userId, boundByLabel: binder?.name ?? null, boundAt: new Date() },
+      });
+    } catch {
+      // Attribution is non-critical; never fail the completed bind.
+    }
   }
 
   async function connectCustomCredential(
@@ -216,8 +205,7 @@ export function createOpenConnectorAccounts(
       `/v1/connections/${service}/connect/custom-credential`,
       { method: "POST", body: { values: input.values, ...(input.comment ? { comment: input.comment } : {}) } },
     );
-    const appId = connectedAppId(connected);
-    if (appId) await recordBinding(connection, appId, actor);
+    await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
     await audit({ companyId: connection.companyId, connectionId: connection.id, action: "tool_connection.broker_custom_credential_connect", outcome: "success", actor, details: { service } });
     return connected;
   }
@@ -254,12 +242,19 @@ export function createOpenConnectorAccounts(
     async openConnectorConnections(connectionId, actor) {
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
       const list = await brokerRequest<OpenConnectorManagedConnection[]>(connection, actor, "/v1/connections");
-      const bindings = bindingsOf(connection);
-      return Array.isArray(list) ? list.map(row => {
-        const binding = typeof row.id === "string" ? bindings[row.id]
-          : typeof row.connectionName === "string" ? bindings[row.connectionName] : undefined;
-        return { ...row, boundByUserId: binding?.userId ?? null };
-      }) : [];
+      if (!Array.isArray(list)) return [];
+      // Enrich each account with the Pilibala-side binder (G3/G9); accounts bound outside
+      // Pilibala or before attribution existed stay null (company connections).
+      const binds = await db
+        .select({ accountKey: toolConnectionAccountBinds.accountKey, boundByUserId: toolConnectionAccountBinds.boundByUserId })
+        .from(toolConnectionAccountBinds)
+        .where(and(eq(toolConnectionAccountBinds.companyId, connection.companyId), eq(toolConnectionAccountBinds.connectionId, connection.id)));
+      const binderByKey = new Map(binds.map((bind) => [bind.accountKey, bind.boundByUserId]));
+      return list.map((row) => {
+        const key = typeof row.id === "string" && row.id ? row.id
+          : typeof row.connectionName === "string" ? row.connectionName : null;
+        return { ...row, boundByUserId: (key && binderByKey.get(key)) || null };
+      });
     },
 
     async startOpenConnectorOAuth(connectionId, service, input, actor) {
@@ -283,30 +278,9 @@ export function createOpenConnectorAccounts(
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
       const request = await brokerRequest<OpenConnectorConnectionRequest>(connection, actor, `/v1/connection-requests/${requestId}`);
       if (!request || typeof request.status !== "string") throw unprocessable("The broker returned no connection request.");
-      // OAuth completion lands here first: attribute the broker account to the authorizing user.
-      if (request.status === "connected" && typeof request.appId === "string" && request.appId) {
-        await recordBinding(connection, request.appId, actor);
-      }
+      // The polling user closes the OAuth bind (G3); the appId is the new managed connection's id.
+      if (request.status === "connected") await recordBrokerAccountBind(connection, request.service, request.appId, actor);
       return request;
-    },
-
-    async disconnectOpenConnector(connectionId, appId, actor, { isAdmin = false } = {}) {
-      if (!BROKER_APP_ID_PATTERN.test(appId)) throw notFound("Unknown broker account");
-      const connection = brokerConnectionRow(await getConnectionRow(connectionId));
-      const binder = bindingsOf(connection)[appId]?.userId;
-      const actorUser = connectionActorUserId(actor);
-      if (binder !== actorUser && !isAdmin) {
-        throw forbidden("Only the member who connected this account or an admin can disconnect it");
-      }
-      const result = await brokerRequest<OpenConnectorManagedConnection>(
-        connection,
-        actor,
-        `/v1/connections/by-id/${encodeURIComponent(appId)}`,
-        { method: "DELETE" },
-      );
-      await clearBinding(connection.id, appId);
-      await audit({ companyId: connection.companyId, connectionId, action: "tool_connection.broker_disconnect", outcome: "success", actor, details: { appId, ...(binder ? { binderUserId: binder } : {}) } });
-      return result;
     },
 
     async connectOpenConnectorApiKey(connectionId, service, input, actor) {
@@ -318,8 +292,7 @@ export function createOpenConnectorAccounts(
         `/v1/connections/${service}/connect/api-key`,
         { method: "POST", body: { apiKey: input.apiKey, ...(input.extra ? { extra: input.extra } : {}), ...(input.comment ? { comment: input.comment } : {}) } },
       );
-      const appId = connectedAppId(connected);
-      if (appId) await recordBinding(connection, appId, actor);
+      await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
       await audit({ companyId: connection.companyId, connectionId, action: "tool_connection.broker_api_key_connect", outcome: "success", actor, details: { service } });
       return connected;
     },
@@ -328,6 +301,38 @@ export function createOpenConnectorAccounts(
       assertService(service);
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
       return connectCustomCredential(connection, service, input, actor);
+    },
+
+    async disconnectOpenConnector(connectionId, appId, actor, { isAdmin = false } = {}) {
+      if (!BROKER_APP_ID_PATTERN.test(appId)) throw notFound("Unknown broker account");
+      const connection = brokerConnectionRow(await getConnectionRow(connectionId));
+      const [bind] = await db
+        .select({ boundByUserId: toolConnectionAccountBinds.boundByUserId })
+        .from(toolConnectionAccountBinds)
+        .where(and(
+          eq(toolConnectionAccountBinds.companyId, connection.companyId),
+          eq(toolConnectionAccountBinds.connectionId, connection.id),
+          eq(toolConnectionAccountBinds.accountKey, appId),
+        ))
+        .limit(1);
+      const binder = bind?.boundByUserId ?? null;
+      const actorUser = connectionActorUserId(actor);
+      if (binder !== actorUser && !isAdmin) {
+        throw forbidden("Only the member who connected this account or an admin can disconnect it");
+      }
+      const result = await brokerRequest<OpenConnectorManagedConnection>(
+        connection,
+        actor,
+        `/v1/connections/by-id/${encodeURIComponent(appId)}`,
+        { method: "DELETE" },
+      );
+      await db.delete(toolConnectionAccountBinds).where(and(
+        eq(toolConnectionAccountBinds.companyId, connection.companyId),
+        eq(toolConnectionAccountBinds.connectionId, connection.id),
+        eq(toolConnectionAccountBinds.accountKey, appId),
+      ));
+      await audit({ companyId: connection.companyId, connectionId, action: "tool_connection.broker_disconnect", outcome: "success", actor, details: { appId, ...(binder ? { binderUserId: binder } : {}) } });
+      return result;
     },
 
     async startWeixinBotPairing(connectionId, actor) {

@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { companies, companyMemberships, connectionGrants, createDb, toolApplications, toolCatalogEntries, toolConnections, toolConnectionAppSnapshots } from "@pilibalaai/db";
+import { companies, companyMemberships, connectionGrants, createDb, toolApplications, toolCatalogEntries, toolConnectionAccountBinds, toolConnections, toolConnectionAppSnapshots } from "@pilibalaai/db";
 import { toolAccessService } from "../services/tool-access.js";
 import { secretService } from "../services/secrets.js";
 import { toolAccessRoutes } from "../routes/tool-access.js";
@@ -109,6 +109,34 @@ if (!support.supported) console.warn(`Managed-account database tests unavailable
       expect(gmail?.accounts[0]).toMatchObject({ alias: "yikuai@gmail.com" });
       expect(result.apps.find(app => app.toolkit === "weixin_bot")?.appSlug).toBe("weixin-bot");
       expect(f.calls).toHaveLength(0);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("attaches the recorded binder to broker accounts and leaves pre-migration bindings unattributed (G3)", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === "/v1/connections") return Response.json({ success: true, data: [
+        { id: "bc-1", service: "gmail", status: "active", connectionName: "acc-gmail-1", accountLabel: "yikuai@gmail.com" },
+        { id: "bc-2", service: "github", status: "active", providerAccountId: "octocat@users.noreply.github.com" },
+      ] });
+      return new Response("unexpected broker call", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const f = await fixture("open-connector");
+    try {
+      // A recorded bind: very bound the Gmail account after this feature shipped.
+      await db.insert(toolConnectionAccountBinds).values({ companyId: f.company.id, connectionId: f.connection.id,
+        service: "gmail", accountKey: "bc-1", boundByUserId: f.actor.actorId, boundByLabel: "very" });
+      // The GitHub row has no bind record: a pre-migration binding must stay unattributed, not error.
+      const result = await sync(f);
+      const gmail = result.apps.find(app => app.toolkit === "gmail");
+      const github = result.apps.find(app => app.toolkit === "github");
+      expect(gmail?.accounts[0]).toMatchObject({ id: "acc-gmail-1", alias: "yikuai@gmail.com", boundByUserId: f.actor.actorId, boundByLabel: "very" });
+      expect(github?.accounts[0]).toMatchObject({ id: "bc-2", alias: "octocat@users.noreply.github.com" });
+      expect(github?.accounts[0]).not.toHaveProperty("boundByLabel");
+      // The stored snapshot carries the attribution so later reads need no rejoin.
+      const [snapshot] = await db.select().from(toolConnectionAppSnapshots)
+        .where(eq(toolConnectionAppSnapshots.connectionId, f.connection.id));
+      expect(snapshot.accounts.find(account => account.id === "acc-gmail-1")).toMatchObject({ boundByLabel: "very" });
     } finally { vi.unstubAllGlobals(); }
   });
   it.each(["fail", "partial"] as const)("retains stale observations after %s and isolates users, gateways and credential changes", async failure => {

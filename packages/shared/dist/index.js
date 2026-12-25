@@ -179,6 +179,7 @@ export * from "./run-failure-cause.js";
 export * from "./run-diagnostics.js";
 export { TASK_IDENTITY_CHANGED_FIELD, issueActivityChangesTaskIdentity, } from "./issue-activity-identity.js";
 export { LINK_PREVIEW_BATCH_LIMIT, recognizeLinkPreview } from "./link-preview.js";
+export * from "./connector-broker.js";
 export * from "./mcp-apps.js";
 export * from "./tool-call-progress.js";
 export * from "./mcp-skills.js";

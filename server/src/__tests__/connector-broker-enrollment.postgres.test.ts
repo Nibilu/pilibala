@@ -296,6 +296,91 @@ describePostgres("connector broker enrollment", () => {
     expect(await row(companyId)).toEqual(before);
   });
 
+  it("manual restore creates the gateway connection from a pasted token without an admin credential (G6)", async () => {
+    const companyId = await seedCompany();
+    const broker = fakeBroker();
+    const { service, toolAccess } = build(companyId, broker);
+    delete env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN;
+    const snapshot = await service.manualRestore(companyId, { token: "oc_pasted" });
+    expect(snapshot.state).toBe("enrolled");
+    expect(toolAccess.connectGalleryApp).toHaveBeenCalledTimes(1);
+    const [, input] = toolAccess.connectGalleryApp.mock.calls[0]!;
+    expect(input.credentialValues).toEqual({ "credentials.authorization": "oc_pasted" });
+    expect(input.configValues).toBeUndefined();
+    expect(toolAccess.finishGalleryAppConnection).toHaveBeenCalledTimes(1);
+    expect(toolAccess.checkConnectionHealth).toHaveBeenCalled();
+    // The broker admin API was never touched: the fallback works while the
+    // automation is stuck waiting for credentials.
+    expect(broker.listTokens).not.toHaveBeenCalled();
+    expect(broker.createToken).not.toHaveBeenCalled();
+    const stored = await row(companyId);
+    expect(stored.status).toBe("enrolled");
+    expect(stored.connectionId).toBe(snapshot.connectionId);
+    expect(stored.brokerMcpUrl).toBe("https://connector.pilibala.in/mcp");
+    const operations = stored.metadata.operations as Array<{ operation: string }>;
+    expect(operations.at(-1)?.operation).toBe("manual_restore");
+    expect(stored.metadata.manualRestore).toBe(true);
+  });
+
+  it("manual restore repairs an existing gateway connection by rewriting its credential (G6)", async () => {
+    const companyId = await seedCompany();
+    const connectionId = await seedVerifiedConnection(companyId);
+    const broker = fakeBroker();
+    const { service, toolAccess } = build(companyId, broker);
+    await db.insert(connectorBrokerEnrollments).values({
+      companyId,
+      status: "error",
+      lastError: "stuck automation",
+      connectionId,
+      brokerMcpUrl: "https://connector.pilibala.in/mcp",
+    });
+    const snapshot = await service.manualRestore(companyId, { token: "oc_pasted" });
+    expect(snapshot.state).toBe("enrolled");
+    expect(toolAccess.reconnectGalleryApp).toHaveBeenCalledTimes(1);
+    const [reconnectConnectionId, , input] = toolAccess.reconnectGalleryApp.mock.calls[0]!;
+    expect(reconnectConnectionId).toBe(connectionId);
+    expect(input.credentialValues).toEqual({ "credentials.authorization": "oc_pasted" });
+    expect(broker.createToken).not.toHaveBeenCalled();
+    const stored = await row(companyId);
+    expect(stored.status).toBe("enrolled");
+    expect(stored.connectionId).toBe(connectionId);
+    expect(stored.lastError).toBeNull();
+  });
+
+  it("manual restore rejects a pasted MCP URL outside the app's allowed hosts", async () => {
+    const companyId = await seedCompany();
+    const broker = fakeBroker();
+    const { service, toolAccess } = build(companyId, broker);
+    await expect(service.manualRestore(companyId, { token: "oc_pasted", mcpUrl: "https://evil.example.test/mcp" }))
+      .rejects.toThrow(/does not match the open-connector app's allowed hosts/);
+    expect(toolAccess.connectGalleryApp).not.toHaveBeenCalled();
+    // Rejected input leaves the enrollment state untouched.
+    expect((await row(companyId)).status).toBe("idle");
+  });
+
+  it("a healthy manual restore keeps the enrollment enrolled across read triggers without an admin credential (G6)", async () => {
+    const companyId = await seedCompany();
+    const connectionId = await seedVerifiedConnection(companyId);
+    const broker = fakeBroker();
+    const { service, toolAccess } = build(companyId, broker);
+    delete env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN;
+    await db.insert(connectorBrokerEnrollments).values({
+      companyId,
+      status: "error",
+      connectionId,
+      brokerMcpUrl: "https://connector.pilibala.in/mcp",
+    });
+    await service.manualRestore(companyId, { token: "oc_pasted" });
+    const before = toolAccess.connectGalleryApp.mock.calls.length;
+    const after = await service.ensureEnrollment(companyId, { trigger: "read" });
+    expect(after.state).toBe("enrolled");
+    expect(toolAccess.connectGalleryApp).toHaveBeenCalledTimes(before);
+    expect(broker.listTokens).not.toHaveBeenCalled();
+    const stored = await row(companyId);
+    expect(stored.status).toBe("enrolled");
+    expect(stored.metadata.manualRestore).toBe(true);
+  });
+
   it("self-heals an authentication failure immediately: rotate, rewrite, recheck", async () => {
     env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
     const companyId = await seedCompany();

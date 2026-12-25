@@ -22,6 +22,10 @@ export interface ComposioAppAccount {
     appName?: string;
     managementUrl?: string | null;
     healthCheckedAt?: string | null;
+    /** Broker bind attribution (G3); absent for other inventories and bindings recorded before this table. */
+    boundByUserId?: string | null;
+    boundByLabel?: string | null;
+    boundAt?: string | null;
 }
 /** Provider observations only; this never grants agent access. */
 export interface ComposioAppSnapshot {
