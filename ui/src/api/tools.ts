@@ -702,6 +702,11 @@ export const toolsApi = {
       `/tool-connections/${connectionId}/open-connector/providers/${encodeURIComponent(service)}/connect/custom-credential`,
       input,
     ),
+  /** Disconnect one broker-managed account (G9). Server enforces binder-or-admin. */
+  disconnectOpenConnectorConnection: (connectionId: string, appId: string) =>
+    api.delete<OpenConnectorManagedConnection>(
+      `/tool-connections/${connectionId}/open-connector/connections/${encodeURIComponent(appId)}`,
+    ),
   startOpenConnectorWeixinPairing: (connectionId: string) =>
     api.post<OpenConnectorPairingState>(`/tool-connections/${connectionId}/open-connector/weixin-bot/pairing/start`, {}),
   openConnectorWeixinPairingStatus: (connectionId: string, pairingId: string, verifyCode?: string) =>

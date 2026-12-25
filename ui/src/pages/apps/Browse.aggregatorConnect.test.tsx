@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_STORE_DEFINITIONS, appearanceForPalette, getConnectableAppDefinition, type ToolConnection } from "@pilibalaai/shared";
+import { APP_STORE_DEFINITIONS, appearanceForPalette, getConnectableAppDefinition, type OpenConnectorManagedConnection, type ToolConnection } from "@pilibalaai/shared";
 import type { ChatEndpoint } from "@/api/chatEndpoints";
 import { agentsApi } from "@/api/agents";
+import { toolsApi } from "@/api/tools";
 import { BreadcrumbProvider } from "@/context/BreadcrumbContext";
 import { ToastProvider } from "@/context/ToastContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,6 +23,8 @@ const fixtures = vi.hoisted(() => ({
   fullGallery: false,
   tailscaleConnections: { canManage: false, data: [] },
   connectorEnabled: () => true,
+  brokerConnections: [] as OpenConnectorManagedConnection[],
+  isInstanceAdmin: false,
 }));
 
 vi.mock("./chat/chat-plugin", { spy: true });
@@ -80,6 +83,14 @@ vi.mock("@/api/tools", () => ({
       discovery: { availability: "unavailable" },
       sync: { status: "idle" },
     })),
+    openConnectorProviderSetup: vi.fn(async () => ({
+      service: "github",
+      auth: [{ type: "oauth2", clientFields: [], scopes: [], supportsScopeSelection: false }],
+    })),
+    openConnectorConnections: vi.fn(async () => fixtures.brokerConnections),
+    disconnectOpenConnectorConnection: vi.fn(async (connectionId: string, appId: string) => ({
+      id: appId, service: "slack", status: "disconnected", boundByUserId: null,
+    })),
   },
 }));
 
@@ -92,7 +103,18 @@ vi.mock("@/api/agents", () => ({
 }));
 
 vi.mock("@/api/access", () => ({
-  accessApi: { listUserDirectory: vi.fn(async () => ({ users: [] })) },
+  accessApi: {
+    listUserDirectory: vi.fn(async () => ({ users: [] })),
+    getCurrentBoardAccess: vi.fn(async () => ({
+      user: null,
+      userId: "user-1",
+      isInstanceAdmin: fixtures.isInstanceAdmin,
+      companyIds: ["company-1"],
+      memberships: [{ companyId: "company-1", membershipRole: "member", status: "active" }],
+      source: "test",
+      keyId: null,
+    })),
+  },
 }));
 
 vi.mock("@/api/mcpSkills", () => ({
@@ -129,6 +151,23 @@ function activeComposioConnection(): ToolConnection {
   } as unknown as ToolConnection;
 }
 
+function activeOpenConnectorGateway(): ToolConnection {
+  return {
+    id: "conn-broker-1",
+    companyId: "company-1",
+    applicationId: "app-broker-1",
+    name: "OpenConnector Broker",
+    transport: "mcp_remote",
+    authKind: "api_key",
+    status: "active",
+    enabled: true,
+    healthStatus: "ok",
+    connectionPurpose: "tool",
+    credentialPolicy: "organization",
+    config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp" },
+  } as unknown as ToolConnection;
+}
+
 let host: HTMLDivElement;
 let root: Root;
 
@@ -137,6 +176,8 @@ beforeEach(() => {
   fixtures.chatEndpoints = [];
   fixtures.chatEnabled = false;
   fixtures.fullGallery = false;
+  fixtures.brokerConnections = [];
+  fixtures.isInstanceAdmin = false;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -388,5 +429,93 @@ describe("Browse aggregator connect dialog navigation", () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe(
       "/PAP/apps/plugin/aggregator%3Aslack",
     );
+  });
+});
+
+describe("Browse open-connector binding page account selector (G9)", () => {
+  beforeEach(() => {
+    fixtures.connections = [activeOpenConnectorGateway()];
+    fixtures.brokerConnections = [
+      { id: "app-1", service: "github", displayName: "Acme workspace", status: "active", boundByUserId: "user-1" },
+      { id: "app-2", service: "github", displayName: "Other workspace", status: "reauth_required", boundByUserId: "user-2" },
+      { id: "app-3", service: "github", displayName: "Company workspace", status: "active", boundByUserId: null },
+      { id: "app-x", service: "qq_mail", displayName: "Mailbox", status: "active", boundByUserId: "user-1" },
+    ];
+  });
+
+  async function openBindingDialog() {
+    await renderBrowseAt("/PAP/apps?source=open-connector&targetToolkit=github");
+    await vi.waitFor(() => {
+      expect(document.querySelector("#open-connector-service-account")).not.toBeNull();
+    });
+    return document.querySelector("#open-connector-service-account") as HTMLSelectElement;
+  }
+
+  async function chooseAccount(select: HTMLSelectElement, id: string) {
+    await act(async () => {
+      select.value = id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("lists only the selected service's broker accounts with status and binder labels", async () => {
+    const select = await openBindingDialog();
+    const options = [...select.querySelectorAll("option")].map((option) => option.textContent);
+    expect(options).toEqual([
+      "Acme workspace · Connected · you",
+      "Other workspace · Needs sign-in",
+      "Company workspace · Connected",
+      "Connect a new account…",
+    ]);
+    expect(document.querySelector("[role='dialog']")!.textContent).toContain("bound by you");
+    expect(document.querySelector("[role='dialog']")!.textContent).not.toContain("Mailbox");
+  });
+
+  it("offers Disconnect for the binder's own account only, and connects new accounts", async () => {
+    const select = await openBindingDialog();
+    expect(findButton("Disconnect")).toBeDefined();
+
+    await chooseAccount(select, "app-2");
+    await vi.waitFor(() => {
+      expect(document.querySelector("[role='dialog']")!.textContent).toContain("bound by another member");
+    });
+    expect(findButton("Disconnect")).toBeUndefined();
+
+    await chooseAccount(select, "app-3");
+    await vi.waitFor(() => {
+      expect(document.querySelector("[role='dialog']")!.textContent).toContain("bound outside Pilibala");
+    });
+    expect(findButton("Disconnect")).toBeUndefined();
+
+    await chooseAccount(select, "__new__");
+    await vi.waitFor(() => {
+      expect(findButton("Continue to GitHub sign-in")).toBeDefined();
+    });
+  });
+
+  it("lets an admin disconnect another member's account through the broker endpoint", async () => {
+    fixtures.isInstanceAdmin = true;
+    const select = await openBindingDialog();
+    await chooseAccount(select, "app-2");
+    await vi.waitFor(() => {
+      expect(findButton("Disconnect")).toBeDefined();
+    });
+    await act(async () => {
+      findButton("Disconnect")!.click();
+    });
+    await vi.waitFor(() => {
+      expect(toolsApi.disconnectOpenConnectorConnection).toHaveBeenCalledWith("conn-broker-1", "app-2");
+    });
+  });
+
+  it("disconnects the binder's own account through the broker endpoint", async () => {
+    const select = await openBindingDialog();
+    await act(async () => {
+      findButton("Disconnect")!.click();
+    });
+    await vi.waitFor(() => {
+      expect(toolsApi.disconnectOpenConnectorConnection).toHaveBeenCalledWith("conn-broker-1", "app-1");
+    });
+    expect(toolsApi.openConnectorConnections).toHaveBeenCalledWith("conn-broker-1");
   });
 });

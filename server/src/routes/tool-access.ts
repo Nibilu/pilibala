@@ -2404,6 +2404,15 @@ export function toolAccessRoutes(
     res.json(await svc.openConnectorConnections(connection.id, { ...connectionRequestActor(req) }));
   });
 
+  /** Per-account disconnect (G9): the member who bound the account through Pilibala, or an admin. */
+  router.delete("/tool-connections/:connectionId/open-connector/connections/:appId", managementGuard("connections:configure", "DELETE /tool-connections/:connectionId/open-connector/connections/:appId", { personal: true }), async (req, res) => {
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    const membership = req.actor.memberships?.find(item => item.companyId === connection.companyId && item.status === "active");
+    const isAdmin = req.actor.isInstanceAdmin === true || membership?.membershipRole === "owner" || membership?.membershipRole === "admin";
+    res.json(await svc.disconnectOpenConnector(connection.id, String(req.params.appId), { ...connectionRequestActor(req) }, { isAdmin }));
+  });
+
   router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect", { personal: true }), validate(openConnectorOAuthStartSchema), async (req, res) => {
     const connection = await openConnectorGateway(req, res);
     if (!connection) return;

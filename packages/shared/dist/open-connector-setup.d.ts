@@ -87,6 +87,10 @@ export interface OpenConnectorManagedConnection {
     connectionName?: string;
     status?: string;
     createdAt?: string;
+    /** Pilibala user who bound this account through Pilibala, recorded at connect time.
+     *  Absent/null for accounts bound outside Pilibala or before attribution existed
+     *  (treated as company connections: only admins may disconnect them). */
+    boundByUserId?: string | null;
     [key: string]: unknown;
 }
 /** Company-level resolver for the auto-enrolled broker gateway (S5a) or its manual predecessor. */
