@@ -1,5 +1,5 @@
 import { z } from "zod";
-export const AGGREGATOR_NAMES = { composio: "Composio", arcade: "Arcade", executor: "Executor", "open-connector": "Pilibala" };
+export const AGGREGATOR_NAMES = { composio: "Composio", arcade: "Arcade", executor: "Executor", "open-connector": "Naive" };
 export function isAppAggregator(value) {
     return typeof value === "string" && Object.hasOwn(AGGREGATOR_NAMES, value);
 }

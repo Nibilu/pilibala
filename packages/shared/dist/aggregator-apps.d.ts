@@ -5,7 +5,7 @@ export declare const AGGREGATOR_NAMES: {
     readonly composio: "Composio";
     readonly arcade: "Arcade";
     readonly executor: "Executor";
-    readonly "open-connector": "Pilibala";
+    readonly "open-connector": "Naive";
 };
 export declare function isAppAggregator(value: unknown): value is AppCatalogAggregator;
 /** Cached upstream observations. These neither grant access nor create tool connections. */

@@ -11,6 +11,7 @@ import { useCloudInstance } from "../hooks/useCloudInstance";
 import { useFastResponsesEnabled } from "../hooks/useFastResponsesEnabled";
 import { useHiddenSettings } from "../hooks/useHiddenSettings";
 import { PromptInjectionPreventionSettingsSection } from "../components/prompt-injection-prevention/PromptInjectionPreventionSettings";
+import { OpenConnectorBrokerCard } from "../components/connector-broker/OpenConnectorBrokerCard";
 
 export function CompanyConnections() {
   const { selectedCompany, selectedCompanyId } = useCompany();
@@ -75,6 +76,7 @@ export function CompanyConnections() {
         <h1 className="text-lg font-semibold">Connections</h1>
       </div>
       <DecisionModelSettingsSection key={selectedCompanyId} companyId={selectedCompanyId} />
+      <OpenConnectorBrokerCard key={`broker-${selectedCompanyId}`} companyId={selectedCompanyId} />
       <div className="max-w-2xl border-t border-border pt-8">
         <PromptInjectionPreventionSettingsSection key={`injection-${selectedCompanyId}`} companyId={selectedCompanyId} />
       </div>

@@ -30,6 +30,8 @@ import {
   getAppDefinitionForUrl,
   getConnectableAppDefinition,
   type ConnectToolApp,
+  type ConnectorBrokerEnrollmentSnapshot as SharedConnectorBrokerEnrollmentSnapshot,
+  type ConnectorBrokerEnrollmentState as SharedConnectorBrokerEnrollmentState,
   type FinishToolApp,
   type ToolConnectionHealthCheckResult,
 } from "@pilibalaai/shared";
@@ -67,22 +69,10 @@ const HEALTH_ESCALATION_THRESHOLD = 3;
 /** System actor for enrollment-driven connection setup. */
 const ENROLLMENT_ACTOR: ActorInfo = { actorType: "system", actorId: "connector-broker-enrollment" };
 
-export type ConnectorBrokerEnrollmentState = "idle" | "enrolled" | "waiting_credentials" | "error";
-
-export type EnrollmentSnapshot = {
-  companyId: string;
-  state: ConnectorBrokerEnrollmentState;
-  paused: boolean;
-  brokerTokenId: string | null;
-  brokerScope: string | null;
-  connectionId: string | null;
-  lastError: string | null;
-  lastErrorCode: string | null;
-  nextAttemptAt: string | null;
-  consecutiveHealthFailures: number;
-  lastEnrolledAt: string | null;
-  lastRotationAt: string | null;
-};
+// AMB-519 G6 — the wire contract lives in @pilibalaai/shared so the Settings
+// management page consumes the exact shape the service builds.
+export type ConnectorBrokerEnrollmentState = SharedConnectorBrokerEnrollmentState;
+export type EnrollmentSnapshot = SharedConnectorBrokerEnrollmentSnapshot;
 
 export type ConnectorBrokerToolAccess = {
   connectGalleryApp(companyId: string, input: ConnectToolApp, actor?: ActorInfo): Promise<{ connectionId: string; catalog: { id: string; status: string }[] }>;
@@ -127,6 +117,9 @@ function errorCode(error: unknown): string {
 function isTransientError(error: unknown): boolean {
   return error instanceof ConnectorBrokerClientError && error.transient;
 }
+
+/** Invalid manual-restore input (G6 paste fallback); the route maps it to 400. */
+export class ConnectorBrokerManualRestoreError extends Error {}
 
 /** The broker connection this service manages is recognized by its source app. */
 export function isConnectorBrokerConnection(config: Record<string, unknown> | null | undefined): boolean {
@@ -303,7 +296,9 @@ export function createConnectorBrokerEnrollment(
       lastAttemptAt: now(),
       lastEnrolledAt: now(),
       ...extra,
-      metadata: { ...current.metadata },
+      // Merge so a metadata patch (e.g. the manual-restore flag) cannot wipe
+      // entries recorded between the row load and this save.
+      metadata: extra.metadata ? { ...current.metadata, ...extra.metadata } : { ...current.metadata },
     });
   }
 
@@ -338,6 +333,24 @@ export function createConnectorBrokerEnrollment(
    */
   async function storedCredentialVerified(row: EnrollmentRow): Promise<boolean> {
     if (!row.connectionId || !row.brokerTokenId) return false;
+    return connectionHealthy(row);
+  }
+
+  /** A manual restore (G6 paste fallback) that still passes its health check
+   * keeps the enrollment enrolled even without a known broker token record:
+   * the pasted runtime token is verified by the connection health check, and
+   * automation takes ownership again as soon as it can mint (AMB-519 G6). */
+  function manuallyRestored(row: EnrollmentRow): boolean {
+    return row.metadata?.manualRestore === true;
+  }
+
+  function setManualRestore(metadata: Record<string, unknown>, manual: boolean): Record<string, unknown> {
+    if (metadata.manualRestore === manual) return metadata;
+    return { ...metadata, manualRestore: manual || undefined } as Record<string, unknown>;
+  }
+
+  async function connectionHealthy(row: EnrollmentRow): Promise<boolean> {
+    if (!row.connectionId) return false;
     const [connection] = await db
       .select({
         id: toolConnections.id,
@@ -357,8 +370,8 @@ export function createConnectorBrokerEnrollment(
   }
 
   /** Create the managed connection and enable the full five-tool catalog. */
-  async function connectBrokerConnection(companyId: string, token: string): Promise<string> {
-    const mcpUrl = resolveBrokerMcpUrl();
+  async function connectBrokerConnection(companyId: string, token: string, mcpUrlOverride?: string): Promise<string> {
+    const mcpUrl = mcpUrlOverride ?? resolveBrokerMcpUrl();
     const defaultMcpUrl = brokerAppDefinition().methods.find((method) => method.key === BROKER_METHOD_KEY)?.defaults?.serverUrl;
     const connectInput: ConnectToolApp = {
       galleryKey: BROKER_APP_SLUG,
@@ -418,7 +431,7 @@ export function createConnectorBrokerEnrollment(
     ) {
       return snapshot(row);
     }
-    if (row.status === "enrolled" && (await storedCredentialVerified(row))) {
+    if (row.status === "enrolled" && (await storedCredentialVerified(row) || manuallyRestored(row) && await connectionHealthy(row))) {
       return snapshot(row);
     }
 
@@ -476,30 +489,23 @@ export function createConnectorBrokerEnrollment(
         tokenValue = created.token;
       }
 
+      // Minting a broker-known token hands credential ownership back to the
+      // automation, ending any manual-restore mode (AMB-519 G6).
+      const ownership = {
+        brokerTokenId: token.id,
+        brokerTokenName: token.name,
+        brokerScope: token.scope ?? scope,
+        brokerMcpUrl: mcpUrl,
+        metadata: setManualRestore(row.metadata, false),
+      };
       if (!row.connectionId) {
         const connectionId = await connectBrokerConnection(companyId, tokenValue);
-        row = await saveRow(companyId, {
-          connectionId,
-          brokerTokenId: token.id,
-          brokerTokenName: token.name,
-          brokerScope: token.scope ?? scope,
-          brokerMcpUrl: mcpUrl,
-        });
+        row = await saveRow(companyId, { connectionId, ...ownership });
       } else if (tokenValue) {
         await reconnectBrokerConnection(companyId, row.connectionId, tokenValue);
-        row = await saveRow(companyId, {
-          brokerTokenId: token.id,
-          brokerTokenName: token.name,
-          brokerScope: token.scope ?? scope,
-          brokerMcpUrl: mcpUrl,
-        });
+        row = await saveRow(companyId, ownership);
       } else {
-        row = await saveRow(companyId, {
-          brokerTokenId: token.id,
-          brokerTokenName: token.name,
-          brokerScope: token.scope ?? scope,
-          brokerMcpUrl: mcpUrl,
-        });
+        row = await saveRow(companyId, ownership);
       }
 
       await recordOperation(companyId, {
@@ -535,6 +541,68 @@ export function createConnectorBrokerEnrollment(
       });
     }
     return flight;
+  }
+
+  /**
+   * G6 paste fallback (AMB-519): build or repair the managed gateway connection
+   * from a runtime token the operator pasted from the broker console. This is
+   * the admin recovery entry for a stuck S5a automation — it deliberately does
+   * NOT need the broker admin credential and never mints or revokes tokens.
+   * The enrollment records the manual restore; automation takes ownership again
+   * once it can mint (the manual flag clears whenever a token is minted).
+   *
+   * A pasted mcpUrl only applies when creating the connection from scratch;
+   * an existing connection keeps its endpoint (delete the gateway connection
+   * to move the gateway to a different broker URL).
+   */
+  async function manualRestore(
+    companyId: string,
+    input: { token: string; mcpUrl?: string; operator?: OperatorRef },
+  ): Promise<EnrollmentSnapshot> {
+    return singleFlight(flights, companyId, async () => {
+      const row = await loadRow(companyId);
+      const token = input.token.trim();
+      if (!token) throw new ConnectorBrokerManualRestoreError("A runtime token is required for the manual restore");
+      const definition = brokerAppDefinition();
+      let mcpUrl: string | undefined;
+      if (input.mcpUrl?.trim()) {
+        mcpUrl = input.mcpUrl.trim();
+        if (!getAppDefinitionForUrl(mcpUrl, [definition])) {
+          throw new ConnectorBrokerManualRestoreError("The pasted MCP URL does not match the open-connector app's allowed hosts");
+        }
+      }
+      try {
+        let connectionId = row.connectionId;
+        if (connectionId) {
+          await reconnectBrokerConnection(companyId, connectionId, token);
+        } else {
+          connectionId = await connectBrokerConnection(companyId, token, mcpUrl);
+        }
+        await toolAccess.checkConnectionHealth(connectionId, ENROLLMENT_ACTOR);
+        await recordOperation(companyId, {
+          operation: "manual_restore",
+          byUserId: input.operator?.userId ?? null,
+          byAgentId: input.operator?.agentId ?? null,
+          connectionId,
+          ...(mcpUrl ? { mcpUrl } : {}),
+        });
+        // A freshly created connection records the endpoint it was created
+        // against; an existing connection keeps its recorded endpoint.
+        const endpointMcpUrl = row.connectionId ? row.brokerMcpUrl : mcpUrl ?? resolveBrokerMcpUrl();
+        const enrolled = await markEnrolled(companyId, {
+          connectionId,
+          // The pasted token's broker record id is unknown without the admin
+          // credential; leave the rotation fields untouched so the next
+          // automation pass reconciles by scope instead of revoking blindly.
+          brokerMcpUrl: endpointMcpUrl,
+          metadata: setManualRestore(row.metadata, true),
+        });
+        return snapshot(enrolled);
+      } catch (error) {
+        const failed = await markFailure(row, error, errorCode(error));
+        return snapshot(failed);
+      }
+    });
   }
 
   /**
@@ -586,6 +654,9 @@ export function createConnectorBrokerEnrollment(
           brokerScope: created.record.scope ?? scope,
           brokerMcpUrl: mcpUrl,
           lastRotationAt: now(),
+          // Rotation mints a broker-known token: automation owns the credential
+          // again, so the manual-restore mode ends here (AMB-519 G6).
+          metadata: setManualRestore(row.metadata, false),
         });
         return snapshot(enrolled);
       } catch (error) {
@@ -695,6 +766,7 @@ export function createConnectorBrokerEnrollment(
   return {
     ensureEnrollment,
     rotate,
+    manualRestore,
     pause: (companyId: string, operator?: OperatorRef, reason?: string) => setPaused(companyId, true, operator, reason),
     resume: (companyId: string, operator?: OperatorRef) => setPaused(companyId, false, operator),
     retry: (companyId: string, operator?: OperatorRef) =>
