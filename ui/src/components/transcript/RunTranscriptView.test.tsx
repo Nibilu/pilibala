@@ -109,6 +109,66 @@ describe("RunTranscriptView", () => {
     });
   });
 
+  // AMB-530: the typed approval-wait event replaces the bare requesting log
+  // row — the parser maps `acpx.approval_wait` to an approval_wait entry and
+  // the view renders it as a decision event block, never raw stdout.
+  it("renders an acpx approval wait as a pending decision event", () => {
+    const ts = "2026-03-12T00:00:00.000Z";
+    const chunks: RunLogChunk[] = [
+      { ts, stream: "stdout", chunk: `${JSON.stringify({
+        type: "acpx.approval_wait",
+        phase: "waiting",
+        toolName: "Edit file src/a.ts",
+        approvalId: "appr-1",
+        approvalNo: "APPR-7",
+        summary: "Approve edit to src/a.ts",
+      })}\n` },
+    ];
+
+    const entries = buildTranscript(chunks, parseAcpxStdoutLine);
+    expect(entries).toEqual([
+      expect.objectContaining({ kind: "approval_wait", phase: "waiting", approvalId: "appr-1", approvalNo: "APPR-7" }),
+    ]);
+
+    const blocks = normalizeTranscript(entries, false);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "event",
+      label: "approval wait",
+      tone: "info",
+      text: "APPR-7 · Approve edit to src/a.ts",
+    });
+  });
+
+  it("renders an acpx approval resolution with its outcome", () => {
+    const ts = "2026-03-12T00:00:00.000Z";
+    const chunks: RunLogChunk[] = [
+      { ts, stream: "stdout", chunk: `${JSON.stringify({
+        type: "acpx.approval_wait",
+        phase: "resolved",
+        toolName: "Edit file src/a.ts",
+        approvalId: "appr-1",
+        approvalNo: "APPR-7",
+        summary: "Approve edit to src/a.ts",
+        outcome: "denied",
+      })}\n` },
+    ];
+
+    const entries = buildTranscript(chunks, parseAcpxStdoutLine);
+    expect(entries).toEqual([
+      expect.objectContaining({ kind: "approval_wait", phase: "resolved", outcome: "denied" }),
+    ]);
+
+    const blocks = normalizeTranscript(entries, false);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "event",
+      label: "approval decided",
+      tone: "warn",
+      detail: "denied",
+    });
+  });
+
   it("keeps running command stdout inside the command fold instead of a standalone stdout block", () => {
     const entries: TranscriptEntry[] = [
       {

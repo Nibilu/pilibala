@@ -420,6 +420,10 @@
       ]
     },
     {
+      "file": "ui/src/pages/apps/OpenConnectorServiceConnect.tsx",
+      "features": []
+    },
+    {
       "file": "ui/src/pages/apps/PilibalaCloudOAuthHandoff.tsx",
       "features": []
     },

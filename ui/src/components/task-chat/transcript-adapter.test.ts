@@ -3283,6 +3283,77 @@ describe("turn changes assembled from edit rows", () => {
   });
 });
 
+describe("transcriptToTaskChatItems approval waits (AMB-530)", () => {
+  const waiting: TranscriptEntry = {
+    kind: "approval_wait",
+    ts: TS,
+    phase: "waiting",
+    toolName: "Edit file src/a.ts",
+    approvalId: "appr-1",
+    approvalNo: "APPR-7",
+    summary: "Approve edit to src/a.ts",
+  };
+  const resolved: TranscriptEntry = {
+    ...waiting,
+    ts: "2026-07-31T12:00:05.000Z",
+    phase: "resolved",
+    outcome: "approved",
+  };
+
+  it("collapses the waiting/resolved pair into one card-linked row", () => {
+    const items = transcriptToTaskChatItems([waiting, resolved], { runId: "run-wait", running: false });
+    const waits = items.filter((item) => item.kind === "protocol" && item.surface === "approval_wait");
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toMatchObject({
+      id: "run-wait:approval-wait:appr-1",
+      kind: "protocol",
+      surface: "approval_wait",
+      phase: "resolved",
+      outcome: "approved",
+      approvalId: "appr-1",
+      approvalNo: "APPR-7",
+      summary: "Approve edit to src/a.ts",
+    });
+  });
+
+  it("renders a resolved event with no surviving waiting row standalone", () => {
+    const items = transcriptToTaskChatItems(
+      [{ ...resolved, outcome: "denied" as const }],
+      { runId: "run-wait", running: false },
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "protocol",
+      surface: "approval_wait",
+      phase: "resolved",
+      outcome: "denied",
+    });
+  });
+
+  it("settles a dangling waiting row as cancelled once the run ends", () => {
+    const items = transcriptToTaskChatItems([waiting], { runId: "run-wait", running: false });
+    expect(items.filter((item) => item.kind === "protocol" && item.surface === "approval_wait")).toEqual([
+      expect.objectContaining({
+        phase: "resolved",
+        outcome: "cancelled",
+        approvalId: "appr-1",
+      }),
+    ]);
+  });
+
+  it("keeps a waiting row live while the run is parked", () => {
+    const items = transcriptToTaskChatItems([waiting], { runId: "run-wait", running: true });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ phase: "waiting", approvalId: "appr-1" });
+  });
+
+  it("surfaces the wait as its own turn-timeline row", () => {
+    const items = transcriptToTaskChatItems([waiting], { runId: "run-wait", running: true });
+    const rows = buildTurnTimelineRows(items, true);
+    expect(rows.some((row) => row.kind === "protocol" && row.surface === "approval_wait")).toBe(true);
+  });
+});
+
 describe("edit diff review fixes", () => {
   it("leaves failed edits out of the turn card and keeps producer counts for shortened patches", () => {
     const items = transcriptToTaskChatItems(

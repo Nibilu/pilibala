@@ -279,6 +279,7 @@ export function protocolActivityPresentation(item: TaskChatProtocolItem): TaskCh
     case "workspace_file": return workspaceFilePresentation(item);
     case "resource": return resourcePresentation(item);
     case "runtime_request":
+    case "approval_wait":
     case "run_result":
     case "run_terminal":
       return null;

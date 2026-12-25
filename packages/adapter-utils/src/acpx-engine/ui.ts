@@ -142,6 +142,30 @@ export function parseAcpxStdoutLine(line: string, ts: string): TranscriptEntry[]
       status: "informational", title: asString(parsed.title), summary: asString(parsed.summary), payload: {} }];
   }
 
+  // AMB-530: the typed run-flow representation of a board approval wait. The
+  // bare "requesting board approval" log row folds into "N system messages"
+  // and reads like an error; this structured event renders as a
+  // pending/decided row linked to the approval card. Emitting nothing when the
+  // fields are absent keeps a corrupted line from blocking the transcript.
+  if (type === "acpx.approval_wait") {
+    const phase = asString(parsed.phase) === "resolved" ? "resolved" : "waiting";
+    const toolName = asString(parsed.toolName).trim();
+    if (!toolName) return [];
+    const entry: TranscriptEntry = {
+      kind: "approval_wait",
+      ts,
+      phase,
+      toolName,
+    };
+    if (asString(parsed.summary).trim()) entry.summary = asString(parsed.summary).trim();
+    if (asString(parsed.approvalId).trim()) entry.approvalId = asString(parsed.approvalId).trim();
+    if (asString(parsed.approvalNo).trim()) entry.approvalNo = asString(parsed.approvalNo).trim();
+    if (phase === "resolved" && ["approved", "denied", "cancelled"].includes(asString(parsed.outcome))) {
+      entry.outcome = asString(parsed.outcome) as "approved" | "denied" | "cancelled";
+    }
+    return [entry];
+  }
+
   if (type === "acpx.status") {
     return [{ kind: "system", ts, text: statusText(parsed) }];
   }

@@ -632,6 +632,20 @@ export function normalizeTranscript(entries: TranscriptEntry[], streaming: boole
       continue;
     }
 
+    // AMB-530: the typed approval-wait row renders as an event block (never a
+    // raw stdout line), so a parked run reads as a decision point.
+    if (entry.kind === "approval_wait") {
+      blocks.push({
+        type: "event",
+        ts: entry.ts,
+        label: entry.phase === "resolved" ? "approval decided" : "approval wait",
+        tone: entry.phase === "resolved" && (entry.outcome === "denied" || entry.outcome === "cancelled") ? "warn" : "info",
+        text: [entry.approvalNo, entry.summary ?? entry.toolName].filter(Boolean).join(" · "),
+        detail: entry.phase === "resolved" ? (entry.outcome ?? "resolved") : (entry.approvalId ? "pending · card linked" : "pending"),
+      });
+      continue;
+    }
+
     if (entry.kind === "tool_call") {
       const toolUseId = entry.toolUseId ?? extractToolUseId(entry.input);
       // Streaming runtimes (e.g. ACPX) re-emit the same tool call as its
@@ -1757,6 +1771,7 @@ function rawEntryContent(entry: TranscriptEntry): string {
   if (entry.kind === "workspace_change") return `${entry.totals.files} files · ${entry.source} · revision ${entry.revision}`;
   if (entry.kind === "workspace_file_reference") return `${entry.displayName}\n${entry.path}`;
   if (entry.kind === "runtime_request") return `${entry.requestType} · ${entry.status}\n${entry.prompt}`;
+  if (entry.kind === "approval_wait") return `${entry.phase}${entry.outcome ? ` · ${entry.outcome}` : ""}\n${[entry.approvalNo, entry.summary ?? entry.toolName].filter(Boolean).join(" · ")}`;
   if (entry.kind === "run_result") return `${entry.disposition}\n${entry.summary}`;
   if (entry.kind === "run_terminal") return `${entry.runState} · ${entry.turnState} · ${entry.disposition}${entry.stopReason ? `\n${entry.stopReason}` : ""}`;
   return entry.text;

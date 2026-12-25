@@ -85,6 +85,7 @@ export interface IssueChatTranscriptEntry {
     | "workspace_change"
     | "workspace_file_reference"
     | "runtime_request"
+    | "approval_wait"
     | "run_result"
     | "run_terminal";
   ts: string;
@@ -111,6 +112,11 @@ export interface IssueChatTranscriptEntry {
   title?: string;
   summary?: string;
   payload?: Record<string, unknown>;
+  /** AMB-530 approval_wait fields. */
+  phase?: "waiting" | "resolved";
+  outcome?: "approved" | "denied" | "cancelled";
+  approvalId?: string;
+  approvalNo?: string;
 }
 
 const ISSUE_CHAT_TRANSCRIPT_MAX_VISIBLE_ENTRIES = 30;
@@ -457,6 +463,7 @@ function isIssueChatRenderableTranscriptEntry(entry: IssueChatTranscriptEntry) {
     && entry.kind !== "workspace_change"
     && entry.kind !== "workspace_file_reference"
     && entry.kind !== "runtime_request"
+    && entry.kind !== "approval_wait"
     && entry.kind !== "run_result"
     && entry.kind !== "run_terminal";
 }

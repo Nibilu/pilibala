@@ -96,4 +96,108 @@ describe("bridgeAcpxPermissionRequest", () => {
     });
     expect(decision).toBeUndefined();
   });
+
+  // ── AMB-530: typed approval_wait transcript events ──────────────────────
+  it("emits waiting and resolved events with the parked card identity", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const decision = await bridgeAcpxPermissionRequest({
+      request: makeRequest([{ kind: "allow_once" }, { kind: "reject_once" }]),
+      permissionMode: "approve-reads",
+      emitEvent: async (event) => {
+        events.push(event);
+      },
+      onToolApproval: async (request) => {
+        await request.onApprovalCard?.({
+          approvalId: "appr-1",
+          approvalNo: "APPR-7",
+          summary: "Approve edit to src/a.ts",
+        });
+        return { choice: "allow_once" };
+      },
+    });
+    expect(decision).toEqual({ outcome: "allow_once" });
+    expect(events).toEqual([
+      {
+        type: "acpx.approval_wait",
+        phase: "waiting",
+        toolName: "Edit file src/a.ts",
+        approvalId: "appr-1",
+        approvalNo: "APPR-7",
+        summary: "Approve edit to src/a.ts",
+      },
+      {
+        type: "acpx.approval_wait",
+        phase: "resolved",
+        toolName: "Edit file src/a.ts",
+        approvalId: "appr-1",
+        approvalNo: "APPR-7",
+        summary: "Approve edit to src/a.ts",
+        outcome: "approved",
+      },
+    ]);
+  });
+
+  it("emits a denied resolution for a board reject", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    await bridgeAcpxPermissionRequest({
+      request: makeRequest([{ kind: "allow_once" }, { kind: "reject_once" }]),
+      permissionMode: "approve-reads",
+      emitEvent: async (event) => {
+        events.push(event);
+      },
+      onToolApproval: async (request) => {
+        await request.onApprovalCard?.({ approvalId: "appr-2", approvalNo: null, summary: "Deny this" });
+        return { choice: "reject_once" };
+      },
+    });
+    expect(events).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ phase: "resolved", outcome: "denied", approvalId: "appr-2" });
+  });
+
+  it("settles the wait as cancelled when the run ends before a decision", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const decision = await bridgeAcpxPermissionRequest({
+      request: makeRequest([{ kind: "allow_once" }]),
+      permissionMode: "approve-reads",
+      emitEvent: async (event) => {
+        events.push(event);
+      },
+      onToolApproval: async (request) => {
+        await request.onApprovalCard?.({ approvalId: "appr-3", approvalNo: "APPR-9", summary: null });
+        return null;
+      },
+    });
+    expect(decision).toEqual({ outcome: "cancel" });
+    expect(events).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ phase: "resolved", outcome: "cancelled", approvalId: "appr-3" });
+  });
+
+  it("emits nothing when the host never reports a card", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const decision = await bridgeAcpxPermissionRequest({
+      request: makeRequest([{ kind: "allow_once" }]),
+      permissionMode: "approve-reads",
+      emitEvent: async (event) => {
+        events.push(event);
+      },
+      onToolApproval: async () => ({ choice: "allow_once" }),
+    });
+    expect(decision).toEqual({ outcome: "allow_once" });
+    expect(events).toEqual([]);
+  });
+
+  it("never fails the gate on a failing event sink", async () => {
+    const decision = await bridgeAcpxPermissionRequest({
+      request: makeRequest([{ kind: "allow_once" }]),
+      permissionMode: "approve-reads",
+      emitEvent: async () => {
+        throw new Error("sink down");
+      },
+      onToolApproval: async (request) => {
+        await request.onApprovalCard?.({ approvalId: "appr-4", approvalNo: "APPR-11", summary: "boom" });
+        return { choice: "allow_once" };
+      },
+    });
+    expect(decision).toEqual({ outcome: "allow_once" });
+  });
 });

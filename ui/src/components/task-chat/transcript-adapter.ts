@@ -1179,6 +1179,35 @@ export function transcriptToTaskChatItems(
         resetInline();
         break;
       }
+      case "approval_wait": {
+        // AMB-530: one row per approval card — the bridge emits `waiting`
+        // when the host parks the card and a `resolved` twin on every exit
+        // path, keyed by the card's approvalId so the resolved event lands on
+        // the waiting row instead of adding a second one. A resolved event
+        // with no surviving waiting row (page reload mid-wait, or a bridge
+        // that only ever reported the resolution) still renders standalone.
+        const key = `approval-wait:${entry.approvalId ?? entry.toolName}`;
+        const item: TaskChatProtocolItem = {
+          id: `${runId}:approval-wait:${entry.approvalId ?? entry.toolName}`,
+          kind: "protocol",
+          surface: "approval_wait",
+          phase: entry.phase,
+          toolName: entry.toolName,
+          ...(entry.summary ? { summary: entry.summary } : {}),
+          ...(entry.approvalId ? { approvalId: entry.approvalId } : {}),
+          ...(entry.approvalNo ? { approvalNo: entry.approvalNo } : {}),
+          ...(entry.outcome ? { outcome: entry.outcome } : {}),
+        };
+        const existingIndex = protocolIndexByKey.get(key);
+        if (existingIndex == null) {
+          items.push(item);
+          protocolIndexByKey.set(key, items.length - 1);
+        } else {
+          items[existingIndex] = { ...item, id: items[existingIndex].id };
+        }
+        resetInline();
+        break;
+      }
       case "run_result": {
         items.push({
           id: `${runId}:result:${i}`,
@@ -1291,6 +1320,17 @@ export function transcriptToTaskChatItems(
         item.status === "pending"
       ) {
         item.status = "cancelled";
+      } else if (
+        item.kind === "protocol" &&
+        item.surface === "approval_wait" &&
+        item.phase === "waiting"
+      ) {
+        // AMB-530: a settled run cannot stay "waiting". Normally the bridge's
+        // resolved event (AMB-528 exits settle the card as cancelled) lands
+        // first; a truncated log that lost it reads as the cancelled wait it
+        // factually was — the run is over and no decision was recorded.
+        item.phase = "resolved";
+        item.outcome = "cancelled";
       } else if (item.kind === "protocol" && item.surface === "workspace_change") {
         // A harness-reported change set is final once its run has ended.
         item.complete = true;
@@ -2221,6 +2261,15 @@ export function buildTurnTimelineRows(
       item.kind === "protocol" &&
       item.surface === "workspace_change"
     ) {
+      current = null;
+      rows.push(item);
+    } else if (
+      item.kind === "protocol" &&
+      item.surface === "approval_wait"
+    ) {
+      // AMB-530: the approval wait is a decision point, not background
+      // activity — it reads as its own row so a parked run shows the
+      // pending card (or its outcome) without opening the phase.
       current = null;
       rows.push(item);
     } else if (item.kind === "plan_document") {

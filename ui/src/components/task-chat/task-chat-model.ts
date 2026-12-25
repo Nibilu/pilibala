@@ -550,6 +550,24 @@ export type TaskChatRuntimeRequestDecision =
   | { action: "submit"; values: Record<string, string> }
   | { action: "submit"; response: PilibalaQuestionResponse };
 
+/**
+ * AMB-530: the typed run-flow row for a board tool-approval wait (acpx lane).
+ * The bridge emits a `waiting` entry when the host parks the approval card and
+ * a matching `resolved` entry on every exit path; the row links to the card
+ * via approvalId (the /approvals/:id route).
+ */
+export interface TaskChatApprovalWaitItem {
+  id: string;
+  kind: "protocol";
+  surface: "approval_wait";
+  phase: "waiting" | "resolved";
+  toolName: string;
+  summary?: string;
+  approvalId?: string;
+  approvalNo?: string;
+  outcome?: "approved" | "denied" | "cancelled";
+}
+
 export interface TaskChatRunResultItem {
   id: string;
   kind: "protocol";
@@ -604,6 +622,7 @@ export type TaskChatProtocolItem =
   | TaskChatWorkspaceChangeItem
   | TaskChatWorkspaceFileItem
   | TaskChatRuntimeRequestItem
+  | TaskChatApprovalWaitItem
   | TaskChatRunResultItem
   | TaskChatRunTerminalItem
   | TaskChatMaterializedResourceItem;

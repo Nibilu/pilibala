@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import type { MentionOption } from "@/components/MarkdownEditor";
+import { Link } from "@/lib/router";
 import { WorkspaceFileLink } from "@/components/WorkspaceFileLink";
 import { Button } from "@/components/ui/button";
 import {
@@ -1085,6 +1086,43 @@ function TerminalCard({
   );
 }
 
+/**
+ * AMB-530: the typed run-flow row for a board tool-approval wait (acpx lane).
+ * Waiting rows spin like a parked gate; resolved rows show the outcome. With
+ * a card identity the row links to the approval card (`/approvals/:id`) so
+ * the wait is actionable from the run flow itself.
+ */
+function ApprovalWaitCard({
+  item,
+}: {
+  item: Extract<TaskChatProtocolItem, { surface: "approval_wait" }>;
+}) {
+  const resolved = item.phase === "resolved";
+  const headline = [item.approvalNo, item.summary ?? item.toolName]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <CardShell
+      icon={ShieldCheck}
+      title={resolved ? "Approval decided" : "Waiting for approval"}
+      status={resolved ? (item.outcome ?? "resolved") : "waiting"}
+      summary={headline}
+      testId="task-chat-approval-wait"
+    >
+      {item.approvalId ? (
+        <Link
+          to={`/approvals/${item.approvalId}`}
+          className="mt-1 inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          data-testid="task-chat-approval-wait-link"
+        >
+          Open approval card
+          <ExternalLink aria-hidden className="h-3.5 w-3.5" />
+        </Link>
+      ) : null}
+    </CardShell>
+  );
+}
+
 function ResourceCard({
   item,
 }: {
@@ -1175,6 +1213,8 @@ export function TaskChatProtocolCard({
           mentions={mentions}
         />
       );
+    case "approval_wait":
+      return <ApprovalWaitCard item={item} />;
     case "run_result":
       return <ResultCard item={item} />;
     case "run_terminal":

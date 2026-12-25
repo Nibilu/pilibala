@@ -26,7 +26,10 @@ export function quietTranscriptFromAdapterConfig(config: unknown): boolean {
  *   output body that floods the transcript)
  * tool_call entries stay intact — the call's short target (command, file
  * path) IS the action hint. Approval/permission prompts
- * (`runtime_request`) are always kept — silencing them would block runs.
+ * (`runtime_request`) are always kept — silencing them would block runs —
+ * and so is the typed approval-wait row (`approval_wait`, AMB-530): the
+ * wait/outcome line is tiny and the board must read as a decision point in
+ * both quiet and verbose density.
  */
 function quietTransformTranscriptEntry(entry: TranscriptEntry): TranscriptEntry {
   if (entry.kind === "thinking") {
