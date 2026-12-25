@@ -37,7 +37,7 @@ import { nativeRuntimeContextFixture } from "../native-runtime/runtime-context.t
 import { createHeartbeatRunState } from "./run-state.js";
 import { buildEffectiveRunSessionConfigMetadata } from "./workspaces.js";
 import { revokeHeartbeatRunGatewayTokens } from "./run-preparation.js";
-import { awaitBoardToolApproval, buildToolApprovalSummary, executeHeartbeatRuntime, type HeartbeatRuntimeExecutionInput } from "./runtime-execution.js";
+import { awaitBoardToolApproval, buildToolApprovalSummary, classifyToolApprovalRequest, executeHeartbeatRuntime, type HeartbeatRuntimeExecutionInput } from "./runtime-execution.js";
 
 import { liveNativeFinalizationReserved } from "../native-runtime/live-native-finalization.js";
 import { onNativeWorkspaceFinalizationRelease } from "../native-workspace-finalization-notifications.js";
@@ -1228,6 +1228,52 @@ describe("awaitBoardToolApproval", () => {
         expect(afterManual.find((candidate) => candidate.id !== rows[0].id)?.status).toBe("pending");
         await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.status, "pending"));
         await expect(manual).resolves.toEqual({ choice: "deny" });
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 40_000);
+
+    it("auto-approves reversible edits inside a managed worktree nested under the workspace (AMB-516 anchor)", async () => {
+      const { execSync } = await import("node:child_process");
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-b2-wt-"));
+      try {
+        execSync(
+          "git init -q -b main"
+          + " && git config user.email t@t.local && git config user.name t"
+          + " && mkdir -p src && echo hi > src/a.ts"
+          + " && printf '.pilibala/\\n' > .gitignore"
+          + " && git add src/a.ts .gitignore && git commit -qm init"
+          + " && mkdir -p .pilibala/worktrees"
+          + " && git worktree add -q -b wt .pilibala/worktrees/wt",
+          { cwd: repo, stdio: "ignore" },
+        );
+        const worktreeRoot = join(repo, ".pilibala", "worktrees", "wt");
+        const worktreeEdit = { toolName: `Approve edit: ${join(worktreeRoot, "src", "a.ts")}`, command: null };
+        // The exact AMB-516 shape: workspaceCwd is the parent checkout while the
+        // edit lands inside the gitignored managed worktree — the classifier
+        // must consult the file's own worktree root, not the workspace root.
+        await expect(classifyToolApprovalRequest(worktreeEdit, repo)).resolves.toEqual({
+          kind: "reversible_edit", reason: "reversible_edit",
+        });
+        // A brand-new file in the worktree is untracked at write time — stays with a person.
+        await expect(classifyToolApprovalRequest(
+          { toolName: `Approve edit: ${join(worktreeRoot, "src", "new.ts")}`, command: null }, repo,
+        )).resolves.toEqual({ kind: "manual", reason: "untracked_target" });
+        // A tracked path outside the workspace boundary stays with a person.
+        await expect(classifyToolApprovalRequest(
+          { toolName: `Approve edit: ${join(repo, "..", "elsewhere.ts")}`, command: null }, repo,
+        )).resolves.toEqual({ kind: "manual", reason: "outside_workspace" });
+        // End to end: the worktree edit releases without opening a pending card.
+        const { company, agent, issue, run } = await seed();
+        const resolved = await awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        }, { ...worktreeEdit, requestId: "acpx:edit-approval-wt-1", choices: ["allow_once", "reject_once", "cancel"] });
+        expect(resolved).toEqual({ choice: "allow_once" });
+        const rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].status).toBe("approved");
+        expect(rows[0].payload).toMatchObject({ autoApproved: true, classifierReason: "reversible_edit" });
       } finally {
         await rm(repo, { recursive: true, force: true });
       }

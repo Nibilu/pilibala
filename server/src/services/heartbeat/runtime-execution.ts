@@ -395,6 +395,61 @@ async function isGitTrackedFile(repoRoot: string, relativePath: string): Promise
   }
 }
 
+/**
+ * AMB-516: the git worktree root that actually contains `absolutePath`, or
+ * null when the path is not inside any repository. Resolving the root from the
+ * file's own directory (instead of assuming the registered workspace root)
+ * keeps reversible-edit auto-consent working for edits made inside a managed
+ * worktree nested under the workspace (`<workspace>/.pilibala/worktrees/…`),
+ * which the workspace-root `git ls-files` check cannot see because that
+ * directory is gitignored in the parent checkout.
+ */
+async function gitWorktreeRootFor(absolutePath: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileP(
+      "git",
+      ["-C", path.dirname(absolutePath), "rev-parse", "--show-toplevel"],
+      { timeout: 5_000, windowsHide: true },
+    );
+    const root = stdout.trim();
+    return root ? root : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when `root` stays within the workspace's git scope: the workspace
+ * itself, a repository nested inside it (managed worktree), or an ancestor of
+ * it (the registered workspace is a subdirectory of the repo).
+ */
+function gitRootWithinWorkspaceScope(workspaceCwd: string, root: string): boolean {
+  const rel = path.relative(workspaceCwd, root);
+  if (!rel || (!rel.startsWith("..") && !path.isAbsolute(rel))) return true;
+  const back = path.relative(root, workspaceCwd);
+  return Boolean(back) && !back.startsWith("..") && !path.isAbsolute(back);
+}
+
+async function isGitTrackedInWorkspaceScope(
+  workspaceCwd: string,
+  absolute: string,
+  workspaceRelative: string,
+): Promise<boolean> {
+  const root = await gitWorktreeRootFor(absolute);
+  if (root && gitRootWithinWorkspaceScope(workspaceCwd, root)) {
+    const rootRelative = path.relative(root, absolute);
+    if (
+      rootRelative &&
+      !rootRelative.startsWith("..") &&
+      !path.isAbsolute(rootRelative) &&
+      await isGitTrackedFile(root, rootRelative)
+    ) {
+      return true;
+    }
+  }
+  return isGitTrackedFile(workspaceCwd, workspaceRelative);
+}
+
 /** Pull the most path-like trailing token out of a tool title or command. */
 function extractPathCandidate(value: string): string | null {
   const tokens = value.trim().split(/\s+/);
@@ -418,7 +473,10 @@ async function classifyFileEditTarget(
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
     return { kind: "manual", reason: "outside_workspace" };
   }
-  if (await isGitTrackedFile(workspaceCwd, relative)) {
+  // The file's own git root first (managed worktrees under the workspace), then
+  // the workspace root (plain workspace edits). Both must stay inside the
+  // workspace's git scope; anything else keeps the human in the loop.
+  if (await isGitTrackedInWorkspaceScope(workspaceCwd, absolute, relative)) {
     return { kind: "reversible_edit", reason: "reversible_edit" };
   }
   return { kind: "manual", reason: "untracked_target" };
