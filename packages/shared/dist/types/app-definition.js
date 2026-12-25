@@ -1,5 +1,0 @@
-export const CONNECTION_CREDENTIAL_MINTERS = ["aws_mcp"];
-export const PLUGIN_CONNECTOR_TOOL_TIMEOUT_MIN_MS = 1_000;
-export const PLUGIN_CONNECTOR_TOOL_TIMEOUT_MAX_MS = 60_000;
-export const PLUGIN_CONNECTOR_TOOL_DEFAULT_TIMEOUT_MS = 30_000;
-//# sourceMappingURL=app-definition.js.map
