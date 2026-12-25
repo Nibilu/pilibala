@@ -234,3 +234,18 @@ T0 ──→ T1（主成本）──→ T3 ──→ T6
 ### 升级/合并 watchlist（追加）
 - 若上游改动 `retryableMarkerId`/`compactAdjacentErrors`/失败标记渲染，须同步保持 `hasLiveExecution` 状态门。
 - 若上游在 dispatch policy 中增删前置判断，按本节清单对照补齐 fork 语义。
+
+## 保留机制登记收执（2026-12-25，AMB-516 取证后）
+
+Board tool-approval 流水线此前为 fork 语义**零 repo 文档**面（仅 skill/工单记忆）。本日起有权威锚点，未来上游同步/PR 合并**必须先查**：
+
+- **统一登记表** `doc/FORK-PRESERVE.md`：R1 可回溯编辑自动同意（含 AMB-516 git 根锚定修正）/ R2 跨 run 去重复用 / R3 三级 scope 映射 + grant / R4 卡号与折叠摘要 / R5 ACP 权限桥 inline-await；每条含关键文件/符号 + 冲突保留要点；「已知未修缺陷」节随修复移入正式登记。
+- **模块需求文档** `doc/plans/2026-12-25-board-tool-approval-pipeline-requirements.md`：需求级不变量 + 升级/合并 watchlist（runtime-execution 审批门、permission-bridge、approval-records、sidebar-badges 口径、ui Approval* 组件）。
+
+### 不变量（需求级，未来升级/合并必须保持）
+
+**可回溯编辑（git-tracked 仓库内文件编辑）默认放行、不开人工卡；tracked 判定以编辑文件自身目录解析的 git 根为准，且该根须落在注册 workspace 的 git 作用域内**——不得假设 workspace 根即仓库根（`.pilibala/worktrees/` 受主 checkout gitignore，workspace 根 ls-files 判不到）。新文件/工作区外/不可验证一律回人工。
+
+### 与本计划既有登记的关系
+
+本节沿用 T3.0/T3.1 的「不变量 + watchlist」惯例；AMB-455/462 时代机制此前仅存在于提交信息（如 `79b097e9bc` 的 fork semantics 清单），自本节起以 `doc/FORK-PRESERVE.md` 为单一登记入口，后续 merge 的 fork-semantics 清单应引用登记表逐项核验。

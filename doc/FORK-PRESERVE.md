@@ -4,6 +4,11 @@
 
 约定：每条登记 = 机制名 + 关键文件/符号 + 冲突时的保留要点 + 来源任务。新机制在对应任务落地时登记到此表。
 
+**领域需求文档（需求级不变量 + watchlist，与本表互为索引）**：
+- Board tool-approval 流水线: `doc/plans/2026-12-25-board-tool-approval-pipeline-requirements.md`
+- 工作区续传/状态前置判断: `doc/plans/2026-12-07-upstream-sync-and-workspace-continuation-upgrade-plan.md`（T3.0/T3.1 不变量 + watchlist 节）
+- Fork 内容盘点基线: `doc/plans/2026-12-07-fork-content-doc-sync.md`
+
 ## 既有登记（历史 merge 已按此保留）
 
 | 机制 | 关键位置 | 保留要点 |

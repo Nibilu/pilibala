@@ -16,6 +16,7 @@
 | Workspace lifecycle / ownership / migration | `doc/plans/2026-11-07-workspace-lifecycle.md`、`2026-11-07-ownership-inventory.md`、`2026-11-07-online-workspace-migration-entry.md` |
 | 产品边界（task/comment 内建、非通用 chat app） | `doc/PRODUCT.md` §control-plane identity |
 | 恢复对账 reconciliation-analysis 委派 | `doc/SPEC-implementation.md`、recovery-ladder-requirements |
+| Board tool-approval 流水线（AMB-455 去重复用 / AMB-462 可回溯编辑自动同意与 rev.3 / AMB-516 git 根锚定 / ACP 权限桥） | `doc/plans/2026-12-25-board-tool-approval-pipeline-requirements.md`（需求级不变量 + merge watchlist）+ `doc/FORK-PRESERVE.md`（统一登记表） |
 
 ## 2. 缺口 → 本文档补齐（§3–§6）
 
