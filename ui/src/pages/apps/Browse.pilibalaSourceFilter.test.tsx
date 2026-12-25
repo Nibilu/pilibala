@@ -149,7 +149,6 @@ function findButton(label: string, container: ParentNode = document): HTMLButton
   return [...container.querySelectorAll("button")].find((button) =>
     (button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "") === label);
 }
-void findButton;
 
 /** Poll with act() between checks so react-query resolutions commit to the DOM. */
 async function waitForWithinAct(assertion: () => void) {
@@ -184,6 +183,22 @@ describe("Browse Pilibala source filter", () => {
       expect(slugs).toContain("dingtalk-bot");
       expect(slugs).not.toContain("slack");
     });
+  });
+
+  it("offers the request-new-service entry on the Pilibala filter", async () => {
+    await renderBrowseAt("/PAP/apps?source=pilibala");
+    await waitForWithinAct(() => {
+      expect(findButton("Request new service")).toBeDefined();
+    });
+  });
+
+  it("hides the request-new-service entry under All", async () => {
+    await renderBrowseAt("/PAP/apps");
+    await waitForWithinAct(() => {
+      const slugs = visibleTileSlugs();
+      expect(slugs.length).toBeGreaterThan(2);
+    });
+    expect(findButton("Request new service")).toBeUndefined();
   });
 
   it("keeps the whole catalog visible under All", async () => {

@@ -22,7 +22,13 @@ interface PluginRequestSubmission {
   notificationOptIn: boolean;
 }
 
-export function RequestPluginDialog({ searchedName }: { searchedName: string }) {
+export function RequestPluginDialog({ searchedName, label = "Request plugin/tool", source = "plugins_empty_search" }: {
+  searchedName: string;
+  /** Trigger label; the broker catalog entry asks for a new service instead. */
+  label?: string;
+  /** Analytics origin of the request, e.g. the broker's curated catalog. */
+  source?: string;
+}) {
   const { selectedCompanyId } = useCompany();
   const queryClient = useQueryClient();
   const submission = useMutation({
@@ -30,7 +36,7 @@ export function RequestPluginDialog({ searchedName }: { searchedName: string }) 
       issuesApi.create(companyId, { title, description, status: "backlog", allowDuplicate: true, idempotencyKey }),
     onSuccess: (_, { companyId, hasWebsite, notificationOptIn }) => {
       captureProductAnalyticsEvent("plugin_request_submitted", {
-        source: "plugins_empty_search",
+        source,
         has_website: String(hasWebsite),
         notification_opt_in: String(notificationOptIn),
       });
@@ -49,7 +55,7 @@ export function RequestPluginDialog({ searchedName }: { searchedName: string }) 
       }
       setOpen(next);
     }}>
-      <DialogTrigger asChild><Button size="sm">Request plugin/tool</Button></DialogTrigger>
+      <DialogTrigger asChild><Button size="sm">{label}</Button></DialogTrigger>
       <DialogContent className={ANALYTICS_MASK_CLASS} showCloseButton={!submission.isPending}>
         {submission.isSuccess ? <>
           <DialogHeader>
