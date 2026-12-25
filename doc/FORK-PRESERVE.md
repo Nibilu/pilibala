@@ -29,8 +29,8 @@
 | 卡片编号 + 折叠摘要 | `nextApprovalNumber`（`<taskIdentifier>_<n>`）+ `buildToolApprovalSummary`（路径折叠 `…/<完整文件名>`，非路径文本 ≤40B） | Inbox 行 / Approvals 列表 / timeline 统一展示编号+摘要 | AMB-462 |
 | ACP 权限桥（inline 等待） | `packages/adapter-utils/src/acpx-engine/permission-bridge.ts` + `execute.ts` 的 stalled-tool 看门狗 | 权限请求 inline await 阻塞 turn（side pump 会输给同批 flush 的终态事件）；仅 `approve-reads` 模式启用桥 | AMB-405 / AMB-37 |
 | 死卡收口（等待结束无决定 → 卡转 cancelled） | `runtime-execution.ts` `awaitBoardToolApproval` 等待循环 run-ended 退出 + `closeUnresolvedToolApprovalCard`（经 `approvalRecords.cancel`） | 等待结束（run 终止/引擎请求已死/超时）且无 board 决定时，pending 卡转 `cancelled`，decisionNote 注明 `timeout:` / `run-ended:`；收口前按 payload.waiters（复用/legacy 回退 payload.runId）过滤仍有 running run 的等待者——**仅最后一个退出的等待者收口**，不误杀并行 run；badge 逻辑不变（cancelled 本就不计数） | AMB-528 |
+| Hermes 审批超时分流（timeout ≠ deny） | Hermes 仓库 `acp_adapter/edit_approval.py`：`EditApprovalTimeout` + `make_acp_edit_approval_requester`（`timed_out` → raise）+ `maybe_require_edit_approval`（先捕 `EditApprovalTimeout`） | ACP wire 无 timeout outcome（仅 selected/cancel），超时以**独立异常**分流出 requester，工具错误文案固定为 `Edit approval timed out after <n>s; the board card remains open`（与真人拒绝文案 `Edit approval denied by ACP client; file was not modified.` 可区分）；**定案记录**：选择「超时文案分流」而非「超时后保持请求开放」——保持开放会让 edit 工具调用挂到 run 结束、run 流水无 timeout 终态（违反验收 2），且 board 卡生命周期本就由 run 收口（AMB-528） | AMB-529 |
 
 ### 已知未修缺陷（修复时更新本节）
 
-- Hermes 侧审批等待超时（`approvals.timeout`，本机 3600s）到期**自我拒绝**，与真人拒绝同文案（`Edit approval denied by ACP client`）——超时应分流为独立 outcome。
 - run 流水无 typed「等待审批」事件（bridge 的 requesting 行只是 log，折叠成 system message），看板上像 error 而非待批提示。
