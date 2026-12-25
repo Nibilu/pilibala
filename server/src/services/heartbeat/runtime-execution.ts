@@ -891,6 +891,32 @@ export async function awaitBoardToolApproval(
         .where(and(eq(approvals.id, row.id), eq(approvals.status, "pending")));
     }, { approvalId: row.id, issueIds: input.issueId ? [input.issueId] : [] });
   }
+  // AMB-530: report the parked card's identity back to the adapter so the run
+  // flow can render a typed "waiting for approval" row linked to the card
+  // (instead of the bare requesting log row that folds into "N system
+  // messages"). Fires only when a card actually exists — an existing-grant or
+  // reversible-edit release never opens one and never reports. Presentation
+  // data: a failing callback must never fail the gate.
+  if (request.onApprovalCard) {
+    try {
+      await request.onApprovalCard({
+        approvalId: row.id,
+        approvalNo: readPayloadString(row.payload, "approvalNo"),
+        summary: readPayloadString(row.payload, "summary")
+          ?? buildToolApprovalSummary(request.toolName, request.command),
+      });
+    } catch (error) {
+      logger.warn(
+        {
+          companyId: input.companyId,
+          runId: input.runId,
+          approvalId: row.id,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "tool-approval card identity callback failed; the gate continues",
+      );
+    }
+  }
   // Bounded by the run lifecycle: once the run is no longer running (timeout,
   // cancellation, crash) stop waiting — the gateway side is already settled.
   // AMB-528: exiting without a board decision must not strand the card in
