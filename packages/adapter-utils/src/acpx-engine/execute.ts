@@ -5036,6 +5036,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               permissionMode: prepared.permissionMode,
               onToolApproval: ctx.onToolApproval,
               log: (line) => ctx.onLog("stdout", line),
+              // AMB-530: the bridge's typed `acpx.approval_wait` lines ride the
+              // engine's existing stdout JSON-line protocol (same transport as
+              // `acpx.tool_call`/`acpx.status`), so every UI parser that already
+              // understands `acpx.*` picks them up without a new event path.
+              emitEvent: (event) => emitAcpxLog(ctx, event),
             }).catch(() => undefined);
           },
           onAgentStderr: prepared.childStderrLogPath

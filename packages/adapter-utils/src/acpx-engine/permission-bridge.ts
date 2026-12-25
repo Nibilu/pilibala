@@ -118,6 +118,36 @@ export async function bridgeAcpxPermissionRequest(
   const kinds = new Set(options.map((option) => option.kind));
   const choices = [...kinds, "cancel"];
 
+  // AMB-530: the typed run-flow representation of this wait. The bare
+  // requesting log row folds into "N system messages" and the board reads like
+  // an error; the structured `acpx.approval_wait` lines render as a
+  // pending/decided row linked to the approval card. Sinks are presentation
+  // data: a failed emit never fails the gate.
+  const emitEvent = async (event: Record<string, unknown>) => {
+    try {
+      await input.emitEvent?.(event);
+    } catch {
+      // Identity/link emission is best-effort by contract.
+    }
+  };
+  // Set once the host reports the parked card; only then is a waiting event
+  // emitted (a gate that resolves from an existing grant without a card never
+  // shows one), and the matching resolved event is emitted on every exit path.
+  let card: { approvalId: string; approvalNo: string | null; summary: string | null } | null = null;
+  let waitingEmitted = false;
+  const emitResolved = async (outcome: "approved" | "denied" | "cancelled") => {
+    if (!waitingEmitted) return;
+    await emitEvent({
+      type: "acpx.approval_wait",
+      phase: "resolved",
+      toolName,
+      approvalId: card?.approvalId,
+      approvalNo: card?.approvalNo,
+      summary: card?.summary,
+      outcome,
+    });
+  };
+
   await input.log?.(
     `[pilibala] permission bridge: requesting board approval for "${toolName}" (choices: ${choices.join(", ")})\n`,
   );
@@ -130,8 +160,21 @@ export async function bridgeAcpxPermissionRequest(
       choices,
       acpSessionId: input.request.sessionId,
       source: "acpx",
+      onApprovalCard: async (reported) => {
+        card = reported;
+        await emitEvent({
+          type: "acpx.approval_wait",
+          phase: "waiting",
+          toolName,
+          approvalId: reported.approvalId,
+          approvalNo: reported.approvalNo,
+          summary: reported.summary,
+        });
+        waitingEmitted = true;
+      },
     });
   } catch (error) {
+    await emitResolved("cancelled");
     await input.log?.(
       `[pilibala] permission bridge: approval gate failed (${error instanceof Error ? error.message : String(error)}); deferring to the mode resolver\n`,
     );
@@ -139,16 +182,25 @@ export async function bridgeAcpxPermissionRequest(
   }
   if (!resolution) {
     // The run ended before a decision arrived — settle the parked request.
+    await emitResolved("cancelled");
     await input.log?.("[pilibala] permission bridge: run ended before a decision; cancelling the request\n");
     return { outcome: "cancel" };
   }
   const decision = mapChoiceToOutcome(resolution.choice, kinds);
   if (!decision) {
+    await emitResolved("cancelled");
     await input.log?.(
       `[pilibala] permission bridge: unrecognized choice "${resolution.choice}"; cancelling the request\n`,
     );
     return { outcome: "cancel" };
   }
+  await emitResolved(
+    decision.outcome === "cancel"
+      ? "cancelled"
+      : decision.outcome === "allow_once" || decision.outcome === "allow_always"
+        ? "approved"
+        : "denied",
+  );
   await input.log?.(
     `[pilibala] permission bridge: board chose "${resolution.choice}" -> ${decision.outcome}\n`,
   );
