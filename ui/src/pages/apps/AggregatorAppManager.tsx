@@ -6,6 +6,7 @@ import { AGGREGATOR_NAMES, aggregatorManagementUrl, isAppAggregator } from "@pil
 import type { AggregatorAppCatalogEntry } from "@pilibalaai/shared/aggregator-app-catalog";
 import { toolsApi } from "@/api/tools";
 import { useAccountIdentity } from "@/api/companies-query";
+import { connectionTypeLabel } from "./connection-identity";
 import { queryKeys } from "@/lib/queryKeys";
 import { Link } from "@/lib/router";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
@@ -52,6 +53,7 @@ function AccountObservations({ app, connection, onClose }: { app: AggregatorAppC
       {accounts.map(({ account, snapshot }) => <div key={`${snapshot.toolkit}:${account.id}`} className="py-3">
         <p className={cn("text-sm font-medium", ANALYTICS_MASK_CLASS)}>{account.alias || `${app.name} account`}</p>
         <p className="text-xs text-muted-foreground">{snapshot.freshness === "stale" || snapshot.errorAt || Date.now() - new Date(snapshot.checkedAt).getTime() > 5 * 60_000 || account.status === "UNVERIFIED" ? "Not verified" : account.status === "ACTIVE" ? "Connected" : account.status === "INITIATED" ? "Waiting for sign-in" : "Needs sign-in"}</p>
+        {provider === "open-connector" ? <p className="text-xs text-muted-foreground">Bound by {account.boundByLabel ?? "unknown (system migration)"} · {connectionTypeLabel(connection.credentialPolicy)}</p> : null}
       </div>)}
     </div> : <p className="text-sm text-muted-foreground">{query.data?.discovery.message ?? `No connected ${app.name} accounts.`}</p>}
     <p className="text-xs text-muted-foreground">Via <Link to={`/apps/${connection.id}/permissions`} onClick={onClose} className={cn("underline underline-offset-2", ANALYTICS_MASK_CLASS)}>“{connection.name}”</Link></p>

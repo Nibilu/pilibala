@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@pilibalaai/db";
-import { toolConnections } from "@pilibalaai/db";
+import { authUsers, toolConnectionAccountBinds, toolConnections } from "@pilibalaai/db";
 import {
   OPEN_CONNECTOR_BROKER_TOKEN_MISSING,
   OPEN_CONNECTOR_SERVICE_PATTERN,
@@ -14,6 +14,7 @@ import {
   type OpenConnectorProviderSetup,
 } from "@pilibalaai/shared";
 import { badRequest, conflict, HttpError, notFound, unprocessable } from "../../../errors.js";
+import { connectionActorUserId } from "../actor.js";
 import type { ActorInfo } from "../types.js";
 import type { ToolAccessAudit } from "../audit.js";
 
@@ -32,6 +33,16 @@ interface PendingPairing {
   pollingBase: string;
   verifyCode?: string;
   createdAt: number;
+}
+
+/**
+ * Stable identity of a broker managed connection, shared by bind records and
+ * inventory rows so both sides resolve the same account without guessing.
+ */
+export function brokerAccountKey(row: { id?: unknown; connectionName?: unknown }, service: string): string | null {
+  if (typeof row.id === "string" && row.id) return row.id;
+  if (typeof row.connectionName === "string" && row.connectionName) return row.connectionName;
+  return service || null;
 }
 
 export type OpenConnectorAccountsService = {
@@ -93,6 +104,8 @@ export function createOpenConnectorAccounts(
     return connection;
   }
 
+
+
   async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string> {
     const headers = await resolveCredentialHeaders(connection, actor);
     const authorization = headers["authorization"] ?? headers["Authorization"];
@@ -141,6 +154,40 @@ export function createOpenConnectorAccounts(
     if (!OPEN_CONNECTOR_SERVICE_PATTERN.test(service)) throw notFound("Unknown broker service");
   }
 
+  /**
+   * Record who bound a broker account (G3), resolved at the connect closure. Attribution is
+   * best-effort: the bind itself already succeeded and is audited, so a failed write never
+   * fails the connect — the account just stays without a recorded binder.
+   */
+  async function recordBrokerAccountBind(
+    connection: typeof toolConnections.$inferSelect,
+    service: string,
+    accountKey: string | null,
+    actor: ActorInfo,
+  ): Promise<void> {
+    if (!accountKey) return;
+    const userId = connectionActorUserId(actor);
+    try {
+      const [binder] = userId
+        ? await db.select({ name: authUsers.name }).from(authUsers).where(eq(authUsers.id, userId)).limit(1)
+        : [];
+      await db.insert(toolConnectionAccountBinds).values({
+        companyId: connection.companyId,
+        connectionId: connection.id,
+        service,
+        accountKey,
+        boundByUserId: userId,
+        boundByLabel: binder?.name ?? null,
+        boundAt: new Date(),
+      }).onConflictDoUpdate({
+        target: [toolConnectionAccountBinds.companyId, toolConnectionAccountBinds.connectionId, toolConnectionAccountBinds.service, toolConnectionAccountBinds.accountKey],
+        set: { boundByUserId: userId, boundByLabel: binder?.name ?? null, boundAt: new Date() },
+      });
+    } catch {
+      // Attribution is non-critical; never fail the completed bind.
+    }
+  }
+
   async function connectCustomCredential(
     connection: typeof toolConnections.$inferSelect,
     service: string,
@@ -153,6 +200,7 @@ export function createOpenConnectorAccounts(
       `/v1/connections/${service}/connect/custom-credential`,
       { method: "POST", body: { values: input.values, ...(input.comment ? { comment: input.comment } : {}) } },
     );
+    await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
     await audit({ companyId: connection.companyId, connectionId: connection.id, action: "tool_connection.broker_custom_credential_connect", outcome: "success", actor, details: { service } });
     return connected;
   }
@@ -213,6 +261,8 @@ export function createOpenConnectorAccounts(
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
       const request = await brokerRequest<OpenConnectorConnectionRequest>(connection, actor, `/v1/connection-requests/${requestId}`);
       if (!request || typeof request.status !== "string") throw unprocessable("The broker returned no connection request.");
+      // The polling user closes the OAuth bind (G3); the appId is the new managed connection's id.
+      if (request.status === "connected") await recordBrokerAccountBind(connection, request.service, request.appId, actor);
       return request;
     },
 
@@ -225,6 +275,7 @@ export function createOpenConnectorAccounts(
         `/v1/connections/${service}/connect/api-key`,
         { method: "POST", body: { apiKey: input.apiKey, ...(input.extra ? { extra: input.extra } : {}), ...(input.comment ? { comment: input.comment } : {}) } },
       );
+      await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
       await audit({ companyId: connection.companyId, connectionId, action: "tool_connection.broker_api_key_connect", outcome: "success", actor, details: { service } });
       return connected;
     },

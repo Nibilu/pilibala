@@ -6,6 +6,7 @@ import { AGGREGATOR_APP_CATALOG } from "@pilibalaai/shared/aggregator-app-catalo
 import { AGGREGATOR_NAMES, type AggregatorAppSnapshot, isAppAggregator } from "@pilibalaai/shared/aggregator-apps";
 import { useAccountIdentity } from "@/api/companies-query";
 import { toolsApi } from "@/api/tools";
+import { connectionTypeLabel } from "../connection-identity";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { Button } from "@/components/ui/button";
 import { queryKeys } from "@/lib/queryKeys";
@@ -89,7 +90,12 @@ export function ConnectedAggregatorApps({ connection }: { connection: ToolConnec
             <AppLogo name={app.appName} brandKey={app.appSlug} logoUrl={logoUrl} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium" title={app.appName}>{app.appName}</p>
-              {accounts.length > 1 ? <p className="text-xs text-muted-foreground">{accounts.length} accounts</p>
+              {provider === "open-connector" ? <p className={`truncate text-xs text-muted-foreground ${ANALYTICS_MASK_CLASS}`}>
+                {accounts.length > 1 ? `${accounts.length} accounts`
+                  : `${accounts[0]?.alias ?? ""} · Bound by ${accounts[0]?.boundByLabel ?? "unknown (system migration)"}`}
+                {` · ${connectionTypeLabel(connection.credentialPolicy)}`}
+              </p>
+                : accounts.length > 1 ? <p className="text-xs text-muted-foreground">{accounts.length} accounts</p>
                 : accounts[0]?.alias ? <p className={`truncate text-xs text-muted-foreground ${ANALYTICS_MASK_CLASS}`}>{accounts[0].alias}</p> : null}
             </div>
             <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">

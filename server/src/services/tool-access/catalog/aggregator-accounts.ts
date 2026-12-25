@@ -7,11 +7,12 @@ import { resolveAggregatorApp, type AppCatalogAggregator } from "@pilibalaai/sha
 import { AggregatorDiscoveryUnavailableError, discoverArcadeApps, discoverExecutorApps, type DiscoveredApp } from "../../aggregator-app-discovery.js";
 import { COMPOSIO_APP_TOOLKITS, findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
 import { COMPOSIO_SIGN_IN_LINK_MISSING, OPEN_CONNECTOR_SERVICE_PATTERN, type ComposioAppAccount, type ComposioAppAccountInput, type ComposioAppSetupInput, type ComposioAppSetupResult, type ComposioAppSnapshot, type ComposioAppsResponse, type OpenConnectorManagedConnection } from "@pilibalaai/shared";
+import { brokerAccountKey } from "./open-connector-accounts.js";
 import { composioAddAccountLink, composioAppAccounts, composioAppSetupResult } from "../../composio-app-setup.js";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@pilibalaai/db";
-import { companySecrets, toolAccessAuditEvents, toolCatalogEntries, toolConnectionAppSnapshots, toolConnectionAppSyncs, toolConnections } from "@pilibalaai/db";
+import { companySecrets, toolAccessAuditEvents, toolCatalogEntries, toolConnectionAccountBinds, toolConnectionAppSnapshots, toolConnectionAppSyncs, toolConnections } from "@pilibalaai/db";
 import { conflict, forbidden, HttpError, notFound, unprocessable } from "../../../errors.js";
 import { logActivity } from "../../activity-log.js";
 import { initializeMcpHttpSession, getMcpHttpSession, isModernMcpProtocolVersion, readMcpHttpResponse, mcpHttpRequestInit } from "../../mcp-http.js";
@@ -313,7 +314,15 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
 
   /** The broker's bound services arrive over its REST API; Pilibala only records observed accounts. */
   async function brokerInventoryApps(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<DiscoveredApp[]> {
-    const rows = await listBrokerConnections(connection.id, actor);
+    const [rows, binds] = await Promise.all([
+      listBrokerConnections(connection.id, actor),
+      // Bind attribution (G3) is recorded on the Pilibala side at bind completion; the broker does not track it.
+      db.select({ service: toolConnectionAccountBinds.service, accountKey: toolConnectionAccountBinds.accountKey,
+        boundByUserId: toolConnectionAccountBinds.boundByUserId, boundByLabel: toolConnectionAccountBinds.boundByLabel, boundAt: toolConnectionAccountBinds.boundAt })
+        .from(toolConnectionAccountBinds)
+        .where(and(eq(toolConnectionAccountBinds.companyId, connection.companyId), eq(toolConnectionAccountBinds.connectionId, connection.id))),
+    ]);
+    const bindByKey = new Map(binds.map(row => [`${row.service}\u0000${row.accountKey}`, row]));
     const byService = new Map<string, ComposioAppAccount[]>();
     for (const row of Array.isArray(rows) ? rows : []) {
       const service = typeof row?.service === "string" && OPEN_CONNECTOR_SERVICE_PATTERN.test(row.service) ? row.service : null;
@@ -324,11 +333,14 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
       const healthy = status ? status === "active" || status === "connected" : row.available === true;
       const id = typeof row.connectionName === "string" && row.connectionName ? row.connectionName
         : typeof row.id === "string" && row.id ? row.id : service;
+      const bind = bindByKey.get(`${service}\u0000${brokerAccountKey(row, service)}`);
       byService.set(service, [...(byService.get(service) ?? []), {
         id,
-        alias: typeof row.accountLabel === "string" && row.accountLabel ? row.accountLabel : null,
+        alias: typeof row.accountLabel === "string" && row.accountLabel ? row.accountLabel
+          : typeof row.providerAccountId === "string" && row.providerAccountId ? row.providerAccountId : null,
         status: healthy ? "ACTIVE" : "UNVERIFIED",
         isDefault: row.isDefault === true || row.default === true,
+        ...(bind ? { boundByUserId: bind.boundByUserId, boundByLabel: bind.boundByLabel, boundAt: bind.boundAt.toISOString() } : {}),
       }]);
     }
     return [...byService].map(([toolkit, accounts]) => ({ toolkit, accounts }));

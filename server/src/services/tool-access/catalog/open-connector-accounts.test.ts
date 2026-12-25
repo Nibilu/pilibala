@@ -3,6 +3,7 @@ import { toolConnections } from "@pilibalaai/db";
 import { OPEN_CONNECTOR_BROKER_TOKEN_MISSING } from "@pilibalaai/shared";
 import { HttpError } from "../../../errors.js";
 import {
+  brokerAccountKey,
   brokerRestBase,
   createOpenConnectorAccounts,
   type OpenConnectorFetcher,
@@ -44,6 +45,10 @@ function buildService(overrides: {
   headers?: Record<string, string> | null;
   fetchImpl?: OpenConnectorFetcher;
   audit?: ReturnType<(typeof import("../audit.js"))["createToolAccessAudit"]>;
+  /** Binder display name the stubbed user lookup returns; null simulates an unknown user. */
+  binderName?: string | null;
+  /** When set, the stubbed bind write rejects (attribution failures must not fail connects). */
+  failBindWrite?: boolean;
 } = {}) {
   const row = overrides.row === null ? null : overrides.row ?? brokerRow();
   const headers = overrides.headers === null ? {} : overrides.headers ?? { authorization: "Bearer broker-token" };
@@ -51,7 +56,17 @@ function buildService(overrides: {
   const audit = overrides.audit ?? (async (entry: { action: string; details?: unknown; outcome?: string }) => {
     audits.push({ action: entry.action, details: entry.details, outcome: entry.outcome ?? "success" });
   });
-  const service = createOpenConnectorAccounts({} as never, {
+  const binderName = overrides.binderName === undefined ? "Very" : overrides.binderName;
+  const bindWrites: Record<string, unknown>[] = [];
+  const db = {
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => binderName ? [{ name: binderName }] : [] }) }) }),
+    insert: () => ({ values: (values: Record<string, unknown>) => ({ onConflictDoUpdate: async () => {
+      if (overrides.failBindWrite) throw new Error("bind write failed");
+      bindWrites.push(values);
+      return [];
+    } }) }),
+  };
+  const service = createOpenConnectorAccounts(db as never, {
     audit: audit as never,
     resolveCredentialHeaders: async () => headers,
     getConnectionRow: async (id: string) => {
@@ -60,7 +75,7 @@ function buildService(overrides: {
     },
     fetchImpl: overrides.fetchImpl,
   });
-  return { service, audits };
+  return { service, audits, bindWrites };
 }
 
 const actor = { actorType: "user" as const, actorId: "user-1" };
@@ -307,5 +322,62 @@ describe("weixin iLink QR pairing", () => {
     const { service } = buildService({ fetchImpl: fetchOnce });
     const started = await service.startWeixinBotPairing("gw-1", actor);
     await expect(service.weixinBotPairingStatus("gw-1", started.pairingId, undefined, actor)).resolves.toMatchObject({ status: "wait" });
+  });
+});
+
+describe("broker bind attribution (G3)", () => {
+  it("records the binding actor when an api-key connect completes", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: true, data: { id: "conn-1", service: "qq_mail", status: "active", connectionName: "acc-1" } }));
+    const { service, bindWrites, audits } = buildService({ fetchImpl });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "secret-code" }, actor);
+    expect(bindWrites).toEqual([{
+      companyId: "co-1",
+      connectionId: "gw-1",
+      service: "qq_mail",
+      accountKey: "conn-1",
+      boundByUserId: "user-1",
+      boundByLabel: "Very",
+      boundAt: expect.any(Date),
+    }]);
+    expect(audits.map((entry) => entry.action)).toEqual(["tool_connection.broker_api_key_connect"]);
+  });
+
+  it("records the binding actor when an OAuth connection request completes, keyed by appId", async () => {
+    const fetchImpl = stubFetch((url) => {
+      expect(url.pathname).toBe("/v1/connection-requests/req-12345678");
+      return jsonResponse({ success: true, data: { connectionRequestId: "req-12345678", service: "gmail", status: "connected", appId: "conn-9", errorCode: null, errorMessage: null } });
+    });
+    const { service, bindWrites } = buildService({ fetchImpl });
+    await service.openConnectorConnectionRequest("gw-1", "req-12345678", actor);
+    expect(bindWrites).toEqual([expect.objectContaining({ service: "gmail", accountKey: "conn-9", boundByUserId: "user-1", boundByLabel: "Very" })]);
+  });
+
+  it("does not record a bind while the OAuth request is still pending", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: true, data: { connectionRequestId: "req-12345678", service: "gmail", status: "initiated", appId: null } }));
+    const { service, bindWrites } = buildService({ fetchImpl });
+    await service.openConnectorConnectionRequest("gw-1", "req-12345678", actor);
+    expect(bindWrites).toEqual([]);
+  });
+
+  it("never fails the completed bind when attribution cannot be written", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: true, data: { id: "conn-1", service: "qq_mail", status: "active", connectionName: "acc-1" } }));
+    const { service, audits } = buildService({ fetchImpl, failBindWrite: true });
+    const connected = await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "secret-code" }, actor);
+    expect(connected).toMatchObject({ id: "conn-1" });
+    expect(audits.map((entry) => entry.action)).toEqual(["tool_connection.broker_api_key_connect"]);
+  });
+
+  it("keeps the binder label null when the acting user cannot be resolved", async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({ success: true, data: { id: "conn-1", service: "qq_mail", status: "active" } }));
+    const { service, bindWrites } = buildService({ fetchImpl, binderName: null });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "secret-code" }, actor);
+    expect(bindWrites[0]).toMatchObject({ accountKey: "conn-1", boundByUserId: "user-1", boundByLabel: null });
+  });
+
+  it("falls back to the connection name and service when the broker omits the id", () => {
+    expect(brokerAccountKey({ id: "conn-1", connectionName: "acc-1" }, "qq_mail")).toBe("conn-1");
+    expect(brokerAccountKey({ connectionName: "acc-1" }, "qq_mail")).toBe("acc-1");
+    expect(brokerAccountKey({}, "qq_mail")).toBe("qq_mail");
+    expect(brokerAccountKey({}, "")).toBe(null);
   });
 });
