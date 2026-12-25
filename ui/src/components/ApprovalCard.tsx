@@ -102,8 +102,11 @@ export function ApprovalCard({
                   </div>
                 )}
               </div>
-              <div className="space-y-1">
-                <h3 className="text-base font-semibold leading-6 text-foreground">
+              <div className="min-w-0 space-y-1">
+                {/* break-words: the tool-approval subject can carry a long file
+                path; without it the unbreakable token paints past the card and
+                covers neighbouring UI on mobile (AMB-516 evidence). */}
+                <h3 className="break-words text-base font-semibold leading-6 text-foreground">
                   {subject ?? kindLabel}
                 </h3>
                 <p className="text-xs leading-5 text-muted-foreground">

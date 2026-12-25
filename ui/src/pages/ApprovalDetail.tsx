@@ -206,8 +206,11 @@ export function ApprovalDetail() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <TypeIcon className="h-5 w-5 text-muted-foreground shrink-0" />
-            <div>
-              <h2 className="text-lg font-semibold">{approvalLabel(approval.type, approval.payload as Record<string, unknown> | null)}</h2>
+            {/* min-w-0 + break-words: a long unbreakable subject (file path in a
+            tool-approval title) must wrap inside the flex row, not paint past
+            the viewport on mobile (AMB-516 evidence). */}
+            <div className="min-w-0">
+              <h2 className="break-words text-lg font-semibold">{approvalLabel(approval.type, approval.payload as Record<string, unknown> | null)}</h2>
               <p className="text-xs text-muted-foreground font-mono">{approval.id}</p>
             </div>
           </div>
