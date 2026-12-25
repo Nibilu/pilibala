@@ -122,7 +122,7 @@ const LegacyInbox = lazy(() => import("./LegacyInbox").then((module) => ({ defau
 import { StatusIcon } from "../components/StatusIcon";
 import { cn } from "../lib/utils";
 import { StatusBadge } from "../components/StatusBadge";
-import { approvalLabel, approvalNumber, defaultTypeIcon, typeIcon } from "../components/ApprovalPayload";
+import { approvalLabel, approvalNumber, approvalReuseSummary, defaultTypeIcon, typeIcon } from "../components/ApprovalPayload";
 import { timeAgo } from "../lib/timeAgo";
 import { Button } from "@/components/ui/button";
 import {
@@ -576,6 +576,9 @@ function ApprovalInboxRow({
 }) {
   const Icon = typeIcon[approval.type] ?? defaultTypeIcon;
   const label = approvalLabel(approval.type, approval.payload as Record<string, unknown> | null);
+  // AMB-531: reuse visibility — the row stays one card even when several
+  // requests share it, so the counters say so inline.
+  const reuseSummary = approvalReuseSummary(approval.payload as Record<string, unknown> | null);
   const showResolutionButtons =
     approval.type !== "budget_override_required" &&
     ACTIONABLE_APPROVAL_STATUSES.has(approval.status);
@@ -637,6 +640,7 @@ function ApprovalInboxRow({
               <span className="capitalize">{approvalStatusLabel(approval.status)}</span>
               {requesterName ? <span>requested by {requesterName}</span> : null}
               <span>updated {timeAgo(approval.updatedAt)}</span>
+              {reuseSummary ? <span>{reuseSummary}</span> : null}
             </span>
           </span>
         </Link>

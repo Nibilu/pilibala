@@ -8,6 +8,7 @@ import {
   approvalDecisionChoiceLabel,
   approvalDecisionOptions,
   approvalNumber,
+  approvalReuseSummary,
   approvalSubject,
   typeIcon,
   defaultTypeIcon,
@@ -57,6 +58,9 @@ export function ApprovalCard({
   const kindLabel = typeLabel[approval.type] ?? approval.type;
   const subject = approvalSubject(payload);
   const approvalNo = approvalNumber(payload);
+  // AMB-531: "same card, many requests" visibility — read the reuse counters
+  // the server bumps on every reuse (AMB-455 semantics kept: no card stacking).
+  const reuseSummary = approvalReuseSummary(payload);
   const decisionOptions = approvalDecisionOptions(payload);
   const actionPending = isPending || decidePending !== null;
   // With onDecide the card offers the explicit scope buttons (AMB-462); the
@@ -111,6 +115,7 @@ export function ApprovalCard({
                 </h3>
                 <p className="text-xs leading-5 text-muted-foreground">
                   Approval request created {timeAgo(approval.createdAt)}
+                  {reuseSummary && <span> · {reuseSummary}</span>}
                 </p>
               </div>
             </div>

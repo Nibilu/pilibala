@@ -27,7 +27,7 @@ git-tracked 仓库内文件的编辑**不开人工卡**：直接放行，并记 
 
 ## R4 卡片编号与折叠摘要（AMB-462）
 
-编号 `<taskIdentifier>_<n>`；summary 为路径折叠 `…/<完整文件名>`、非路径文本 ≤40B；Inbox 行 / Approvals 列表 / issue timeline 三处统一展示。复用计数（reuseCount/lastRequestedAt）的 UI 呈现由 AMB-531 落地。
+编号 `<taskIdentifier>_<n>`；summary 为路径折叠 `…/<完整文件名>`、非路径文本 ≤40B；Inbox 行 / Approvals 列表 / issue timeline 三处统一展示。复用计数（reuseCount/lastRequestedAt）的 UI 呈现已落地（AMB-531）：ApprovalCard / Inbox 行 / ApprovalDetail 经 `ui/src/components/ApprovalPayload.tsx` 的 `approvalReuseSummary` 统一渲染，畸形值（0/非数字/坏日期）不渲染。
 
 ## R5 ACP 权限桥 inline-await（AMB-37 / AMB-405）
 
@@ -54,5 +54,5 @@ git-tracked 仓库内文件的编辑**不开人工卡**：直接放行，并记 
 
 ## 已知未修缺陷（修复时更新本节，并同步 FORK-PRESERVE）
 
-- Hermes 侧审批等待超时（`approvals.timeout`）自我拒绝，与真人拒绝同文案（AMB-529 修复中）
-- run 流水无 typed「等待审批」事件（AMB-530 修复中）
+- Hermes 侧审批等待超时（`approvals.timeout`）自我拒绝，与真人拒绝同文案（AMB-529）：方案已定案、Hermes 侧改动已备好，但**尚未落盘**——落盘需人工卡（Hermes 仓库在注册 workspace 外），AMB-529 取证还发现同型 live 分裂：需要人工卡的写入秒回 denied 而看板卡仍 pending（acpx `handlePermissionRequest` 跌落 mode resolver）。AMB-531 终审复核（2026-12-26）：`~/.hermes/hermes-agent/acp_adapter/edit_approval.py` 仍无 `EditApprovalTimeout`，`_timed_out` 仍被丢弃，缺陷未修。
+- （已清）run 流水无 typed「等待审批」事件：AMB-530 已落地并经 AMB-531 终审逐环节核对（桥 emit → stdout 解析 → transcript → 卡片/流水 UI → classic 接口排除）。

@@ -2,6 +2,7 @@ import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { ApprovalDecisionChoice } from "@pilibalaai/shared";
 import { MarkdownBody } from "./MarkdownBody";
 import { formatCents } from "../lib/utils";
+import { timeAgo } from "../lib/timeAgo";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
 
@@ -68,6 +69,36 @@ export function approvalNumber(payload?: Record<string, unknown> | null): string
 /** AMB-462: the ≤30-char distillation of toolName + command written by the server. */
 export function approvalSummaryLine(payload?: Record<string, unknown> | null): string | null {
   return firstNonEmptyString(payload?.summary);
+}
+
+/** AMB-531: how many requests have reused this card (absent/0 = first request). */
+export function approvalReuseCount(payload?: Record<string, unknown> | null): number | null {
+  const value = payload?.reuseCount;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * AMB-531: when the card was most recently requested (server-written ISO
+ * string). Rejects non-dates so timeAgo never renders "NaNmo ago".
+ */
+export function approvalLastRequestedAt(payload?: Record<string, unknown> | null): string | null {
+  const value = payload?.lastRequestedAt;
+  if (typeof value !== "string" || !Number.isFinite(new Date(value).getTime())) return null;
+  return value;
+}
+
+/**
+ * AMB-531: one-line reuse visibility, e.g. "reused 2 times · last requested 5m
+ * ago". Shared by the Approvals card, the Inbox row and the detail page so the
+ * "same card, many requests" story reads identically everywhere.
+ */
+export function approvalReuseSummary(payload?: Record<string, unknown> | null): string | null {
+  const count = approvalReuseCount(payload);
+  const lastRequestedAt = approvalLastRequestedAt(payload);
+  const parts: string[] = [];
+  if (count !== null) parts.push(`reused ${count} ${count === 1 ? "time" : "times"}`);
+  if (lastRequestedAt) parts.push(`last requested ${timeAgo(lastRequestedAt)}`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export const typeIcon: Record<string, typeof UserPlus> = {

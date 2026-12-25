@@ -10,7 +10,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { StatusBadge } from "../components/StatusBadge";
 import { Identity } from "../components/Identity";
-import { approvalLabel, typeIcon, defaultTypeIcon, ApprovalPayloadRenderer } from "../components/ApprovalPayload";
+import { approvalLabel, approvalReuseSummary, typeIcon, defaultTypeIcon, ApprovalPayloadRenderer } from "../components/ApprovalPayload";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -149,6 +149,9 @@ export function ApprovalDetail() {
   if (!approval) return <p className="text-sm text-muted-foreground">Approval not found.</p>;
 
   const payload = approval.payload as Record<string, unknown>;
+  // AMB-531: reuse visibility — this page is where a reused card's history is
+  // read most closely, so both counters render alongside the requester.
+  const reuseSummary = approvalReuseSummary(payload);
   const linkedAgentId = typeof payload.agentId === "string" ? payload.agentId : null;
   const isActionable = approval.status === "pending" || approval.status === "revision_requested";
   const isBudgetApproval = approval.type === "budget_override_required";
@@ -225,6 +228,9 @@ export function ApprovalDetail() {
                 size="sm"
               />
             </div>
+          )}
+          {reuseSummary && (
+            <p className="text-xs text-muted-foreground">{reuseSummary}</p>
           )}
           <ApprovalPayloadRenderer type={approval.type} payload={payload} />
           <button
