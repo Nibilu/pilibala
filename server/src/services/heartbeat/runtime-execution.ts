@@ -608,7 +608,11 @@ async function autoApproveReversibleEdit(
         requestedByAgentId: input.agentId,
         status: "approved",
         payload: {
-          title: `Tool approval: ${request.toolName}`,
+          // AMB-516: the raw ACP tool title carries the full absolute path;
+          // the card title keeps the filename and elides the directory chain
+          // (buildToolApprovalSummary's folded path token). toolName stays
+          // full — it is the dedupe key, the title is display-only.
+          title: `Tool approval: ${buildToolApprovalSummary(request.toolName, request.command)}`,
           gateway: request.source ?? "hermes_gateway",
           toolName: request.toolName,
           command: request.command,
@@ -804,7 +808,11 @@ export async function awaitBoardToolApproval(
             requestedByAgentId: input.agentId,
             status: "pending",
             payload: {
-              title: `Tool approval: ${request.toolName}`,
+              // AMB-516: same folded-title rule as the auto-approve row —
+              // bounded card titles on the issue strip, inbox row, approvals
+              // list and detail header (the UI only contains overflows; the
+              // server makes them short in the first place).
+              title: `Tool approval: ${buildToolApprovalSummary(request.toolName, request.command)}`,
               gateway: request.source ?? "hermes_gateway",
               toolName: request.toolName,
               command: request.command,
