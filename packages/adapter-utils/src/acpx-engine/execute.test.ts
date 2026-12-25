@@ -180,6 +180,7 @@ function buildRuntime(
   onEnsureSession?: (input: Record<string, unknown>) => void,
   onStartTurn?: (input: Record<string, unknown>) => void,
   onSetSessionModel?: (input: { modelId: string }) => void,
+  firePermissionRequest?: () => Promise<void>,
 ) {
   return {
     ensureSession: async (input: Record<string, unknown>) => {
@@ -194,6 +195,9 @@ function buildRuntime(
       onStartTurn?.(input);
       return {
         events: (async function* () {
+          // Drive the mock runtime's registered onPermissionRequest inside the
+          // turn lifecycle so bridge emissions land before the run settles.
+          await firePermissionRequest?.();
           yield { type: "done", stopReason: "end_turn" };
         })(),
         result: Promise.resolve({ status: "completed", stopReason: "end_turn" }),
@@ -233,6 +237,9 @@ async function runExecutor(
     runtimeMcp?: AdapterRuntimeMcpAccess;
     prepareRemoteManagedHome?: AcpxEngineExecutorOptions["prepareRemoteManagedHome"];
     startupTraceContext?: AdapterExecutionContext["startupTraceContext"];
+    onToolApproval?: AdapterExecutionContext["onToolApproval"];
+    /** Drives the mock runtime's registered onPermissionRequest inside the turn. */
+    firePermissionRequest?: (runtimeOptions: Record<string, unknown>) => Promise<void>;
   } = {},
 ) {
   // Skill reconciliation must never inspect or modify the developer's real
@@ -257,7 +264,8 @@ async function runExecutor(
       ? { prepareRemoteManagedHome: options.prepareRemoteManagedHome }
       : {}),
     createRuntime: (runtimeInput) => {
-      runtimeOptions.push(runtimeInput as unknown as Record<string, unknown>);
+      const recorded = runtimeInput as unknown as Record<string, unknown>;
+      runtimeOptions.push(recorded);
       return buildRuntime(
         ({ key, value }) => configOptions.push({ key, value }),
         (input) => sessionInputs.push(input),
@@ -266,6 +274,9 @@ async function runExecutor(
           options.onStartTurn?.();
         },
         (input) => sessionModelCalls.push(input),
+        options.firePermissionRequest
+          ? () => options.firePermissionRequest!(recorded)
+          : undefined,
       ) as never;
     },
   });
@@ -286,6 +297,7 @@ async function runExecutor(
       executionTarget: options.executionTarget,
       runtimeMcp: options.runtimeMcp,
       startupTraceContext: options.startupTraceContext,
+      onToolApproval: options.onToolApproval,
       onLog: async (stream: "stdout" | "stderr", text: string) => {
         logs.push({ stream, text });
       },
@@ -624,6 +636,59 @@ describe("shared ACPX engine runtime behavior", () => {
     const root = await makeTempRoot();
     const run = await runExecutor({ agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir: path.join(root, "state"), permissionMode });
     expect(run.runtimeOptions[0]?.permissionMode).toBe(expected);
+  });
+
+  // AMB-530: the board-card identity reported by the host gate must reach the
+  // run log as typed `acpx.approval_wait` stdout JSON lines through the
+  // engine's real emit seam (emitEvent → emitAcpxLog → ctx.onLog).
+  it("routes the parked board card identity into typed approval_wait stdout lines", async () => {
+    const root = await makeTempRoot();
+    const run = await runExecutor(
+      { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir: path.join(root, "state"), permissionMode: "approve-reads" },
+      {
+        firePermissionRequest: async (runtimeOptions) => {
+          const request = {
+            sessionId: "sess-1",
+            raw: {
+              options: [
+                { optionId: "opt-0", kind: "allow_once", name: "allow_once" },
+                { optionId: "opt-1", kind: "reject_once", name: "reject_once" },
+              ],
+              toolCall: { toolCallId: "call-amb530", title: "Edit file src/a.ts" },
+            },
+          };
+          await (runtimeOptions.onPermissionRequest as (r: unknown) => Promise<unknown>)(request);
+        },
+        onToolApproval: async (request) => {
+          await request.onApprovalCard?.({
+            approvalId: "appr-live-1",
+            approvalNo: "AMBT_1",
+            summary: "Approve edit to src/a.ts",
+          });
+          return { choice: "allow_once" };
+        },
+      },
+    );
+    const lines = run.logs
+      .filter((entry) => entry.stream === "stdout")
+      .flatMap((entry) => entry.text.split("\n"))
+      .filter((line) => line.includes('"acpx.approval_wait"'));
+    expect(lines).toHaveLength(2);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({
+        type: "acpx.approval_wait",
+        phase: "waiting",
+        toolName: "Edit file src/a.ts",
+        approvalId: "appr-live-1",
+        approvalNo: "AMBT_1",
+      }),
+      expect.objectContaining({
+        type: "acpx.approval_wait",
+        phase: "resolved",
+        outcome: "approved",
+        approvalId: "appr-live-1",
+      }),
+    ]);
   });
 
   it("persists ACP agent process identity before prompting on each run (host lane re-creates, no warm reuse)", async () => {
