@@ -207,13 +207,14 @@ export function ApprovalDetail() {
       )}
       <div className="border border-border rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          {/* min-w-0 on every flex ancestor: overflow-wrap does not shrink a
+          flex item whose min-width:auto pins it to the content minimum — the
+          container must be allowed to shrink or the title still paints past
+          the viewport (AMB-516 measured evidence). */}
+          <div className="flex min-w-0 items-center gap-2">
             <TypeIcon className="h-5 w-5 text-muted-foreground shrink-0" />
-            {/* min-w-0 + break-words: a long unbreakable subject (file path in a
-            tool-approval title) must wrap inside the flex row, not paint past
-            the viewport on mobile (AMB-516 evidence). */}
             <div className="min-w-0">
-              <h2 className="break-words text-lg font-semibold">{approvalLabel(approval.type, approval.payload as Record<string, unknown> | null)}</h2>
+              <h2 className="wrap-anywhere text-lg font-semibold">{approvalLabel(approval.type, approval.payload as Record<string, unknown> | null)}</h2>
               <p className="text-xs text-muted-foreground font-mono">{approval.id}</p>
             </div>
           </div>

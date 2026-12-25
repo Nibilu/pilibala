@@ -252,9 +252,9 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
       {title && (
         <div className="min-w-0 space-y-1">
           <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-muted-foreground">Title</p>
-          {/* break-words: tool-approval titles embed file paths — contain long
+          {/* wrap-anywhere: tool-approval titles embed file paths — contain long
           unbreakable tokens instead of overflowing (AMB-516 evidence). */}
-          <p className="break-words font-medium leading-6 text-foreground">{title}</p>
+          <p className="wrap-anywhere font-medium leading-6 text-foreground">{title}</p>
         </div>
       )}
       {summary && (

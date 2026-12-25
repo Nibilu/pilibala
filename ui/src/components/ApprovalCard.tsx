@@ -107,10 +107,11 @@ export function ApprovalCard({
                 )}
               </div>
               <div className="min-w-0 space-y-1">
-                {/* break-words: the tool-approval subject can carry a long file
+                {/* wrap-anywhere: the tool-approval subject can carry a long file
                 path; without it the unbreakable token paints past the card and
-                covers neighbouring UI on mobile (AMB-516 evidence). */}
-                <h3 className="break-words text-base font-semibold leading-6 text-foreground">
+                covers neighbouring UI on mobile (AMB-516 evidence). anywhere
+                (not break-word) so the token also shrinks flex min-content. */}
+                <h3 className="wrap-anywhere text-base font-semibold leading-6 text-foreground">
                   {subject ?? kindLabel}
                 </h3>
                 <p className="text-xs leading-5 text-muted-foreground">
