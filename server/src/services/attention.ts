@@ -1,7 +1,7 @@
 import { attachProviderRetryChains, groupProviderLimits, recoveredProviderRuns, providerLimitForHold } from "./attention-provider-limits.js";
 import { ATTENTION_BUDGET_WARNING_PERCENT, readRunIssueId, requiresReviewAttention, terminalBlockerRequiresAttention } from "./attention-source-eligibility.js";
 import { firstApprovalIssueId } from "./approval-visibility.js";
-import { and, asc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notInArray, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@pilibalaai/db";
 import {
@@ -835,10 +835,24 @@ export async function loadCompanyAttentionConfig(db: Db, companyId: string) {
     .from(companies)
     .where(eq(companies.id, companyId))
     .then((rows) => rows[0] ?? null);
+  // AMB-538: who may decide approvals — active user members whose role is not
+  // the read-only `viewer`. The agent-owner escalation hop consults this set.
+  const capable = await db
+    .select({ principalId: companyMemberships.principalId })
+    .from(companyMemberships)
+    .where(
+      and(
+        eq(companyMemberships.companyId, companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.status, "active"),
+        ne(companyMemberships.membershipRole, "viewer"),
+      ),
+    );
   return {
     prefix: row?.issuePrefix ?? "PAP",
     defaultDecisionOwnerUserId: row?.defaultDecisionOwnerUserId ?? null,
     budgetOwnerUserId: row?.budgetOwnerUserId ?? null,
+    decisionCapableUserIds: new Set(capable.map((m) => m.principalId)),
   };
 }
 
@@ -1058,7 +1072,44 @@ export type AttentionAudienceCompanyConfig = {
   defaultDecisionOwnerUserId?: string | null;
   /** The company's budget owner, or `null` when none is set. */
   budgetOwnerUserId?: string | null;
+  /**
+   * AMB-538: the company's active user members who may decide approvals
+   * (membership `active`, role not `viewer` — the same bar the approve route
+   * enforces for a board user). The agent-owner escalation hop fires only for
+   * a creator inside this set. `undefined` (legacy callers, unit tests) means
+   * the gate is not armed; an empty set denies the hop.
+   */
+  decisionCapableUserIds?: ReadonlySet<string> | null;
 };
+
+/**
+ * AMB-538: whether a self-system card may escalate to its agent's creator.
+ * Dev defaults to yes (the owner runs the platform and ruled the creator is
+ * the approver-notify target); production keeps the AMB-534 company-tier
+ * behavior — a platform edit reviewed by its own author is a production risk.
+ * `PILIBALA_SELF_SYSTEM_CREATOR_ROUTING` overrides in both directions:
+ * `=true` opts production in, `=false` restores the company tier in dev.
+ */
+function selfSystemCreatorRoutingEnabled(): boolean {
+  const explicit = process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING?.trim().toLowerCase();
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
+/**
+ * AMB-538: the agent-owner escalation hop only fires for a creator who may
+ * decide approvals. `decisionCapableUserIds` left `undefined` (legacy callers,
+ * unit tests) keeps the hop ungated; an explicit set (loaded per request)
+ * gates it — an empty set denies the hop entirely.
+ */
+function creatorMayDecide(
+  companyConfig: AttentionAudienceCompanyConfig,
+  creatorUserId: string,
+): boolean {
+  const capable = companyConfig.decisionCapableUserIds;
+  return capable === undefined || capable === null || capable.has(creatorUserId);
+}
 
 /**
  * The escalation owner for a card (Rule 2 step 5): the project's decision
@@ -1093,13 +1144,20 @@ function ownerlessChainLadderAudience(
   const hasHumanInput = Boolean(input.addresseeUserId || input.requestedByUserId
     || input.ownerUserId || input.reviewParticipantUserId);
   if (hasHumanContext || hasHumanInput) return null;
-  if (input.selfSystem && companyConfig.defaultDecisionOwnerUserId) {
-    return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner" };
+  // AMB-538: in production a self-system alert never leaves the company tier;
+  // dev escalates it down the ladder like every other ownerless card.
+  if (input.selfSystem && !selfSystemCreatorRoutingEnabled()) {
+    if (companyConfig.defaultDecisionOwnerUserId) {
+      return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner" };
+    }
+    return null;
   }
-  // AMB-536: a self-system alert with no configured company default falls
-  // through to the ladder below (agent owner first) instead of staying
-  // Company-only with nobody notified.
-  if (input.agentOwnerUserId) return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
+  // AMB-538: the creator hop requires decision capability, like the approval
+  // ladder above; the configured company default is the last rung, not an
+  // override, so a self-system alert rides the same ladder in dev.
+  if (input.agentOwnerUserId && creatorMayDecide(companyConfig, input.agentOwnerUserId)) {
+    return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
+  }
   if (ctx?.projectOwnerUserId) return { kind: "user", userId: ctx.projectOwnerUserId, reason: "project_owner" };
   if (ctx?.personalOwnerUserId) return { kind: "user", userId: ctx.personalOwnerUserId, reason: "project_personal_owner" };
   if (companyConfig.defaultDecisionOwnerUserId) {
@@ -1148,19 +1206,20 @@ export function resolveAttentionAudience(
   if (ctx?.instigatorUserId) return { kind: "user", userId: ctx.instigatorUserId, reason: "instigator" };
   // Step 5 (AMB-534): escalation ladder for chains with no human anywhere.
   // The agent's own owner (who runs it) comes first; then the project's
-  // decision owner and personal owner; then the company default. Self-system
-  // cards hold the configured company default decision owner when there is
-  // one; with none configured they fall through to the ladder below
-  // (AMB-536: the agent's creator is the approver-notify target — never
-  // strand the card Company-only with nobody notified).
-  if (input.selfSystem) {
+  // decision owner and personal owner; then the company default. In
+  // production a self-system card keeps the AMB-534 company-tier behavior —
+  // a platform edit reviewed by its own author is a production risk. Dev
+  // (AMB-536/538) escalates a self-system card like every other ownerless
+  // card: the creator is the approver-notify target.
+  if (input.selfSystem && !selfSystemCreatorRoutingEnabled()) {
     if (companyConfig.defaultDecisionOwnerUserId) {
       return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner", alsoInCompany: true };
     }
-    // AMB-536: no company default configured — keep evaluating the ladder
-    // (agent owner → project owners → pool) instead of self_system_unowned.
+    return { kind: "company", userId: null, reason: "self_system_unowned" };
   }
-  if (input.agentOwnerUserId) {
+  // AMB-538: the creator hop requires the creator to be able to decide
+  // approvals (active non-viewer member); otherwise the ladder continues.
+  if (input.agentOwnerUserId && creatorMayDecide(companyConfig, input.agentOwnerUserId)) {
     return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
   }
   if (ctx?.projectOwnerUserId) {

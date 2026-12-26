@@ -41,20 +41,24 @@ describe("resolveAttentionAudience — audience steps (PAP-749 plan §1, Rule 2)
       .toEqual({ kind: "user", userId: "admin", reason: "escalation_owner" });
   });
 
-  it("self-system cards hold the configured company default, else fall to the agent-owner ladder (AMB-534, AMB-536)", () => {
+  it("self-system cards ride the same ladder as every card: creator first, company default last (AMB-534, AMB-536, AMB-538)", () => {
+    // Dev: the capable creator hop fires before the configured company default.
     expect(resolveAttentionAudience(
       input({ selfSystem: true, agentOwnerUserId: "ting" }),
       ctx({ projectOwnerUserId: "mgr" }),
       { defaultDecisionOwnerUserId: "admin" },
-    )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
-    // No company default configured: the ladder below the skip evaluates —
-    // the agent's creator holds the card before the project owners (AMB-536).
-    expect(resolveAttentionAudience(
-      input({ selfSystem: true, agentOwnerUserId: "ting" }),
-      ctx({ projectOwnerUserId: "mgr" }),
     )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
-    expect(resolveAttentionAudience(input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({})))
-      .toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    // No creator hop (none passed) -> project decision owner, then the default.
+    expect(resolveAttentionAudience(
+      input({ selfSystem: true }),
+      ctx({ projectOwnerUserId: "mgr" }),
+      { defaultDecisionOwnerUserId: "admin" },
+    )).toEqual({ kind: "user", userId: "mgr", reason: "project_owner" });
+    expect(resolveAttentionAudience(
+      input({ selfSystem: true }),
+      ctx({}),
+      { defaultDecisionOwnerUserId: "admin" },
+    )).toEqual({ kind: "user", userId: "admin", reason: "escalation_owner" });
     // Nobody anywhere on the ladder → the claimable pool (was Company-only).
     expect(resolveAttentionAudience(input({ selfSystem: true }), ctx({})))
       .toEqual({ kind: "pool", userId: null, reason: "none" });
@@ -251,6 +255,62 @@ describe("resolveAttentionAudience — project and budget owners (PAP-749 task 1
   });
 });
 
+describe("resolveAttentionAudience — creator permission gate + self-system routing mode (AMB-538)", () => {
+  it("the agent-owner hop fires only for a creator who may decide approvals", () => {
+    // Capable creator (active non-viewer member) -> the hop fires.
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting" }), ctx({}), { decisionCapableUserIds: new Set(["ting"]) },
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    // Incapable creator (viewer / archived) -> the hop is skipped, the ladder continues.
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting" }), ctx({ projectOwnerUserId: "mgr" }), { decisionCapableUserIds: new Set() },
+    )).toEqual({ kind: "user", userId: "mgr", reason: "project_owner" });
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting" }), ctx({}), { decisionCapableUserIds: new Set() },
+    )).toEqual({ kind: "pool", userId: null, reason: "none" });
+    // Capability set not loaded (legacy callers / unit tests) -> gate not armed.
+    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting" }), ctx({})))
+      .toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+  });
+
+  it("with creator routing off, a self-system card keeps the company tier and never reaches the creator", () => {
+    process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING = "false";
+    try {
+      expect(resolveAttentionAudience(
+        input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({}), { defaultDecisionOwnerUserId: "admin" },
+      )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
+      expect(resolveAttentionAudience(
+        input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({}),
+      )).toEqual({ kind: "company", userId: null, reason: "self_system_unowned" });
+    } finally {
+      delete process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING;
+    }
+  });
+
+  it("PILIBALA_SELF_SYSTEM_CREATOR_ROUTING=true opts the company tier back out even when the default would be off", () => {
+    process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING = "true";
+    try {
+      expect(resolveAttentionAudience(
+        input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({}), { defaultDecisionOwnerUserId: "admin" },
+      )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    } finally {
+      delete process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING;
+    }
+  });
+
+  it("with creator routing off, a self-system alert stays in Company (no ladder hop)", () => {
+    process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING = "false";
+    try {
+      expect(resolveAttentionAudience(
+        input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
+        EMPTY_CTX,
+      )).toEqual({ kind: "company", userId: null, reason: "none" });
+    } finally {
+      delete process.env.PILIBALA_SELF_SYSTEM_CREATOR_ROUTING;
+    }
+  });
+});
+
 describe("resolveAttentionAudience — forbidden routing signals", () => {
   // `responsibleUserId`, the routine creator, the connected account, the agent
   // owner, and a manual routine starter are deliberately not inputs, so a card
@@ -346,18 +406,25 @@ describe("ladderFallback — ownerless-chain alerts find a person before Company
     }
   });
 
-  it("self-system alerts hold the configured company default, else fall to the agent owner like approvals (AMB-536)", () => {
+  it("self-system alerts ride the same ladder in dev: capable creator first, configured default last (AMB-538)", () => {
     expect(resolveAttentionAudience(
       input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
       EMPTY_CTX,
       { defaultDecisionOwnerUserId: "admin" },
-    )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner", alsoInCompany: true });
     // No company default configured: the ladder's agent-owner hop evaluates
     // instead of leaving the alert Company-only (AMB-536).
     expect(resolveAttentionAudience(
       input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
       EMPTY_CTX,
     )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner", alsoInCompany: true });
+    // An incapable creator skips the hop; the configured company default is
+    // the next rung (escalation_owner), still pinned to Company (alert lane).
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
+      EMPTY_CTX,
+      { defaultDecisionOwnerUserId: "admin", decisionCapableUserIds: new Set() },
+    )).toEqual({ kind: "user", userId: "admin", reason: "escalation_owner", alsoInCompany: true });
   });
 
   it("without ladderFallback the flag is inert — company stays company", () => {
