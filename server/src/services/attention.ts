@@ -1152,10 +1152,11 @@ function ownerlessChainLadderAudience(
     }
     return null;
   }
-  // AMB-538: the creator hop requires decision capability, like the approval
-  // ladder above; the configured company default is the last rung, not an
-  // override, so a self-system alert rides the same ladder in dev.
-  if (input.agentOwnerUserId && creatorMayDecide(companyConfig, input.agentOwnerUserId)) {
+  // AMB-539: the capability gate arms only for self-system alerts; other
+  // alerts escalate to their creator regardless of role. The configured
+  // company default is the last rung, not an override, so a self-system alert
+  // rides the same ladder in dev.
+  if (input.agentOwnerUserId && (!input.selfSystem || creatorMayDecide(companyConfig, input.agentOwnerUserId))) {
     return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
   }
   if (ctx?.projectOwnerUserId) return { kind: "user", userId: ctx.projectOwnerUserId, reason: "project_owner" };
@@ -1217,9 +1218,12 @@ export function resolveAttentionAudience(
     }
     return { kind: "company", userId: null, reason: "self_system_unowned" };
   }
-  // AMB-538: the creator hop requires the creator to be able to decide
-  // approvals (active non-viewer member); otherwise the ladder continues.
-  if (input.agentOwnerUserId && creatorMayDecide(companyConfig, input.agentOwnerUserId)) {
+  // AMB-539: the capability gate arms ONLY for self-system cards (a platform
+  // edit must not land on a read-only observer). Every other card escalates to
+  // its creator regardless of role — a viewer creator may still approve
+  // low-risk operations (web views, small test scripts), and the risk tiering
+  // itself lives in the consent classifier, not the audience ladder.
+  if (input.agentOwnerUserId && (!input.selfSystem || creatorMayDecide(companyConfig, input.agentOwnerUserId))) {
     return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
   }
   if (ctx?.projectOwnerUserId) {

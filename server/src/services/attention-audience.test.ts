@@ -255,22 +255,29 @@ describe("resolveAttentionAudience — project and budget owners (PAP-749 task 1
   });
 });
 
-describe("resolveAttentionAudience — creator permission gate + self-system routing mode (AMB-538)", () => {
-  it("the agent-owner hop fires only for a creator who may decide approvals", () => {
-    // Capable creator (active non-viewer member) -> the hop fires.
+describe("resolveAttentionAudience — creator permission gate + self-system routing mode (AMB-538, AMB-539)", () => {
+  it("the capability gate arms only for self-system cards — every other card escalates to its creator regardless of role", () => {
+    // Self-system + capable creator (active non-viewer member) -> the hop fires.
     expect(resolveAttentionAudience(
-      input({ agentOwnerUserId: "ting" }), ctx({}), { decisionCapableUserIds: new Set(["ting"]) },
+      input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({}), { decisionCapableUserIds: new Set(["ting"]) },
     )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
-    // Incapable creator (viewer / archived) -> the hop is skipped, the ladder continues.
+    // Self-system + incapable creator (viewer / archived) -> hop skipped, ladder continues.
     expect(resolveAttentionAudience(
-      input({ agentOwnerUserId: "ting" }), ctx({ projectOwnerUserId: "mgr" }), { decisionCapableUserIds: new Set() },
+      input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({ projectOwnerUserId: "mgr" }), { decisionCapableUserIds: new Set() },
     )).toEqual({ kind: "user", userId: "mgr", reason: "project_owner" });
     expect(resolveAttentionAudience(
-      input({ agentOwnerUserId: "ting" }), ctx({}), { decisionCapableUserIds: new Set() },
+      input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({}), { decisionCapableUserIds: new Set() },
     )).toEqual({ kind: "pool", userId: null, reason: "none" });
     // Capability set not loaded (legacy callers / unit tests) -> gate not armed.
-    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting" }), ctx({})))
-      .toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    expect(resolveAttentionAudience(
+      input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({}),
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    // AMB-539: a NON-self-system card escalates to its creator even when the
+    // creator could not decide a platform edit (viewer creators approve
+    // low-risk operations like web views and small test scripts).
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "viewer-creator" }), ctx({}), { decisionCapableUserIds: new Set() },
+    )).toEqual({ kind: "user", userId: "viewer-creator", reason: "agent_owner" });
   });
 
   it("with creator routing off, a self-system card keeps the company tier and never reaches the creator", () => {
