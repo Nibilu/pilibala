@@ -303,7 +303,7 @@ export function createConnectorBrokerUserTokens(
         await escalateConnectorBrokerToInbox(
           db,
           input.companyId,
-          `The OpenConnector Broker user token for a company member failed (${code}): ${message}. The next connector-surface touch retries automatically; an operator can also run enrollment retry.`,
+          `The OpenConnector Broker user token for a company member failed (${code}): ${message}. The next connector-surface touch by that user retries automatically.`,
         ).catch(() => undefined);
         meta.escalatedFailureKey = failureKey;
         await saveMeta(input.row, meta);
