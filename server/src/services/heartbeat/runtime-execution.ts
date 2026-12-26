@@ -386,6 +386,13 @@ export type ToolApprovalClassification =
        * says what made it dangerous.
        */
       riskNote?: string;
+      /**
+       * AMB-533: the workspace-resolved absolute target, set for
+       * `untracked_target` file edits. Keys the path-scoped session memory
+       * (`readUntrackedTargetSessionGrant`) and lands on the card payload as
+       * `untrackedTargetPath` next to the trace hint.
+       */
+      targetPath?: string;
     };
 
 const FILE_EDIT_TOOL_RE =
@@ -570,7 +577,9 @@ async function classifyFileEditTarget(
     }
     return { kind: "reversible_edit", reason: "reversible_edit" };
   }
-  return { kind: "manual", reason: "untracked_target" };
+  // AMB-533: carry the resolved path so the card and the path-scoped session
+  // memory can identify the target across differently-phrased requests.
+  return { kind: "manual", reason: "untracked_target", targetPath: absolute };
 }
 
 export async function classifyToolApprovalRequest(
@@ -684,6 +693,86 @@ export async function readActiveToolApprovalGrant(
   const decision = readPayloadString(latestResolved.payload, "decision");
   if (decision === "allow_always") return { kind: "allow_always" };
   if (decision !== "this_session") return null;
+  // Session scope is bounded by the deciding run's lifetime.
+  const runId = readPayloadString(latestResolved.payload, "runId");
+  if (!runId) return null;
+  const [runRow] = await db
+    .select({ status: heartbeatRuns.status })
+    .from(heartbeatRuns)
+    .where(eq(heartbeatRuns.id, runId))
+    .limit(1);
+  return runRow?.status === "running" ? { kind: "this_session" } : null;
+}
+
+/**
+ * Provider outcome that releases a call answered by a recorded grant
+ * (allow_always first — the AMB-462 grant mapping).
+ */
+function releaseChoiceFor(request: ToolApprovalRequest): { choice: string } {
+  if (request.choices.includes("allow_always")) return { choice: "allow_always" };
+  if (request.choices.includes("allow_once")) return { choice: "allow_once" };
+  return { choice: "once" };
+}
+
+/**
+ * Provider outcome for the reversible-edit auto-consent: the LOWEST-persistence
+ * option that releases this call (allow_once first — the board consented, not
+ * the person, so nothing more persistent than once is claimed).
+ */
+function autoConsentReleaseChoice(request: ToolApprovalRequest): { choice: string } {
+  if (request.choices.includes("allow_once")) return { choice: "allow_once" };
+  if (request.choices.includes("allow_always")) return { choice: "allow_always" };
+  return { choice: "once" };
+}
+
+/**
+ * AMB-533: the exact `git add` command for the trace hint, quoted only when the
+ * path needs it. Display text — the person copies it into the workspace
+ * terminal (or asks the agent to run it) to convert "untraceable" into
+ * "traceable" for the classifier.
+ */
+function traceGitAddCommand(targetPath: string): string {
+  return /^[\w@%+=:,./-]+$/.test(targetPath)
+    ? `git add -- ${targetPath}`
+    : `git add -- '${targetPath.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * AMB-533: session-level memory for untracked file targets. The exact
+ * (toolName, command) grant above cannot recognize a repeat write to the same
+ * new file, because every run (and every tool call) phrases the command
+ * differently — AMB-516 measured 8 manual cards for one new file this way.
+ * Cards created for an `untracked_target` classification carry the resolved
+ * path in the payload (`untrackedTargetPath`), and this lookup answers a
+ * repeat edit of the same path from any resolved approval (once, this_session
+ * or allow_always — for an untracked file the person's decision this session
+ * covers the target) while the deciding run is still alive. Scope mirrors the
+ * this_session rule: it dies with the deciding run, and a later deny on the
+ * path is the newest human signal that stops the auto-answer. Cross-run
+ * persistence (allow_always extended to the path) is deliberately out of scope
+ * pending product confirmation — the card's trace hint points at `git add`
+ * instead, which makes the classifier auto-approve the file from then on.
+ */
+export async function readUntrackedTargetSessionGrant(
+  db: Db,
+  input: ToolApprovalScopeInput,
+  targetPath: string,
+): Promise<{ kind: "this_session" } | null> {
+  const [latestResolved] = await db
+    .select({ status: approvals.status, payload: approvals.payload })
+    .from(approvals)
+    .where(
+      and(
+        eq(approvals.companyId, input.companyId),
+        eq(approvals.requestedByAgentId, input.agentId),
+        inArray(approvals.status, ["approved", "rejected"]),
+        sql`${approvals.payload}->>'untrackedTargetPath' = ${targetPath}`,
+      ),
+    )
+    .orderBy(desc(sql`coalesce(${approvals.decidedAt}, ${approvals.createdAt})`))
+    .limit(1);
+  if (!latestResolved) return null;
+  if (latestResolved.status === "rejected") return null;
   // Session scope is bounded by the deciding run's lifetime.
   const runId = readPayloadString(latestResolved.payload, "runId");
   if (!runId) return null;
@@ -869,17 +958,37 @@ export async function awaitBoardToolApproval(
   const hardlineHit = requestHardlineHit(request);
   const activeGrant = hardlineHit ? null : await readActiveToolApprovalGrant(db, input, request);
   if (activeGrant) {
-    if (request.choices.includes("allow_always")) return { choice: "allow_always" };
-    if (request.choices.includes("allow_once")) return { choice: "allow_once" };
-    return { choice: "once" };
+    return releaseChoiceFor(request);
   }
+
+  // AMB-532 R0: every card self-describes why it needed a person — classify
+  // once (a hardline hit short-circuits the classifier's git checks) and carry
+  // the reason, plus any matched risk note, onto the card payload below.
+  // AMB-533: classification happens before the dedupe queries so an untracked
+  // file target can drive the path-scoped session grant and pending-card reuse.
+  const classification = hardlineHit
+    ? { kind: "manual" as const, reason: "hardline_pattern" as const, riskNote: hardlineHit.description }
+    : await classifyToolApprovalRequest(request, input.workspaceCwd);
+  const untrackedTargetPath = classification.kind === "manual" && classification.reason === "untracked_target"
+    ? classification.targetPath ?? null
+    : null;
+  // AMB-533: a person decision on this untracked path earlier in the same
+  // session (bounded by the deciding run's lifetime) answers a repeat write
+  // whose phrasing differs — the exact (toolName, command) grant above cannot
+  // see it (AMB-516 measured 8 cards for one new file this way).
+  if (untrackedTargetPath) {
+    const sessionGrant = await readUntrackedTargetSessionGrant(db, input, untrackedTargetPath);
+    if (sessionGrant) return releaseChoiceFor(request);
+  }
+  // Union narrowing: only the manual branch carries the risk note.
+  const riskNote = classification.kind === "manual" ? classification.riskNote : undefined;
 
   // Cross-run dedupe (AMB-455): the same agent hitting the same gated target
   // from another run (e.g. a queued-message restart while the first run is
   // still parked on the approval) must reuse the open card instead of stacking
   // an identical one. The requestId differs per call, so match on the target
   // (toolName + command), not the request id.
-  const [existing] = await db
+  const [exactExisting] = await db
     .select()
     .from(approvals)
     .where(
@@ -893,15 +1002,35 @@ export async function awaitBoardToolApproval(
     )
     .orderBy(sql`${approvals.createdAt} desc`)
     .limit(1);
-
-  // AMB-532 R0: every card self-describes why it needed a person — classify
-  // once (a hardline hit short-circuits the classifier's git checks) and carry
-  // the reason, plus any matched risk note, onto the card payload below.
-  const classification = hardlineHit
-    ? { kind: "manual" as const, reason: "hardline_pattern" as const, riskNote: hardlineHit.description }
-    : await classifyToolApprovalRequest(request, input.workspaceCwd);
-  // Union narrowing: only the manual branch carries the risk note.
-  const riskNote = classification.kind === "manual" ? classification.riskNote : undefined;
+  let existing = exactExisting;
+  if (!existing && untrackedTargetPath) {
+    // AMB-533: path-level pending dedupe — a differently-phrased request for
+    // the same untracked file reuses the open card instead of stacking a
+    // second one behind the same gate.
+    const [pathCard] = await db
+      .select()
+      .from(approvals)
+      .where(
+        and(
+          eq(approvals.companyId, input.companyId),
+          eq(approvals.requestedByAgentId, input.agentId),
+          eq(approvals.status, "pending"),
+          sql`${approvals.payload}->>'untrackedTargetPath' = ${untrackedTargetPath}`,
+        ),
+      )
+      .orderBy(sql`${approvals.createdAt} desc`)
+      .limit(1);
+    if (pathCard) existing = pathCard;
+  }
+  // AMB-533: turn "untraceable" into "traceable" — the card names the one
+  // command that puts the file under git, after which the classifier
+  // auto-approves its edits instead of interrupting again.
+  const untrackedTrace = untrackedTargetPath
+    ? {
+        untrackedTargetPath,
+        traceHint: `This file is not git-tracked yet. After \`${traceGitAddCommand(untrackedTargetPath)}\` its edits are git-reversible and auto-approve — no more cards for this file.`,
+      }
+    : null;
   if (!existing) {
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
     if (classification.kind === "reversible_edit") {
@@ -910,13 +1039,7 @@ export async function awaitBoardToolApproval(
         // Revised design: the provider outcome is the lowest-persistence
         // option that releases this call — the board's session grant covers
         // repeats within the run, so nothing persists beyond it.
-        return {
-          choice: request.choices.includes("allow_once")
-            ? "allow_once"
-            : request.choices.includes("allow_always")
-              ? "allow_always"
-              : "once",
-        };
+        return autoConsentReleaseChoice(request);
       }
     }
   }
@@ -961,6 +1084,9 @@ export async function awaitBoardToolApproval(
               // AMB-532 R0: the card says why it needed a person.
               classifierReason: classification.reason,
               ...(riskNote ? { riskNote } : {}),
+              // AMB-533: an untracked file target carries its resolved path
+              // (session-memory key) and the git-add trace hint.
+              ...(untrackedTrace ?? {}),
             },
           })
           .returning();
@@ -1027,6 +1153,10 @@ export async function awaitBoardToolApproval(
             // request behind the same gate.
             classifierReason: classification.reason,
             ...(riskNote ? { riskNote } : {}),
+            // AMB-533: refresh (or backfill) the untracked trace identity for
+            // the new request — a path-reused or legacy card gets the hint on
+            // its first re-request too.
+            ...(untrackedTrace ?? {}),
             reuseCount,
             lastRequestedAt: reusedAt.toISOString(),
           },

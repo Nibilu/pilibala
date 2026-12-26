@@ -256,6 +256,9 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
   // matched risk pattern, what made it dangerous.
   const riskNote = firstNonEmptyString(payload.riskNote);
   const classifierReason = firstNonEmptyString(payload.classifierReason);
+  // AMB-533: untracked-file cards tell the person how to convert the target
+  // into a traceable (auto-approvable) one instead of repeating the card.
+  const traceHint = firstNonEmptyString(payload.traceHint);
   const recommendedAction = firstNonEmptyString(payload.recommendedAction);
   const nextActionOnApproval = firstNonEmptyString(payload.nextActionOnApproval);
   const proposedComment = firstNonEmptyString(payload.proposedComment);
@@ -288,6 +291,12 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
         <p className="text-xs text-muted-foreground">
           Why a person decides this: <span className="font-mono">{classifierReason}</span>
         </p>
+      )}
+      {traceHint && (
+        <div className="rounded-lg border border-border/60 bg-background/60 px-3.5 py-3">
+          <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-muted-foreground">Untracked file</p>
+          <MarkdownBody className="mt-1 leading-6 text-foreground">{traceHint}</MarkdownBody>
+        </div>
       )}
       {recommendedAction && (
         <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3.5 py-3">

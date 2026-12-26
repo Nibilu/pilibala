@@ -1379,10 +1379,12 @@ describe("awaitBoardToolApproval", () => {
         await expect(classifyToolApprovalRequest(worktreeEdit, repo)).resolves.toEqual({
           kind: "reversible_edit", reason: "reversible_edit",
         });
-        // A brand-new file in the worktree is untracked at write time — stays with a person.
+        // A brand-new file in the worktree is untracked at write time — stays
+        // with a person, and carries the resolved path for the AMB-533
+        // path-scoped session memory.
         await expect(classifyToolApprovalRequest(
           { toolName: `Approve edit: ${join(worktreeRoot, "src", "new.ts")}`, command: null }, repo,
-        )).resolves.toEqual({ kind: "manual", reason: "untracked_target" });
+        )).resolves.toEqual({ kind: "manual", reason: "untracked_target", targetPath: join(worktreeRoot, "src", "new.ts") });
         // A tracked path outside the workspace boundary stays with a person.
         await expect(classifyToolApprovalRequest(
           { toolName: `Approve edit: ${join(repo, "..", "elsewhere.ts")}`, command: null }, repo,
@@ -1511,6 +1513,195 @@ describe("awaitBoardToolApproval", () => {
       } finally {
         await rm(repo, { recursive: true, force: true });
       }
+    }, 20_000);
+
+    it("opens one card per untracked file and answers same-run repeats by path (AMB-533)", async () => {
+      const { execSync } = await import("node:child_process");
+      const { company, agent, issue, run } = await seed();
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-amb533-"));
+      try {
+        execSync(
+          "git init -q -b main && git config user.email t@t.local && git config user.name t"
+          + " && mkdir -p src && echo hi > src/a.ts && git add src/a.ts && git commit -qm init",
+          { cwd: repo, stdio: "ignore" },
+        );
+        const gate = {
+          companyId: company.id, agentId: agent.id, agentName: agent.name,
+          runId: run.id, issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        };
+
+        // First write to the brand-new file opens ONE card, self-described
+        // with the resolved path and the git-add trace hint.
+        const first = awaitBoardToolApproval(db, gate, {
+          toolName: "Approve edit: src/new.ts", command: null, requestId: "amb533-1",
+          choices: ["allow_once", "allow_always", "cancel"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const [card] = await db.select().from(approvals);
+        expect(card.status).toBe("pending");
+        expect(card.payload).toMatchObject({
+          classifierReason: "untracked_target",
+          untrackedTargetPath: join(repo, "src", "new.ts"),
+        });
+        expect(String((card.payload as Record<string, unknown>).traceHint))
+          .toContain(`git add -- ${join(repo, "src", "new.ts")}`);
+
+        // A differently-phrased request for the SAME file (other tool, other
+        // spelling) reuses the open card instead of stacking a second one.
+        const second = awaitBoardToolApproval(db, gate, {
+          toolName: "write_file", command: "src/./new.ts", requestId: "amb533-2",
+          choices: ["allow_once", "allow_always", "cancel"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        expect(await db.select().from(approvals)).toHaveLength(1);
+        const [reused] = await db.select().from(approvals);
+        expect(reused.payload).toMatchObject({ reuseCount: 1 });
+
+        // The person approves → the run's next write to the same file is
+        // answered by the path-scoped session grant, still without a new card.
+        await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+        await expect(first).resolves.toEqual({ choice: "allow_always" });
+        await expect(second).resolves.toEqual({ choice: "allow_always" });
+        const third = await awaitBoardToolApproval(db, gate, {
+          toolName: "Approve edit: src/new.ts", command: null, requestId: "amb533-3",
+          choices: ["allow_once", "allow_always", "cancel"],
+        });
+        expect(third).toEqual({ choice: "allow_always" });
+        expect(await db.select().from(approvals)).toHaveLength(1);
+
+        // Acceptance: once the file is git-tracked, its edits auto-approve as
+        // reversible and no card opens at all.
+        execSync("touch src/new.ts && git add src/new.ts", { cwd: repo, stdio: "ignore" });
+        const tracked = await awaitBoardToolApproval(db, gate, {
+          toolName: "Approve edit: src/new.ts", command: null, requestId: "amb533-4",
+          choices: ["allow_once", "reject_once", "cancel"],
+        });
+        expect(tracked).toEqual({ choice: "allow_once" });
+        const rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(2);
+        const autoRow = rows.find((candidate) => candidate.id !== card.id)!;
+        expect(autoRow.status).toBe("approved");
+        expect(autoRow.payload).toMatchObject({ autoApproved: true, classifierReason: "reversible_edit" });
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 40_000);
+
+    it("a deny on the untracked file stops the path session memory (AMB-533)", async () => {
+      const { execSync } = await import("node:child_process");
+      const { company, agent, run } = await seed();
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-amb533-deny-"));
+      try {
+        execSync(
+          "git init -q -b main && git config user.email t@t.local && git config user.name t",
+          { cwd: repo, stdio: "ignore" },
+        );
+        const gate = { companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, workspaceCwd: repo };
+        const first = awaitBoardToolApproval(db, gate, {
+          toolName: "Approve edit: secret.ts", command: null, requestId: "amb533-deny-1",
+          choices: ["allow_once", "reject_once", "cancel"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const [card] = await db.select().from(approvals);
+        await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+        await expect(first).resolves.toEqual({ choice: "deny" });
+
+        // The deny is the newest human signal — the next write to the same
+        // file opens a fresh card instead of being answered by the memory.
+        const second = awaitBoardToolApproval(db, gate, {
+          toolName: "write_file", command: "./secret.ts", requestId: "amb533-deny-2",
+          choices: ["allow_once", "reject_once", "cancel"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(2);
+        const fresh = rows.find((candidate) => candidate.id !== card.id)!;
+        expect(fresh.status).toBe("pending");
+        await db.update(approvals).set({ status: "cancelled", decidedAt: new Date() }).where(eq(approvals.id, fresh.id));
+        await expect(second).resolves.toBeNull();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 40_000);
+
+    it("bounds the untracked-target session memory to the deciding run's lifetime (AMB-533)", async () => {
+      const { execSync } = await import("node:child_process");
+      const { company, agent, run } = await seed();
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-amb533-run-"));
+      try {
+        execSync(
+          "git init -q -b main && git config user.email t@t.local && git config user.name t",
+          { cwd: repo, stdio: "ignore" },
+        );
+        const gate = { companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, workspaceCwd: repo };
+        const first = awaitBoardToolApproval(db, gate, {
+          toolName: "Approve edit: out.log", command: null, requestId: "amb533-run-1",
+          choices: ["allow_once", "reject_once", "cancel"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const [card] = await db.select().from(approvals);
+        await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+        // A plain approve on an allow_once-only lane maps to the single shot.
+        await expect(first).resolves.toEqual({ choice: "once" });
+
+        // While the deciding run lives, a later run's differently-phrased
+        // write to the same file is still answered by the session memory.
+        const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+        const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+        const repeat = await awaitBoardToolApproval(db, { ...gate, runId: run2.id }, {
+          toolName: "write_file", command: "./out.log", requestId: "amb533-run-2",
+          choices: ["allow_once", "reject_once", "cancel"],
+        });
+        expect(repeat).toEqual({ choice: "allow_once" });
+        expect(await db.select().from(approvals)).toHaveLength(1);
+
+        // The deciding run ends → the memory dies with it and a fresh card opens.
+        await db.update(heartbeatRuns).set({ status: "timed_out" }).where(eq(heartbeatRuns.id, run.id));
+        const [wake3] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+        const [run3] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake3.id, status: "running", runtimeMode: "legacy" }).returning();
+        const after = awaitBoardToolApproval(db, { ...gate, runId: run3.id }, {
+          toolName: "Approve edit: out.log", command: null, requestId: "amb533-run-3",
+          choices: ["allow_once", "reject_once", "cancel"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(2);
+        const fresh = rows.find((candidate) => candidate.id !== card.id)!;
+        expect(fresh.status).toBe("pending");
+        await db.update(approvals).set({ status: "cancelled", decidedAt: new Date() }).where(eq(approvals.id, fresh.id));
+        await expect(after).resolves.toBeNull();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 60_000);
+
+    it("never routes a hardline edit target through the untracked-path memory (AMB-533)", async () => {
+      const { company, agent, run } = await seed();
+      // A resolved grant exists for the sensitive path — but the target is
+      // hardline, so the path memory must never answer it.
+      const [grant] = await db.insert(approvals).values({
+        companyId: company.id,
+        type: "request_board_approval",
+        requestedByAgentId: agent.id,
+        status: "approved",
+        decidedAt: new Date(),
+        payload: {
+          toolName: "Approve edit: ~/.ssh/authorized_keys", command: null,
+          decision: "allow_always", runId: run.id,
+          untrackedTargetPath: "/home/amber/.ssh/authorized_keys",
+        },
+      }).returning();
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, workspaceCwd: "/home/amber",
+      }, { toolName: "Approve edit: /home/amber/.ssh/authorized_keys", command: null, requestId: "amb533-hl-1", choices: ["allow_once", "allow_always", "cancel"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(2);
+      const card = rows.find((candidate) => candidate.id !== grant.id)!;
+      expect(card.status).toBe("pending");
+      expect(card.payload).toMatchObject({ classifierReason: "hardline_pattern" });
+      await db.update(approvals).set({ status: "cancelled", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+      await expect(repeat).resolves.toBeNull();
     }, 20_000);
   });
 });
