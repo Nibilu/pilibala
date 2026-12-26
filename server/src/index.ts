@@ -67,6 +67,7 @@ import {
 } from "./services/native-runtime/native-workspace-sync-retention.js";
 import { markGitRestorePointExpired } from "./services/git-restore-point-storage.js";
 import { subscribeAllCompanyLiveEvents } from "./services/live-events.js";
+import { closeOrphanedPendingToolApprovalCards } from "./services/approvals-startup-reconciliation.js";
 import { DELIVERY_QUEUES } from "./services/delivery-work-notifications.js";
 import { registerBudgetEnforcementWork, registerCostAccountingWork } from "./services/budget-enforcement-worker.js";
 import { caseHandoffDeliveryService } from "./services/case-handoff-delivery.js";
@@ -1655,6 +1656,16 @@ async function startServerWithDatabaseTeardown(
     ? registerGatewayCredentialExpiryWork(deliveryWork, app.locals.toolGateway,
       () => !isIdleTaskDrainActive() && !heartbeatSchedulerStopped && !isWarmStandby()).ready
     : app.locals.toolGateway.cleanupExpiredSessions()).catch((err: unknown) => logger.error({ err }, "startup gateway token cleanup failed"))));
+  // AMB-532 R1: a restart kills the in-process tool-approval wait loop, so a
+  // pending card can outlive its waiters (AMB-528's close-out only fires while
+  // the waiting process is alive). Close the orphans once at startup.
+  trackHeartbeatSchedulerWork(startupTimeline.background("approval_cards", () => timeStartupRecovery("approval_cards", async () => {
+    const reconciled = await closeOrphanedPendingToolApprovalCards(db);
+    if (reconciled.closed > 0) {
+      logger.info({ closed: reconciled.closed, scanned: reconciled.scanned },
+        "startup reconciliation closed stranded tool-approval cards");
+    }
+  }).catch((err: unknown) => logger.error({ err }, "startup approval card reconciliation failed"))));
   // Provider tasks outlive calls, restarts, and deploys; polling resumes from
   // the rows. Tool calls create tasks whether or not heartbeats are scheduled,
   // so recovery always runs; only waking an agent needs the scheduler.
