@@ -37,7 +37,7 @@ import {
 } from "@pilibalaai/shared";
 import { DELIVERY_QUEUES, notifyDeliveryWork } from "../../delivery-work-notifications.js";
 import { logger } from "../../../middleware/logger.js";
-import { secretService } from "../../secrets.js";
+import { normalizeSecretKey, secretService } from "../../secrets.js";
 import { singleFlight } from "../single-flight.js";
 import type { ActorInfo } from "../types.js";
 import {
@@ -102,11 +102,31 @@ function tokenNameForCompany(companyId: string): string {
   return scopeForCompany(companyId);
 }
 
-function errorMessage(error: unknown): string {
+// AMB-516 G1 — per-user broker scope. Each company user gets an independent
+// scope so broker-side attribution and authorization can be per person.
+export function scopeForUser(companyId: string, userId: string): string {
+  return `pilibala-${companyId.slice(0, 8)}-u-${userId.slice(0, 8)}`;
+}
+
+export function tokenNameForUser(companyId: string, userId: string): string {
+  return scopeForUser(companyId, userId);
+}
+
+/**
+ * Vault key of the system-purpose secret holding a user's broker token value
+ * (AMB-516 G1). The full user id keeps the key company-unique without
+ * collision risk; the value itself is server-only (system purpose), so agents
+ * can never resolve it.
+ */
+export function connectorBrokerUserTokenSecretKey(userId: string): string {
+  return normalizeSecretKey(`connector_broker_user_token_${userId}`);
+}
+
+export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 500) : String(error);
 }
 
-function errorCode(error: unknown): string {
+export function errorCode(error: unknown): string {
   if (error instanceof ConnectorBrokerClientError) return error.code;
   if (error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string") {
     return (error as { code: string }).code;
@@ -114,56 +134,67 @@ function errorCode(error: unknown): string {
   return "enrollment_failed";
 }
 
-function isTransientError(error: unknown): boolean {
+export function isTransientError(error: unknown): boolean {
   return error instanceof ConnectorBrokerClientError && error.transient;
 }
 
-/** Invalid manual-restore input (G6 paste fallback); the route maps it to 400. */
-export class ConnectorBrokerManualRestoreError extends Error {}
-
-/** The broker connection this service manages is recognized by its source app. */
-export function isConnectorBrokerConnection(config: Record<string, unknown> | null | undefined): boolean {
-  return config?.sourceTemplateKey === BROKER_APP_SLUG;
+/** Read-trigger backoff after a failed operation: 1m → 5m → 30m → 2h cap. */
+export function connectorBrokerReadThrottleDelayMs(failureCount: number): number {
+  return READ_TRIGGER_THROTTLE_MS[Math.min(Math.max(failureCount, 1), READ_TRIGGER_THROTTLE_MS.length) - 1];
 }
 
-export function createConnectorBrokerEnrollment(
+/** Inbox escalation through the tool-connection-health delivery queues. */
+export async function escalateConnectorBrokerToInbox(db: Db, companyId: string, message: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await notifyDeliveryWork(tx, DELIVERY_QUEUES.toolConnectionHealth, companyId);
+    await notifyDeliveryWork(tx, DELIVERY_QUEUES.toolReviewRecovery, companyId);
+    void message;
+  });
+}
+
+/**
+ * The connection's MCP endpoint: the env override when it points at a host in
+ * the curated app's urlPatterns, otherwise the definition's fixed URL.
+ */
+export function resolveConnectorBrokerMcpUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const definition = getConnectableAppDefinition(BROKER_APP_SLUG);
+  if (!definition) throw new Error("The open-connector app definition is not registered");
+  const override = env[CONNECTOR_BROKER_MCP_URL_ENV]?.trim();
+  if (override) {
+    if (!getAppDefinitionForUrl(override, [definition])) {
+      throw new Error(
+        `${CONNECTOR_BROKER_MCP_URL_ENV} does not match the open-connector app's urlPatterns; refusing to enroll against an unknown host`,
+      );
+    }
+    return override;
+  }
+  const fixed = definition.methods.find((method) => method.key === BROKER_METHOD_KEY)?.defaults?.serverUrl;
+  if (!fixed) throw new Error("The open-connector mcp method has no default serverUrl");
+  return fixed;
+}
+
+export type ConnectorBrokerAdminSessionOptions = {
+  env?: NodeJS.ProcessEnv;
+  /** Test seam: replace the retry delay (defaults to a real timer). */
+  delay?: (ms: number) => Promise<void>;
+  /** Test seam: build the broker client instead of the default HTTP one. */
+  createBrokerClient?: (input: { baseUrl: string; adminToken: string }) => ConnectorBrokerClient;
+};
+
+/**
+ * Shared broker admin access used by the company enrollment (S5a) and the
+ * per-user token service (AMB-516 G1): admin-token resolution (company secret
+ * wins over the instance env fallback), client construction, and the fixed
+ * transient retry policy (≤3 attempts, 1s/2s backoff).
+ */
+export function createConnectorBrokerAdminSession(
   db: Db,
-  toolAccess: ConnectorBrokerToolAccess,
-  options: ConnectorBrokerEnrollmentOptions = {},
+  options: ConnectorBrokerAdminSessionOptions = {},
 ) {
-  const now = options.now ?? (() => new Date());
   const env = options.env ?? process.env;
   const delay = options.delay ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.()));
   const secrets = secretService(db);
-  const flights = new Map<string, Promise<unknown>>();
 
-  function brokerAppDefinition() {
-    const definition = getConnectableAppDefinition(BROKER_APP_SLUG);
-    if (!definition) throw new Error("The open-connector app definition is not registered");
-    return definition;
-  }
-
-  /**
-   * The connection's MCP endpoint: the env override when it points at a host
-   * in the curated app's urlPatterns, otherwise the definition's fixed URL.
-   */
-  function resolveBrokerMcpUrl(): string {
-    const definition = brokerAppDefinition();
-    const override = env[CONNECTOR_BROKER_MCP_URL_ENV]?.trim();
-    if (override) {
-      if (!getAppDefinitionForUrl(override, [definition])) {
-        throw new Error(
-          `${CONNECTOR_BROKER_MCP_URL_ENV} does not match the open-connector app's urlPatterns; refusing to enroll against an unknown host`,
-        );
-      }
-      return override;
-    }
-    const fixed = definition.methods.find((method) => method.key === BROKER_METHOD_KEY)?.defaults?.serverUrl;
-    if (!fixed) throw new Error("The open-connector mcp method has no default serverUrl");
-    return fixed;
-  }
-
-  /** Admin token: the company secret wins over the instance env fallback. */
   async function resolveAdminToken(companyId: string): Promise<{ token: string; source: "company_secret" | "env" } | null> {
     const secret = await secrets.getByKey(companyId, CONNECTOR_BROKER_ADMIN_SECRET_KEY);
     if (secret) {
@@ -181,6 +212,63 @@ export function createConnectorBrokerEnrollment(
     }
     const fromEnv = env[CONNECTOR_BROKER_ADMIN_TOKEN_ENV]?.trim();
     return fromEnv ? { token: fromEnv, source: "env" } : null;
+  }
+
+  function brokerClientFor(adminToken: string, mcpUrl: string): ConnectorBrokerClient {
+    const baseUrl = new URL(mcpUrl).origin;
+    const create = options.createBrokerClient ?? createConnectorBrokerClient;
+    return create({ baseUrl, adminToken });
+  }
+
+  /** Run one broker interaction with the fixed transient retry policy. */
+  async function withRetries<T>(operation: () => Promise<T>, label: string): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        lastError = error;
+        if (!isTransientError(error) || attempt === MAX_ATTEMPTS) break;
+        logger.warn(
+          { attempt, label, code: errorCode(error) },
+          "Connector broker enrollment retrying transient failure",
+        );
+        await delay(RETRY_BACKOFF_MS[attempt - 1]!);
+      }
+    }
+    throw lastError;
+  }
+
+  return { resolveAdminToken, brokerClientFor, withRetries, env, delay };
+}
+
+/** Invalid manual-restore input (G6 paste fallback); the route maps it to 400. */
+export class ConnectorBrokerManualRestoreError extends Error {}
+
+/** The broker connection this service manages is recognized by its source app. */
+export function isConnectorBrokerConnection(config: Record<string, unknown> | null | undefined): boolean {
+  return config?.sourceTemplateKey === BROKER_APP_SLUG;
+}
+
+export function createConnectorBrokerEnrollment(
+  db: Db,
+  toolAccess: ConnectorBrokerToolAccess,
+  options: ConnectorBrokerEnrollmentOptions = {},
+) {
+  const now = options.now ?? (() => new Date());
+  const admin = createConnectorBrokerAdminSession(db, options);
+  const env = admin.env;
+  const secrets = secretService(db);
+  const flights = new Map<string, Promise<unknown>>();
+
+  function brokerAppDefinition() {
+    const definition = getConnectableAppDefinition(BROKER_APP_SLUG);
+    if (!definition) throw new Error("The open-connector app definition is not registered");
+    return definition;
+  }
+
+  function resolveBrokerMcpUrl(): string {
+    return resolveConnectorBrokerMcpUrl(env);
   }
 
   async function loadRow(companyId: string): Promise<EnrollmentRow> {
@@ -240,32 +328,19 @@ export function createConnectorBrokerEnrollment(
     await saveRow(companyId, { metadata: { ...row.metadata, operations } });
   }
 
-  /** Inbox escalation through the tool-connection-health delivery queue. */
-  async function escalateToInbox(companyId: string, message: string): Promise<void> {
-    await db.transaction(async (tx) => {
-      await notifyDeliveryWork(tx, DELIVERY_QUEUES.toolConnectionHealth, companyId);
-      await notifyDeliveryWork(tx, DELIVERY_QUEUES.toolReviewRecovery, companyId);
-      void message;
-    });
-  }
-
   /**
    * Escalate a failure once per distinct failure key: a repeat of the same
    * failure stays quiet until recovery (or a different failure) clears it.
    */
   async function escalateOnce(row: EnrollmentRow, failureKey: string, message: string): Promise<EnrollmentRow> {
     if (row.escalatedFailureKey === failureKey) return row;
-    await escalateToInbox(row.companyId, message);
+    await escalateConnectorBrokerToInbox(db, row.companyId, message);
     return saveRow(row.companyId, { escalatedFailureKey: failureKey, escalatedAt: now() });
-  }
-
-  function readThrottleDelayMs(failureCount: number): number {
-    return READ_TRIGGER_THROTTLE_MS[Math.min(Math.max(failureCount, 1), READ_TRIGGER_THROTTLE_MS.length) - 1];
   }
 
   async function markFailure(row: EnrollmentRow, error: unknown, failureKey: string): Promise<EnrollmentRow> {
     const failureCount = row.failureCount + 1;
-    const nextAttemptAt = new Date(now().getTime() + readThrottleDelayMs(failureCount));
+    const nextAttemptAt = new Date(now().getTime() + connectorBrokerReadThrottleDelayMs(failureCount));
     const message = errorMessage(error);
     const code = errorCode(error);
     const updated = await saveRow(row.companyId, {
@@ -300,31 +375,6 @@ export function createConnectorBrokerEnrollment(
       // entries recorded between the row load and this save.
       metadata: extra.metadata ? { ...current.metadata, ...extra.metadata } : { ...current.metadata },
     });
-  }
-
-  /** Run one broker interaction with the fixed transient retry policy. */
-  async function withRetries<T>(operation: () => Promise<T>, label: string): Promise<T> {
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-      try {
-        return await operation();
-      } catch (error) {
-        lastError = error;
-        if (!isTransientError(error) || attempt === MAX_ATTEMPTS) break;
-        logger.warn(
-          { attempt, label, code: errorCode(error) },
-          "Connector broker enrollment retrying transient failure",
-        );
-        await delay(RETRY_BACKOFF_MS[attempt - 1]!);
-      }
-    }
-    throw lastError;
-  }
-
-  function brokerClientFor(adminToken: string, mcpUrl: string): ConnectorBrokerClient {
-    const baseUrl = new URL(mcpUrl).origin;
-    const create = options.createBrokerClient ?? createConnectorBrokerClient;
-    return create({ baseUrl, adminToken });
   }
 
   /**
@@ -438,7 +488,7 @@ export function createConnectorBrokerEnrollment(
     const [company] = await db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).limit(1);
     if (!company) throw new Error("Company not found for connector broker enrollment");
 
-    const adminToken = await resolveAdminToken(companyId);
+    const adminToken = await admin.resolveAdminToken(companyId);
     if (!adminToken) {
       const updated = await saveRow(companyId, {
         status: "waiting_credentials",
@@ -458,7 +508,7 @@ export function createConnectorBrokerEnrollment(
     const mcpUrl = resolveBrokerMcpUrl();
     const scope = scopeForCompany(companyId);
     const tokenName = tokenNameForCompany(companyId);
-    const client = brokerClientFor(adminToken.token, mcpUrl);
+    const client = admin.brokerClientFor(adminToken.token, mcpUrl);
 
     try {
       // Idempotency: find our token by scope (immutable and company-unique on
@@ -466,7 +516,7 @@ export function createConnectorBrokerEnrollment(
       // verify the stored credential actually works before reusing it; a dead
       // credential is rotated. The list call doubles as the broker liveness
       // probe (admin-scoped; /v1/health needs the runtime token).
-      const tokens = await withRetries(() => client.listTokens(), "list runtime tokens");
+      const tokens = await admin.withRetries(() => client.listTokens(), "list runtime tokens");
       const existing = tokens.find((token) => token.scope === scope);
       let token: ConnectorBrokerTokenSummary;
       let tokenValue: string;
@@ -476,12 +526,12 @@ export function createConnectorBrokerEnrollment(
       } else {
         if (existing) {
           // A stale record with a lost secret value: revoke and mint fresh.
-          await withRetries(() => client.revokeToken(existing.id), "revoke stale runtime token").catch((error) => {
+          await admin.withRetries(() => client.revokeToken(existing.id), "revoke stale runtime token").catch((error) => {
             // A 404 here means the token is already gone — safe to proceed.
             if (!(error instanceof ConnectorBrokerClientError) || error.code !== "broker_token_not_found") throw error;
           });
         }
-        const created = await withRetries(
+        const created = await admin.withRetries(
           () => client.createToken({ name: tokenName, scope, allowConnect: true }),
           "mint runtime token",
         );
@@ -612,7 +662,7 @@ export function createConnectorBrokerEnrollment(
   async function rotate(companyId: string, input: { reason?: string; operator?: OperatorRef } = {}): Promise<EnrollmentSnapshot> {
     return singleFlight(flights, companyId, async () => {
       const row = await loadRow(companyId);
-      const adminToken = await resolveAdminToken(companyId);
+      const adminToken = await admin.resolveAdminToken(companyId);
       if (!adminToken) {
         const updated = await saveRow(companyId, {
           status: "waiting_credentials",
@@ -624,9 +674,9 @@ export function createConnectorBrokerEnrollment(
       const mcpUrl = row.brokerMcpUrl ?? resolveBrokerMcpUrl();
       const scope = row.brokerScope ?? scopeForCompany(companyId);
       const tokenName = row.brokerTokenName ?? tokenNameForCompany(companyId);
-      const client = brokerClientFor(adminToken.token, mcpUrl);
+      const client = admin.brokerClientFor(adminToken.token, mcpUrl);
       try {
-        const created = await withRetries(
+        const created = await admin.withRetries(
           () => client.createToken({ name: tokenName, scope, allowConnect: true }),
           "rotate: mint runtime token",
         );
@@ -637,7 +687,7 @@ export function createConnectorBrokerEnrollment(
           await saveRow(companyId, { connectionId });
         }
         if (row.brokerTokenId && row.brokerTokenId !== created.record.id) {
-          await withRetries(() => client.revokeToken(row.brokerTokenId!), "rotate: revoke previous token").catch((error) => {
+          await admin.withRetries(() => client.revokeToken(row.brokerTokenId!), "rotate: revoke previous token").catch((error) => {
             if (!(error instanceof ConnectorBrokerClientError) || error.code !== "broker_token_not_found") throw error;
           });
         }
@@ -695,11 +745,11 @@ export function createConnectorBrokerEnrollment(
 
   /** Admin-authenticated broker health probe for operator tooling. */
   async function brokerHealth(companyId: string): Promise<{ ok: true; baseUrl: string; tokenSource: "company_secret" | "env" | "none" }> {
-    const adminToken = await resolveAdminToken(companyId);
+    const adminToken = await admin.resolveAdminToken(companyId);
     const mcpUrl = resolveBrokerMcpUrl();
     const baseUrl = new URL(mcpUrl).origin;
     if (!adminToken) return { ok: true, baseUrl, tokenSource: "none" };
-    const client = brokerClientFor(adminToken.token, mcpUrl);
+    const client = admin.brokerClientFor(adminToken.token, mcpUrl);
     await client.health();
     return { ok: true, baseUrl, tokenSource: adminToken.source };
   }

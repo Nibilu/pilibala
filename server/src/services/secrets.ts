@@ -121,6 +121,15 @@ const COMING_SOON_SECRET_PROVIDERS: ReadonlySet<SecretProvider> = new Set([
 const FALLBACK_ADAPTER_SCHEMA_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> = {
   hermes_gateway: ["apiKey"],
 };
+/**
+ * Server-only system secret purposes (AMB-508 tailscale, AMB-516 broker user
+ * tokens). Each purpose locks its secret row to the matching server-side
+ * consumer: the value never appears on the Secrets page, can never be bound to
+ * an agent or environment credential, and only `resolveSystemSecretValue` with
+ * the same purpose resolves it.
+ */
+export type SystemSecretPurpose = "tailscale_network" | "connector_broker_user_token";
+
 const USER_SECRET_DEFINITION_KEY_UNIQUE_CONSTRAINT = "user_secret_definitions_company_key_uq";
 const USER_SECRET_VALUE_UNIQUE_CONSTRAINT = "company_secrets_user_definition_owner_uq";
 // The unique index on (secretId, version). A concurrent rotation that inserts the
@@ -1431,7 +1440,7 @@ export function secretService(db: Db | DbTransaction) {
     options?: SecretResolutionOptions,
     readOnlyEnvironmentInspection = false,
     preloaded?: { secret: typeof companySecrets.$inferSelect; version: typeof companySecretVersions.$inferSelect | null },
-    systemPurpose?: "tailscale_network",
+    systemPurpose?: SystemSecretPurpose,
   ): Promise<RuntimeSecretResolution> {
     const bindingContext = options?.bindingContext;
     const accessContext = options?.accessContext ?? bindingContext;
@@ -2319,7 +2328,7 @@ export function secretService(db: Db | DbTransaction) {
     },
     actor?: { userId?: string | null; agentId?: string | null },
     instanceOwner?: InstanceSecretOwner,
-    systemPurpose?: "tailscale_network",
+    systemPurpose?: SystemSecretPurpose,
   ) {
     const existing = instanceOwner ? null : await getByName(companyId, input.name);
     if (existing) throw conflict(`Secret already exists: ${input.name}`);
@@ -4838,11 +4847,11 @@ export function secretService(db: Db | DbTransaction) {
     getByName,
     getByKey,
     resolveSecretValue,
-    resolveSystemSecretValue: async (companyId: string, secretId: string, version: number | "latest", purpose: "tailscale_network", consumerId: string) =>
+    resolveSystemSecretValue: async (companyId: string, secretId: string, version: number | "latest", purpose: SystemSecretPurpose, consumerId: string) =>
       (await resolveSecretValueInternal(companyId, secretId, version, {
         accessContext: { consumerType: "system", consumerId, actorType: "system", actorId: null },
       }, false, undefined, purpose)).value,
-    createSystemSecret: async (companyId: string, input: Parameters<typeof createSecretUnlocked>[1], purpose: "tailscale_network",
+    createSystemSecret: async (companyId: string, input: Parameters<typeof createSecretUnlocked>[1], purpose: SystemSecretPurpose,
       actor?: { userId?: string | null; agentId?: string | null }) =>
       withAccountHomeSecretMutationLock(undefined, companyId, async () => {
         if (input.value) await assertAccountHomeCacheDirStillValid(undefined, companyId, input.value);
