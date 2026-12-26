@@ -31,6 +31,7 @@ import { assertAssignableAgent } from "./agent-assignability.js";
 import { authorizationService, type AuthorizationActor, type AuthorizationResource } from "./authorization.js";
 import { ensureHumanRoleDefaultGrants } from "./principal-access-compatibility.js";
 import { deleteGoogleContentWhenAccessEnds } from "./tool-access/connections/google-content-retention.js";
+import { logger } from "../middleware/logger.js";
 
 type MembershipRow = typeof companyMemberships.$inferSelect;
 type GrantInput = {
@@ -44,6 +45,35 @@ type MemberArchiveInput = {
     assigneeUserId?: string | null;
   } | null;
 };
+
+/**
+ * Fired after a membership transaction commits a human user's company access
+ * ending (archive, suspension, or removal from company access). The
+ * tool-access wiring registers a listener here (AMB-516 G1) that revokes the
+ * departing user's OpenConnector Broker scope token; membership cleanup owns
+ * the lifecycle event, the broker module owns the revoke.
+ */
+type MembershipAccessEndedListener = (companyId: string, userId: string) => void | Promise<void>;
+let membershipAccessEndedListener: MembershipAccessEndedListener | null = null;
+
+export function setMembershipAccessEndedListener(listener: MembershipAccessEndedListener | null): void {
+  membershipAccessEndedListener = listener;
+}
+
+function fireMembershipAccessEnded(companyId: string, userId: string): void {
+  const listener = membershipAccessEndedListener;
+  if (!listener) return;
+  try {
+    const result = listener(companyId, userId);
+    if (result instanceof Promise) {
+      result.catch((error) => {
+        logger.warn({ companyId, userId, error: error instanceof Error ? error.message : String(error) }, "Membership access ended listener failed");
+      });
+    }
+  } catch (error) {
+    logger.warn({ companyId, userId, error: error instanceof Error ? error.message : String(error) }, "Membership access ended listener failed");
+  }
+}
 
 export function accessService(db: Db) {
   const authorization = authorizationService(db);
@@ -549,7 +579,8 @@ export function accessService(db: Db) {
     },
     grantedByUserId: string | null,
   ) {
-    return memberAccessTransaction(async (tx) => {
+    let endedAccessUserId: string | null = null;
+    const result = await memberAccessTransaction(async (tx) => {
       await tx.execute(sql`
         select ${companyMemberships.id}
         from ${companyMemberships}
@@ -607,6 +638,7 @@ export function accessService(db: Db) {
       const now = new Date();
       if (existing.status === "active" && nextStatus !== "active" && existing.principalType === "user") {
         await sweepMemberConnectionAccess(tx, companyId, existing.principalId, now);
+        endedAccessUserId = existing.principalId;
       }
       const updated = await tx
         .update(companyMemberships)
@@ -645,6 +677,8 @@ export function accessService(db: Db) {
 
       return updated;
     });
+    if (endedAccessUserId) fireMembershipAccessEnded(companyId, endedAccessUserId);
+    return result;
   }
 
   async function assertCanRemoveActiveOwner(
@@ -711,7 +745,8 @@ export function accessService(db: Db) {
   }
 
   async function archiveMember(companyId: string, memberId: string, input: MemberArchiveInput = {}) {
-    return memberAccessTransaction(async (tx) => {
+    let endedAccessUserId: string | null = null;
+    const result = await memberAccessTransaction(async (tx) => {
       await tx.execute(sql`
         select ${companyMemberships.id}
         from ${companyMemberships}
@@ -750,6 +785,7 @@ export function accessService(db: Db) {
 
       const now = new Date();
       await sweepMemberConnectionAccess(tx, companyId, existing.principalId, now);
+      endedAccessUserId = existing.principalId;
       const assignmentPatch = {
         assigneeAgentId: input.reassignment?.assigneeAgentId ?? null,
         assigneeUserId: input.reassignment?.assigneeUserId ?? null,
@@ -809,6 +845,8 @@ export function accessService(db: Db) {
         reassignedIssueCount: resetInProgress.length + reassigned.length,
       };
     });
+    if (endedAccessUserId) fireMembershipAccessEnded(companyId, endedAccessUserId);
+    return result;
   }
 
   async function promoteInstanceAdmin(userId: string) {
@@ -850,6 +888,7 @@ export function accessService(db: Db) {
     options: { actorUserId?: string | null } = {},
   ) {
     const target = new Set(companyIds);
+    const endedAccessCompanyUsers: Array<{ companyId: string; userId: string }> = [];
 
     await memberAccessTransaction(async (tx) => {
       // Serialize every company-access removal/reactivation with personal OAuth
@@ -899,6 +938,7 @@ export function accessService(db: Db) {
         const now = new Date();
         for (const membership of toArchive) {
           await sweepMemberConnectionAccess(tx, membership.companyId, membership.principalId, now);
+          endedAccessCompanyUsers.push({ companyId: membership.companyId, userId: membership.principalId });
         }
         await tx
           .update(companyMemberships)
@@ -945,6 +985,10 @@ export function accessService(db: Db) {
         });
       }
     });
+
+    for (const ended of endedAccessCompanyUsers) {
+      fireMembershipAccessEnded(ended.companyId, ended.userId);
+    }
 
     return listUserCompanyAccess(userId);
   }
@@ -1154,7 +1198,8 @@ export function accessService(db: Db) {
       status?: "pending" | "active" | "suspended";
     },
   ) {
-    return memberAccessTransaction(async (tx) => {
+    let endedAccessUserId: string | null = null;
+    const result = await memberAccessTransaction(async (tx) => {
       await tx.execute(sql`
         select ${companyMemberships.id}
         from ${companyMemberships}
@@ -1216,6 +1261,7 @@ export function accessService(db: Db) {
         nextStatus === "suspended"
       ) {
         await sweepMemberConnectionAccess(tx, companyId, existing.principalId, now);
+        endedAccessUserId = existing.principalId;
       }
 
       return tx
@@ -1229,6 +1275,8 @@ export function accessService(db: Db) {
         .returning()
         .then((rows) => rows[0] ?? existing);
     });
+    if (endedAccessUserId) fireMembershipAccessEnded(companyId, endedAccessUserId);
+    return result;
   }
 
   return {

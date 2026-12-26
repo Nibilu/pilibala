@@ -912,6 +912,11 @@ export function toolAccessRoutes(
     // enrollment (idempotent, single-flight, read-throttled) so the curated
     // broker card works without a manual token.
     void svc.connectorBrokerEnrollment.ensureEnrollment(companyId, { trigger: "read" }).catch(() => undefined);
+    // AMB-516 G1 — the browsing user's personal broker scope is minted on the
+    // same first touch (idempotent, single-flight per user, vault-only value).
+    if (req.actor.type === "board" && typeof req.actor.userId === "string" && req.actor.userId) {
+      void svc.connectorBrokerUserTokens.ensureUserEnrollment(companyId, req.actor.userId, { trigger: "read" }).catch(() => undefined);
+    }
     const advertisedProfiles = options.pilibalaCloudConnector === undefined
       ? await pilibalaCloudConnectorCapabilitiesFromEnv()
       : options.pilibalaCloudConnector
@@ -1899,6 +1904,11 @@ export function toolAccessRoutes(
     // broker enrollment (idempotent, single-flight, read-throttled). The
     // managed connection appears on the next browse if it is still minting.
     void svc.connectorBrokerEnrollment.ensureEnrollment(companyId, { trigger: "read" }).catch(() => undefined);
+    // AMB-516 G1 — the browsing user's personal broker scope is minted on the
+    // same first touch (idempotent, single-flight per user, vault-only value).
+    if (req.actor.type === "board" && typeof req.actor.userId === "string" && req.actor.userId) {
+      void svc.connectorBrokerUserTokens.ensureUserEnrollment(companyId, req.actor.userId, { trigger: "read" }).catch(() => undefined);
+    }
     const connections = await svc.listConnections(companyId, connectionRequestUserId(req) ?? undefined);
     const canManageConnections = await isToolConnectionManagerQuiet(req, companyId);
     let visible = filterVisibleToolConnections(connections, { userId: connectionRequestUserId(req), canManageConnections });

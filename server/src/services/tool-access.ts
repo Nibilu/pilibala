@@ -63,6 +63,8 @@ import { createToolActionReviewQueue } from "./tool-access/activity/review-queue
 import { createToolAccessAudit } from "./tool-access/audit.js";
 import { createConnectionTokenBroker } from "./tool-access/token-broker/service.js";
 import { createConnectorBrokerEnrollment, type ConnectorBrokerEnrollment } from "./tool-access/connector-broker/enrollment.js";
+import { createConnectorBrokerUserTokens, type ConnectorBrokerUserTokens } from "./tool-access/connector-broker/user-tokens.js";
+import { setMembershipAccessEndedListener } from "./access.js";
 
 import { createToolProfileService } from "./tool-access/profiles/service.js";
 import { createToolProfileResolver } from "./tool-access/profiles/resolution.js";
@@ -884,6 +886,13 @@ export function toolAccessService(
     checkConnectionHealth,
   }, { now });
   connectorBrokerEnrollment = connectorBrokerEnrollmentService;
+  // AMB-516 G1 — per-user broker scopes: a first touch of a connector surface
+  // mints the browsing user's scoped token (vault-only value), and the end of
+  // a user's company access revokes it (review O1).
+  const connectorBrokerUserTokensService = createConnectorBrokerUserTokens(db, { now });
+  setMembershipAccessEndedListener((companyId, userId) => {
+    void connectorBrokerUserTokensService.revokeUserToken(companyId, userId);
+  });
   const publishCatalog = createToolCatalogPublication(db, { now, audit, getConnectionRow, discoverTools: catalogDiscovery.discoverTools, discoverSkills: catalogDiscovery.discoverSkills, assertConnectorConnectionSetupEnabled, updateConnectionHealth, vaultGrantForConnection, ensureRuntimeSlot, enableCatalogEntriesByDefault });
   // Every catalog refresh (setup, scheduled discovery, or a read that
   // refreshes) classifies tools from the connector definition, so make sure
@@ -4354,6 +4363,9 @@ export function toolAccessService(
 
     /** AMB-508 S5a — automatic OpenConnector Broker enrollment service. */
     connectorBrokerEnrollment: connectorBrokerEnrollmentService,
+
+    /** AMB-516 G1 — per-user broker scope tokens (vault-only values). */
+    connectorBrokerUserTokens: connectorBrokerUserTokensService satisfies ConnectorBrokerUserTokens,
 
     storeConnectorOAuthSecret: createOrRotateOAuthSecret,
     resolveConnectorOAuthGrantSecret: resolveOAuthGrantSecret,
