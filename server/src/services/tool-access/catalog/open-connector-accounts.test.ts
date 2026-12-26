@@ -52,6 +52,10 @@ function buildService(overrides: {
   failBindWrite?: boolean;
   /** Rows the stubbed tool_connection_account_binds table starts with. */
   bindRows?: { accountKey: string; boundByUserId: string | null }[];
+  /** G4: when set, the stubbed agent_user_authorizations lookup returns these rows. */
+  authzRows?: { status: string; services: string[] | null }[];
+  /** G4: when set, wires the per-user broker token routing capability. */
+  brokerUserTokenValue?: (companyId: string, userId: string) => Promise<string | null>;
 } = {}) {
   const row = overrides.row === null ? null : overrides.row ?? brokerRow();
   const headers = overrides.headers === null ? {} : overrides.headers ?? { authorization: "Bearer broker-token" };
@@ -70,7 +74,11 @@ function buildService(overrides: {
     select: (fields?: Record<string, unknown>) => ({
       from: () => ({
         where: () => {
-          const result = fields && "boundByUserId" in fields ? [...bindRows] : binderName ? [{ name: binderName }] : [];
+          // The agent-authorization lookup selects without field projection;
+          // every other no-field select in these paths is unrelated to it.
+          const result = fields && "boundByUserId" in fields ? [...bindRows]
+            : !fields && overrides.authzRows ? overrides.authzRows.map((authz) => ({ companyId: "co-1", agentId: "agent-1", userId: "user-1", ...authz }))
+            : binderName ? [{ name: binderName }] : [];
           return Object.assign(Promise.resolve(result), { limit: async () => result });
         },
       }),
@@ -96,6 +104,7 @@ function buildService(overrides: {
       return row;
     },
     fetchImpl: overrides.fetchImpl,
+    brokerUserTokenValue: overrides.brokerUserTokenValue,
   });
   return { service, audits, bindWrites, bindRows, updates };
 }
@@ -231,6 +240,71 @@ describe("open-connector credential connects", () => {
     });
     const { service } = buildService({ fetchImpl });
     await service.connectOpenConnectorCustomCredential("gw-1", "wecom_bot", { values: { webhookUrl: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=x" } }, actor);
+  });
+});
+
+describe("G4 ownership-aware broker token routing", () => {
+  const userActor = { actorType: "user" as const, actorId: "user-1" };
+  // Only responsibleUserId matters for routing; the full management context shape is irrelevant here.
+  const agentActor = { actorType: "agent" as const, actorId: "agent-1", managementContext: { responsibleUserId: "user-1" } as never };
+  const tokenDep = async () => "user-runtime-token";
+
+  function apiKeyFetch(authorization: (value: string) => void) {
+    return stubFetch((_url, init) => {
+      authorization(String((init?.headers as Record<string, string>)?.authorization ?? ""));
+      return jsonResponse({ success: true, data: { service: "qq_mail", status: "connected" } });
+    });
+  }
+
+  it("routes a user actor's personal connect through their per-user broker token", async () => {
+    const seen: string[] = [];
+    const fetchImpl = apiKeyFetch((value) => seen.push(value));
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, userActor);
+    expect(seen).toEqual(["Bearer user-runtime-token"]);
+  });
+
+  it("keeps the company credential for a shared service", async () => {
+    const seen: string[] = [];
+    const fetchImpl = apiKeyFetch((value) => seen.push(value));
+    const row = brokerRow({ config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp", brokerServiceOwnership: { qq_mail: "shared" } } });
+    const { service } = buildService({ row, fetchImpl, brokerUserTokenValue: tokenDep });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, userActor);
+    expect(seen).toEqual(["Bearer broker-token"]);
+  });
+
+  it("fails closed instead of falling back to the company token when the user token is unavailable", async () => {
+    const fetchImpl = apiKeyFetch(() => {
+      throw new Error("broker must not be called");
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: async () => null });
+    await expect(service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, userActor))
+      .rejects.toMatchObject({ status: 422, details: { code: OPEN_CONNECTOR_BROKER_TOKEN_MISSING } });
+  });
+
+  it("rejects an agent without an active authorization before any broker call", async () => {
+    const fetchImpl = apiKeyFetch(() => {
+      throw new Error("broker must not be called");
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, authzRows: [] });
+    await expect(service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, agentActor))
+      .rejects.toMatchObject({ status: 403, details: { code: "agent_user_authorization_missing" } });
+  });
+
+  it("routes an authorized agent through the responsible user's broker token", async () => {
+    const seen: string[] = [];
+    const fetchImpl = apiKeyFetch((value) => seen.push(value));
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, authzRows: [{ status: "active", services: null }] });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, agentActor);
+    expect(seen).toEqual(["Bearer user-runtime-token"]);
+  });
+
+  it("keeps the company credential when the routing capability is not wired (legacy callers)", async () => {
+    const seen: string[] = [];
+    const fetchImpl = apiKeyFetch((value) => seen.push(value));
+    const { service } = buildService({ fetchImpl });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, userActor);
+    expect(seen).toEqual(["Bearer broker-token"]);
   });
 });
 

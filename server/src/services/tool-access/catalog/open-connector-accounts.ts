@@ -18,6 +18,7 @@ import {
 } from "@pilibalaai/shared";
 import { badRequest, conflict, forbidden, HttpError, notFound, unprocessable } from "../../../errors.js";
 import { connectionActorUserId } from "../actor.js";
+import { findActiveAgentUserAuthorization } from "../connector-broker/agent-authorizations.js";
 import type { ActorInfo } from "../types.js";
 import type { ToolAccessAudit } from "../audit.js";
 
@@ -128,11 +129,14 @@ export function createOpenConnectorAccounts(
     resolveCredentialHeaders,
     getConnectionRow,
     fetchImpl = fetch,
+    brokerUserTokenValue,
   }: {
     audit: ToolAccessAudit;
     resolveCredentialHeaders: (connection: typeof toolConnections.$inferSelect, actor?: ActorInfo, options?: { forceRefresh?: boolean }) => Promise<Record<string, string>>;
     getConnectionRow: (idOrUid: string, companyId?: string) => Promise<typeof toolConnections.$inferSelect>;
     fetchImpl?: OpenConnectorFetcher;
+    /** G4: resolve the acting user's per-user broker scope token (server-only value). */
+    brokerUserTokenValue?: (companyId: string, userId: string) => Promise<string | null>;
   },
 ): OpenConnectorAccountsService {
   const pairings = new Map<string, PendingPairing>();
@@ -152,7 +156,19 @@ export function createOpenConnectorAccounts(
 
 
 
-  async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string> {
+  /**
+   * G4 ownership-aware broker authorization (AMB-523 design §3.1). For a
+   * service-scoped call on a per_user service (the default), a user actor uses
+   * its own broker scope token and an agent actor must hold an active
+   * agent_user_authorizations grant for the responsible user — the user's
+   * token is then injected server-side and never exposed. Shared/everyone
+   * services, listing calls without a service, and system/plugin actors keep
+   * the stored company credential. Never falls back from a missing user token
+   * to the company token: that would leak personal scope across users.
+   */
+  async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo, service?: string | null): Promise<string> {
+    const routed = service ? await routeBrokerAuthorization(connection, actor, service) : null;
+    if (routed) return routed;
     const headers = await resolveCredentialHeaders(connection, actor);
     const authorization = headers["authorization"] ?? headers["Authorization"];
     if (!authorization) {
@@ -163,15 +179,54 @@ export function createOpenConnectorAccounts(
     return authorization;
   }
 
+  async function routeBrokerAuthorization(
+    connection: typeof toolConnections.$inferSelect,
+    actor: ActorInfo,
+    service: string,
+  ): Promise<string | null> {
+    const ownership = brokerServiceOwnershipMap(connection.config);
+    if ((ownership[service] ?? OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT) !== "per_user") return null;
+    // Without the wired routing capability (legacy callers/tests) the company
+    // credential keeps serving personal services; production wiring always
+    // provides it.
+    if (!brokerUserTokenValue) return null;
+    const userId = connectionActorUserId(actor);
+    if (!userId) return null;
+    if (actor.actorType === "agent") {
+      if (!actor.actorId) throw forbidden("An agent identity is required for broker calls");
+      const grant = await findActiveAgentUserAuthorization(db, {
+        companyId: connection.companyId,
+        agentId: actor.actorId,
+        userId,
+        service,
+      });
+      if (!grant) {
+        throw forbidden("This agent is not authorized to act on behalf of the responsible user for this service", {
+          code: "agent_user_authorization_missing",
+        });
+      }
+    } else if (actor.actorType !== "user") {
+      return null;
+    }
+    const token = await brokerUserTokenValue?.(connection.companyId, userId);
+    if (!token) {
+      throw unprocessable("Your OpenConnector broker enrollment is not active yet. Open the Apps directory to trigger enrollment, then retry.", {
+        code: OPEN_CONNECTOR_BROKER_TOKEN_MISSING,
+      });
+    }
+    return `Bearer ${token}`;
+  }
+
   /** Call the broker REST API and unwrap `{ success, data }`. Failures surface status + code + message. */
   async function brokerRequest<T>(
     connection: typeof toolConnections.$inferSelect,
     actor: ActorInfo,
     path: string,
     init: { method?: string; body?: unknown } = {},
+    service?: string,
   ): Promise<T> {
     const base = brokerRestBase(connection.config ?? {});
-    const authorization = await brokerHeaders(connection, actor);
+    const authorization = await brokerHeaders(connection, actor, service);
     let response: Response;
     try {
       response = await fetchImpl(new URL(path, base), {
@@ -245,6 +300,7 @@ export function createOpenConnectorAccounts(
       actor,
       `/v1/connections/${service}/connect/custom-credential`,
       { method: "POST", body: { values: input.values, ...(input.comment ? { comment: input.comment } : {}) } },
+      service,
     );
     await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
     await audit({ companyId: connection.companyId, connectionId: connection.id, action: "tool_connection.broker_custom_credential_connect", outcome: "success", actor, details: { service } });
@@ -274,7 +330,7 @@ export function createOpenConnectorAccounts(
     async openConnectorProviderSetup(connectionId, service, actor) {
       assertService(service);
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
-      const setup = await brokerRequest<OpenConnectorProviderSetup>(connection, actor, `/v1/providers/${service}/setup`);
+      const setup = await brokerRequest<OpenConnectorProviderSetup>(connection, actor, `/v1/providers/${service}/setup`, {}, service);
       if (!setup || typeof setup.service !== "string") throw unprocessable("The broker returned no setup definition for this service.");
       await audit({ companyId: connection.companyId, connectionId, action: "tool_connection.broker_provider_setup", outcome: "success", actor, details: { service } });
       return setup;
@@ -311,6 +367,7 @@ export function createOpenConnectorAccounts(
         actor,
         `/v1/connections/${service}/connect`,
         { method: "POST", body: { ...(input.authorizationOptionIds?.length ? { authorizationOptionIds: input.authorizationOptionIds } : {}) } },
+        service,
       );
       if (typeof started?.authorizationUrl !== "string" || typeof started?.connectionRequestId !== "string") {
         throw unprocessable("The broker did not return an authorization link for this service.");
@@ -337,6 +394,7 @@ export function createOpenConnectorAccounts(
         actor,
         `/v1/connections/${service}/connect/api-key`,
         { method: "POST", body: { apiKey: input.apiKey, ...(input.extra ? { extra: input.extra } : {}), ...(input.comment ? { comment: input.comment } : {}) } },
+        service,
       );
       await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
       await audit({ companyId: connection.companyId, connectionId, action: "tool_connection.broker_api_key_connect", outcome: "success", actor, details: { service } });
