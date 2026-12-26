@@ -53,7 +53,7 @@ type MemberArchiveInput = {
  * departing user's OpenConnector Broker scope token; membership cleanup owns
  * the lifecycle event, the broker module owns the revoke.
  */
-type MembershipAccessEndedListener = (companyId: string, userId: string) => void;
+type MembershipAccessEndedListener = (companyId: string, userId: string) => void | Promise<void>;
 let membershipAccessEndedListener: MembershipAccessEndedListener | null = null;
 
 export function setMembershipAccessEndedListener(listener: MembershipAccessEndedListener | null): void {
