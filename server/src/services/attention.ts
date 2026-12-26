@@ -1093,12 +1093,12 @@ function ownerlessChainLadderAudience(
   const hasHumanInput = Boolean(input.addresseeUserId || input.requestedByUserId
     || input.ownerUserId || input.reviewParticipantUserId);
   if (hasHumanContext || hasHumanInput) return null;
-  if (input.selfSystem) {
-    if (companyConfig.defaultDecisionOwnerUserId) {
-      return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner" };
-    }
-    return null;
+  if (input.selfSystem && companyConfig.defaultDecisionOwnerUserId) {
+    return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner" };
   }
+  // AMB-536: a self-system alert with no configured company default falls
+  // through to the ladder below (agent owner first) instead of staying
+  // Company-only with nobody notified.
   if (input.agentOwnerUserId) return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
   if (ctx?.projectOwnerUserId) return { kind: "user", userId: ctx.projectOwnerUserId, reason: "project_owner" };
   if (ctx?.personalOwnerUserId) return { kind: "user", userId: ctx.personalOwnerUserId, reason: "project_personal_owner" };
@@ -1149,13 +1149,16 @@ export function resolveAttentionAudience(
   // Step 5 (AMB-534): escalation ladder for chains with no human anywhere.
   // The agent's own owner (who runs it) comes first; then the project's
   // decision owner and personal owner; then the company default. Self-system
-  // cards skip the agent owner — its creator may be an interested party — and
-  // go straight to the company tier.
+  // cards hold the configured company default decision owner when there is
+  // one; with none configured they fall through to the ladder below
+  // (AMB-536: the agent's creator is the approver-notify target — never
+  // strand the card Company-only with nobody notified).
   if (input.selfSystem) {
     if (companyConfig.defaultDecisionOwnerUserId) {
       return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner", alsoInCompany: true };
     }
-    return { kind: "company", userId: null, reason: "self_system_unowned" };
+    // AMB-536: no company default configured — keep evaluating the ladder
+    // (agent owner → project owners → pool) instead of self_system_unowned.
   }
   if (input.agentOwnerUserId) {
     return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };

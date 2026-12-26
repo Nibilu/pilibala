@@ -41,14 +41,23 @@ describe("resolveAttentionAudience — audience steps (PAP-749 plan §1, Rule 2)
       .toEqual({ kind: "user", userId: "admin", reason: "escalation_owner" });
   });
 
-  it("self-system cards skip the agent owner and go straight to the company tier (AMB-534)", () => {
+  it("self-system cards hold the configured company default, else fall to the agent-owner ladder (AMB-534, AMB-536)", () => {
     expect(resolveAttentionAudience(
       input({ selfSystem: true, agentOwnerUserId: "ting" }),
       ctx({ projectOwnerUserId: "mgr" }),
       { defaultDecisionOwnerUserId: "admin" },
     )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
+    // No company default configured: the ladder below the skip evaluates —
+    // the agent's creator holds the card before the project owners (AMB-536).
+    expect(resolveAttentionAudience(
+      input({ selfSystem: true, agentOwnerUserId: "ting" }),
+      ctx({ projectOwnerUserId: "mgr" }),
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    expect(resolveAttentionAudience(input({ selfSystem: true, agentOwnerUserId: "ting" }), ctx({})))
+      .toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    // Nobody anywhere on the ladder → the claimable pool (was Company-only).
     expect(resolveAttentionAudience(input({ selfSystem: true }), ctx({})))
-      .toEqual({ kind: "company", userId: null, reason: "self_system_unowned" });
+      .toEqual({ kind: "pool", userId: null, reason: "none" });
   });
 
   it("issue-chain humans still outrank the agent owner (AMB-534)", () => {
@@ -337,16 +346,18 @@ describe("ladderFallback — ownerless-chain alerts find a person before Company
     }
   });
 
-  it("self-system alerts skip the agent owner, mirroring the approval rule", () => {
+  it("self-system alerts hold the configured company default, else fall to the agent owner like approvals (AMB-536)", () => {
     expect(resolveAttentionAudience(
       input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
       EMPTY_CTX,
       { defaultDecisionOwnerUserId: "admin" },
     )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
+    // No company default configured: the ladder's agent-owner hop evaluates
+    // instead of leaving the alert Company-only (AMB-536).
     expect(resolveAttentionAudience(
       input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
       EMPTY_CTX,
-    )).toEqual({ kind: "company", userId: null, reason: "none" });
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner", alsoInCompany: true });
   });
 
   it("without ladderFallback the flag is inert — company stays company", () => {
