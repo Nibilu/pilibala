@@ -47,12 +47,21 @@ export function approvalLabel(type: string, payload?: Record<string, unknown> | 
  * the single-shot choice.
  */
 export function approvalDecisionOptions(payload?: Record<string, unknown> | null): ApprovalDecisionChoice[] {
+  // Cards whose provider did not advertise choices (one-shot approvals like
+  // hires) keep the legacy single-shot decision.
   const choices = Array.isArray(payload?.choices)
     ? (payload?.choices as unknown[]).filter((value): value is string => typeof value === "string")
     : [];
-  return choices.includes("allow_always")
-    ? ["once", "this_session", "allow_always"]
-    : ["once"];
+  if (!choices.length) return ["once"];
+  // AMB-516: lanes name the persistent scopes differently — the acpx bridge
+  // forwards provider verbs ("allow_always"), the hermes gateway lane sends
+  // its own vocabulary ("always" / "session"). Recognize both, otherwise the
+  // hermes cards silently collapse to Allow once (+Deny).
+  const hasAlways = choices.includes("allow_always") || choices.includes("always");
+  const hasSession = choices.includes("this_session") || choices.includes("session");
+  if (hasAlways) return ["once", "this_session", "allow_always"];
+  if (hasSession) return ["once", "this_session"];
+  return ["once"];
 }
 
 export const approvalDecisionChoiceLabel: Record<ApprovalDecisionChoice, string> = {

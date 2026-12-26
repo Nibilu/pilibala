@@ -54,6 +54,9 @@ export function LinkedApprovalsStrip({
       onReject: onReject ? () => onReject(approval.id) : undefined,
       pendingAction: pending && pendingApprovalAction.action === "reject" ? ("reject" as const) : null,
       isPending: Boolean(pending),
+      // User ruling 2026-12-26: the task-flow card carries the same
+      // bottom-right "View details" link as the /approvals card.
+      detailLink: `/approvals/${approval.id}`,
     };
   };
 

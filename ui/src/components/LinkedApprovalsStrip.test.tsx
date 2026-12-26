@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { CompanyProvider } from "../context/CompanyContext";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Approval } from "@pilibalaai/shared";
@@ -66,7 +69,17 @@ function renderStrip(node: React.ReactNode) {
   document.body.appendChild(container);
   const root = createRoot(container);
   roots.push(root);
-  flushSync(() => root.render(<ThemeProvider>{node}</ThemeProvider>));
+  // The cards render a router Link ("View details") — wrap in a MemoryRouter
+  // like the other Link-rendering component suites do.
+  flushSync(() => root.render(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CompanyProvider>
+          <ThemeProvider>{node}</ThemeProvider>
+        </CompanyProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  ));
   return container;
 }
 
