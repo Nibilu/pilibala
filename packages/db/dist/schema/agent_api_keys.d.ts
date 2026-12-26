@@ -110,14 +110,14 @@ export declare const agentApiKeys: import("drizzle-orm/pg-core").PgTableWithColu
             dataType: "json";
             columnType: "PgJsonb";
             data: {
-                kind: "standard";
-            } | {
                 kind: "task_bridge";
                 projectId?: string | null | undefined;
                 projectIds?: string[] | undefined;
                 parentIssueId?: string | null | undefined;
                 parentIssueIds?: string[] | undefined;
                 allowedAssigneeAgentIds?: string[] | undefined;
+            } | {
+                kind: "standard";
             } | {
                 kind: "skill_test";
                 issueId: string;
@@ -134,14 +134,14 @@ export declare const agentApiKeys: import("drizzle-orm/pg-core").PgTableWithColu
             generated: undefined;
         }, {}, {
             $type: {
-                kind: "standard";
-            } | {
                 kind: "task_bridge";
                 projectId?: string | null | undefined;
                 projectIds?: string[] | undefined;
                 parentIssueId?: string | null | undefined;
                 parentIssueIds?: string[] | undefined;
                 allowedAssigneeAgentIds?: string[] | undefined;
+            } | {
+                kind: "standard";
             } | {
                 kind: "skill_test";
                 issueId: string;
