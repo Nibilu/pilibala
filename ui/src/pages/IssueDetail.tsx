@@ -5213,9 +5213,17 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
     onSuccess: (_approval, variables, context) => {
       recordLocalTaskActivity(context?.targetIssue);
       invalidateIssueDetail();
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.issues.approvals(issueId!),
-      });
+      // AMB-516: the strip inside IssueDetailChatTab caches linked approvals
+      // under the issue UUID while this scope's `issueId` is the route
+      // identifier — invalidate both forms or the strip keeps showing the
+      // resolved card until a full reload.
+      for (const ref of new Set(
+        [issueId, context?.targetIssue?.id].filter((value): value is string => Boolean(value)),
+      )) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.issues.approvals(ref),
+        });
+      }
       invalidateIssueCollections();
       queryClient.invalidateQueries({
         queryKey: queryKeys.approvals.detail(variables.approvalId),
