@@ -1377,5 +1377,51 @@ describe("awaitBoardToolApproval", () => {
         await rm(repo, { recursive: true, force: true });
       }
     }, 40_000);
+
+    it("dev defaults to auto-consenting self-repo tracked edits; production stays strict (AMB-532 R4)", async () => {
+      const { execSync } = await import("node:child_process");
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-self-repo-"));
+      const prevRoot = process.env.PILIBALA_INSTALL_ROOT;
+      const prevConsent = process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT;
+      const prevNodeEnv = process.env.NODE_ENV;
+      try {
+        execSync(
+          "git init -q -b main"
+          + " && git config user.email t@t.local && git config user.name t"
+          + " && mkdir -p server/src && echo hi > server/src/access.ts"
+          + " && git add -A && git commit -qm init",
+          { cwd: repo, stdio: "ignore" },
+        );
+        process.env.PILIBALA_INSTALL_ROOT = repo;
+        delete process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT;
+        const trackedEdit = { toolName: `Approve edit: ${join(repo, "server", "src", "access.ts")}`, command: null };
+        // Dev default (NODE_ENV !== "production"): a tracked reversible edit
+        // auto-consents with no explicit opt-in (AMB-532 R4 operator decision).
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        await expect(classifyToolApprovalRequest(trackedEdit, repo)).resolves.toEqual({
+          kind: "reversible_edit", reason: "reversible_edit",
+        });
+        // The explicit opt-out still wins over the dev default.
+        process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT = "false";
+        await expect(classifyToolApprovalRequest(trackedEdit, repo)).resolves.toEqual({
+          kind: "manual", reason: "self_system",
+        });
+        // Production default stays strict with no opt-in.
+        delete process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT;
+        process.env.NODE_ENV = "production";
+        await expect(classifyToolApprovalRequest(trackedEdit, repo)).resolves.toEqual({
+          kind: "manual", reason: "self_system",
+        });
+      } finally {
+        if (prevRoot === undefined) delete process.env.PILIBALA_INSTALL_ROOT;
+        else process.env.PILIBALA_INSTALL_ROOT = prevRoot;
+        if (prevConsent === undefined) delete process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT;
+        else process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT = prevConsent;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 40_000);
   });
 });

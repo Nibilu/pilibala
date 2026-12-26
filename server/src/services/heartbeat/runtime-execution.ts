@@ -504,12 +504,22 @@ function isSelfSystemWorkspace(workspaceCwd: string): boolean {
 }
 
 /**
- * AMB-534: dev instances opt in (`PILIBALA_SELF_SYSTEM_AUTO_CONSENT=true`) so
- * qualifying self-repo edits keep auto-consenting; production defaults to
- * strict — self-repo edits always get a human.
+ * AMB-534: self-repo edit consent. Production defaults to strict — self-repo
+ * edits always get a human unless the instance opts in via
+ * `PILIBALA_SELF_SYSTEM_AUTO_CONSENT=true`.
+ *
+ * AMB-532 R4 (operator decision, 2026-12-26): dev instances (NODE_ENV !==
+ * "production") now default to auto-consenting qualifying self-repo edits —
+ * git-reversible tracked edits should not interrupt anyone in dev. The env
+ * var overrides the default in both directions: `=true` opts production in,
+ * `=false` restores strict in dev. Untracked targets and hardline risk
+ * patterns (AMB-532 R0) always keep the human regardless of this flag.
  */
 function selfSystemAutoConsentEnabled(): boolean {
-  return process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT === "true";
+  const explicit = process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT?.trim().toLowerCase();
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  return process.env.NODE_ENV !== "production";
 }
 
 async function classifyFileEditTarget(
