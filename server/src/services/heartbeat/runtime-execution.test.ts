@@ -1200,6 +1200,62 @@ describe("awaitBoardToolApproval", () => {
       await expect(db.select().from(approvals)).resolves.toHaveLength(1);
     }, 40_000);
 
+    it("auto-answers a same-run repeat from a human once decision without a new card (AMB-537)", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-71", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals);
+      await db.update(approvals).set({
+        status: "approved", decidedAt: new Date(),
+        payload: { ...(row.payload as Record<string, unknown>), decision: "once", runId: run.id },
+      }).where(eq(approvals.id, row.id));
+      await expect(pending).resolves.toEqual({ choice: "once" });
+
+      // The SAME run asks again for the same target: the once decision is a
+      // task-scoped grant — no new card, released with an audit trail.
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-72", choices: ["once", "deny"] });
+      await expect(repeat).resolves.toEqual({ choice: "once" });
+      await expect(db.select().from(approvals)).resolves.toHaveLength(1);
+      const [activity] = await db.select().from(activityLog).where(eq(activityLog.action, "agent.tool_approval_grant_released"));
+      expect(activity).toMatchObject({
+        entityType: "approval",
+        entityId: row.id,
+        details: { approvalNo: null, scope: "this_session", source: "human_once" },
+      });
+    }, 40_000);
+
+    it("keeps a human once decision task-scoped: another run still opens a card (AMB-537)", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-81", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals);
+      await db.update(approvals).set({
+        status: "approved", decidedAt: new Date(),
+        payload: { ...(row.payload as Record<string, unknown>), decision: "once" },
+      }).where(eq(approvals.id, row.id));
+      await expect(pending).resolves.toEqual({ choice: "once" });
+
+      // A DIFFERENT run on the same target is not covered by the once grant.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const second = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-82", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(2);
+      const openCard = rows.find((candidate) => candidate.id !== row.id);
+      expect(openCard?.status).toBe("pending");
+      await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, openCard!.id));
+      await expect(second).resolves.toEqual({ choice: "once" });
+    }, 40_000);
+
     it("bounds a this_session grant to the deciding run's lifetime (AMB-462)", async () => {
       const { company, agent, issue, run } = await seed();
       const pending = awaitBoardToolApproval(db, {

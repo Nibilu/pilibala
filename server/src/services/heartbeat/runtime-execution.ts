@@ -600,6 +600,8 @@ async function nextApprovalNumber(
 type ToolApprovalScopeInput = {
   companyId: string;
   agentId: string;
+  /** AMB-537: the requesting run — scopes a human `once` decision to its task. */
+  runId?: string | null;
 };
 
 /**
@@ -609,14 +611,25 @@ type ToolApprovalScopeInput = {
  * payload itself: `allow_always` is persistent, `this_session` is valid only
  * while its deciding run is still running. A later deny on the same target is
  * the newest human signal and stops the auto-answer.
+ *
+ * AMB-537: a human `once` decision also grants — but task-scoped only. The
+ * same run asking again for the same target is answered without a fresh card
+ * (an approved file must not re-card within its task); a different run still
+ * opens one. The grant source is reported so the caller can audit the
+ * otherwise-silent release.
  */
 export async function readActiveToolApprovalGrant(
   db: Db,
   input: ToolApprovalScopeInput,
   target: { toolName: string; command: string | null | undefined },
-): Promise<{ kind: "allow_always" | "this_session" } | null> {
+): Promise<{
+  kind: "allow_always" | "this_session";
+  source: "decision" | "human_once";
+  sourceApprovalId: string;
+  sourceApprovalNo: string | null;
+} | null> {
   const [latestResolved] = await db
-    .select({ status: approvals.status, payload: approvals.payload })
+    .select({ id: approvals.id, status: approvals.status, payload: approvals.payload })
     .from(approvals)
     .where(
       and(
@@ -632,7 +645,16 @@ export async function readActiveToolApprovalGrant(
   if (!latestResolved) return null;
   if (latestResolved.status === "rejected") return null;
   const decision = readPayloadString(latestResolved.payload, "decision");
-  if (decision === "allow_always") return { kind: "allow_always" };
+  const approvalNo = readPayloadString(latestResolved.payload, "approvalNo");
+  if (decision === "allow_always") {
+    return { kind: "allow_always", source: "decision", sourceApprovalId: latestResolved.id, sourceApprovalNo: approvalNo };
+  }
+  if (decision === "once") {
+    const onceRunId = readPayloadString(latestResolved.payload, "runId");
+    return onceRunId && onceRunId === input.runId
+      ? { kind: "this_session", source: "human_once", sourceApprovalId: latestResolved.id, sourceApprovalNo: approvalNo }
+      : null;
+  }
   if (decision !== "this_session") return null;
   // Session scope is bounded by the deciding run's lifetime.
   const runId = readPayloadString(latestResolved.payload, "runId");
@@ -642,7 +664,9 @@ export async function readActiveToolApprovalGrant(
     .from(heartbeatRuns)
     .where(eq(heartbeatRuns.id, runId))
     .limit(1);
-  return runRow?.status === "running" ? { kind: "this_session" } : null;
+  return runRow?.status === "running"
+    ? { kind: "this_session", source: "decision", sourceApprovalId: latestResolved.id, sourceApprovalNo: approvalNo }
+    : null;
 }
 
 /**
@@ -815,6 +839,30 @@ export async function awaitBoardToolApproval(
   // kind, so This session / Always keep working there too.
   const activeGrant = await readActiveToolApprovalGrant(db, input, request);
   if (activeGrant) {
+    // AMB-537: a repeat answered by a human `once` decision leaves an
+    // activity trail (no approval row — the deciding card itself is the
+    // record), so the otherwise-silent release stays auditable in the
+    // task history.
+    if (activeGrant.source === "human_once") {
+      await logActivity(db, {
+        companyId: input.companyId,
+        actorType: "agent",
+        actorId: input.agentId,
+        agentId: input.agentId,
+        runId: input.runId,
+        issueId: input.issueId ?? null,
+        action: "agent.tool_approval_grant_released",
+        entityType: "approval",
+        entityId: activeGrant.sourceApprovalId,
+        details: {
+          approvalNo: activeGrant.sourceApprovalNo,
+          scope: "this_session",
+          source: "human_once",
+          toolName: request.toolName,
+          command: request.command ?? null,
+        },
+      });
+    }
     if (request.choices.includes("allow_always")) return { choice: "allow_always" };
     if (request.choices.includes("allow_once")) return { choice: "allow_once" };
     return { choice: "once" };
