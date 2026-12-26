@@ -252,6 +252,10 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
     : [];
   const title = firstNonEmptyString(payload.title);
   const summary = firstNonEmptyString(payload.summary);
+  // AMB-532 R0: the classifier names why the card needs a person and, on a
+  // matched risk pattern, what made it dangerous.
+  const riskNote = firstNonEmptyString(payload.riskNote);
+  const classifierReason = firstNonEmptyString(payload.classifierReason);
   const recommendedAction = firstNonEmptyString(payload.recommendedAction);
   const nextActionOnApproval = firstNonEmptyString(payload.nextActionOnApproval);
   const proposedComment = firstNonEmptyString(payload.proposedComment);
@@ -271,6 +275,19 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
           <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-muted-foreground">Summary</p>
           <MarkdownBody className="leading-6 text-foreground/90">{summary}</MarkdownBody>
         </div>
+      )}
+      {riskNote && (
+        <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3.5 py-3">
+          <p className="text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-amber-700 dark:text-amber-300">
+            Risk
+          </p>
+          <p className={cn("mt-1 leading-6 text-foreground", ANALYTICS_MASK_CLASS)}>{riskNote}</p>
+        </div>
+      )}
+      {classifierReason && classifierReason !== "reversible_edit" && !riskNote && (
+        <p className="text-xs text-muted-foreground">
+          Why a person decides this: <span className="font-mono">{classifierReason}</span>
+        </p>
       )}
       {recommendedAction && (
         <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3.5 py-3">

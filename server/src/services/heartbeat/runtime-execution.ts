@@ -40,6 +40,7 @@ import {
   attachPilibalaSessionMetadataToSessionParams,
 } from "./workspaces.js";
 import { recordLegacyWorkspaceRestoreFailure } from "../legacy-execution-recovery.js";
+import { matchDangerousPattern, matchHardlinePattern } from "./tool-approval-risk-patterns.js";
 import { configuredEnvironmentProjection, NativeExecutionInput, NativeSessionBackend } from "../../vendor/pilibala-runner/index.js";
 import { buildAgentIdentityEnv } from "@pilibalaai/adapter-utils/server-utils";
 
@@ -371,7 +372,20 @@ export type ToolApprovalClassification =
   | { kind: "reversible_edit"; reason: "reversible_edit" }
   | {
       kind: "manual";
-      reason: "irreversible_operation" | "outside_workspace" | "self_system" | "untracked_target" | "unverifiable";
+      reason:
+        | "hardline_pattern"
+        | "dangerous_pattern"
+        | "irreversible_operation"
+        | "outside_workspace"
+        | "self_system"
+        | "untracked_target"
+        | "unverifiable";
+      /**
+       * AMB-532 R0: description of the matched risk pattern (hardline or
+       * dangerous tier). Lands on the card payload as `riskNote` so the card
+       * says what made it dangerous.
+       */
+      riskNote?: string;
     };
 
 const FILE_EDIT_TOOL_RE =
@@ -559,6 +573,14 @@ export async function classifyToolApprovalRequest(
     return classifyFileEditTarget(titleTarget ?? command, workspaceCwd);
   }
   if (!command) return { kind: "manual", reason: "unverifiable" };
+  // AMB-532 R0: the pattern tiers take precedence over every generic reason —
+  // a hardline hit must never be mislabeled as a merely "irreversible" (or,
+  // via the in-place patch route below, auto-consentable) request, and a
+  // dangerous hit names its risk instead of the generic "unverifiable".
+  const hardline = matchHardlinePattern(command);
+  if (hardline) return { kind: "manual", reason: "hardline_pattern", riskNote: hardline.description };
+  const dangerous = matchDangerousPattern(command);
+  if (dangerous) return { kind: "manual", reason: "dangerous_pattern", riskNote: dangerous.description };
   if (IRREVERSIBLE_SHELL_RE.test(command)) return { kind: "manual", reason: "irreversible_operation" };
   if (IN_PLACE_PATCH_RE.test(command)) {
     return classifyFileEditTarget(command, workspaceCwd);
@@ -813,7 +835,11 @@ export async function awaitBoardToolApproval(
   // its run lives. The grant consults any lane that can proceed at all: on
   // allow_once-only providers the mapped outcome is the lowest-persistence
   // kind, so This session / Always keep working there too.
-  const activeGrant = await readActiveToolApprovalGrant(db, input, request);
+  // AMB-532 R0: a hardline operation is never answered automatically — not by
+  // an earlier allow_always / this_session grant, and not by the reversible-
+  // edit auto-consent below. The card always goes back to a person.
+  const hardlineHit = request.command ? matchHardlinePattern(request.command) : null;
+  const activeGrant = hardlineHit ? null : await readActiveToolApprovalGrant(db, input, request);
   if (activeGrant) {
     if (request.choices.includes("allow_always")) return { choice: "allow_always" };
     if (request.choices.includes("allow_once")) return { choice: "allow_once" };
@@ -840,9 +866,14 @@ export async function awaitBoardToolApproval(
     .orderBy(sql`${approvals.createdAt} desc`)
     .limit(1);
 
+  // AMB-532 R0: every card self-describes why it needed a person — classify
+  // once (a hardline hit short-circuits the classifier's git checks) and carry
+  // the reason, plus any matched risk note, onto the card payload below.
+  const classification = hardlineHit
+    ? { kind: "manual" as const, reason: "hardline_pattern" as const, riskNote: hardlineHit.description }
+    : await classifyToolApprovalRequest(request, input.workspaceCwd);
   if (!existing) {
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
-    const classification = await classifyToolApprovalRequest(request, input.workspaceCwd);
     if (classification.kind === "reversible_edit") {
       const autoApproved = await autoApproveReversibleEdit(db, input, request);
       if (autoApproved) {
@@ -897,6 +928,9 @@ export async function awaitBoardToolApproval(
               // uniformly on the Inbox row, the Approvals list and the timeline.
               ...(approvalNo ? { approvalNo } : {}),
               summary: buildToolApprovalSummary(request.toolName, request.command),
+              // AMB-532 R0: the card says why it needed a person.
+              classifierReason: classification.reason,
+              ...(classification.riskNote ? { riskNote: classification.riskNote } : {}),
             },
           })
           .returning();
@@ -959,6 +993,10 @@ export async function awaitBoardToolApproval(
             ])),
             ...(approvalNo ? { approvalNo } : {}),
             ...(readPayloadString(row.payload, "summary") ? {} : { summary: buildToolApprovalSummary(request.toolName, request.command) }),
+            // AMB-532 R0: refresh the card's self-description for the new
+            // request behind the same gate.
+            classifierReason: classification.reason,
+            ...(classification.riskNote ? { riskNote: classification.riskNote } : {}),
             reuseCount,
             lastRequestedAt: reusedAt.toISOString(),
           },
