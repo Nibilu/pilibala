@@ -12,6 +12,9 @@ import {
   type OpenConnectorOAuthStartInput,
   type OpenConnectorPairingState,
   type OpenConnectorProviderSetup,
+  OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT,
+  type OpenConnectorServiceOwnership,
+  type OpenConnectorServiceOwnershipMap,
 } from "@pilibalaai/shared";
 import { badRequest, conflict, forbidden, HttpError, notFound, unprocessable } from "../../../errors.js";
 import { connectionActorUserId } from "../actor.js";
@@ -60,7 +63,45 @@ export type OpenConnectorAccountsService = {
   disconnectOpenConnector(connectionId: string, appId: string, actor: ActorInfo, options: { isAdmin?: boolean }): Promise<OpenConnectorManagedConnection>;
   startWeixinBotPairing(connectionId: string, actor: ActorInfo): Promise<OpenConnectorPairingState>;
   weixinBotPairingStatus(connectionId: string, pairingId: string, verifyCode: string | undefined, actor: ActorInfo): Promise<OpenConnectorPairingState>;
+  /** Admin-only service ownership marking (G2). Unmarked services read as `per_user`. */
+  openConnectorServiceOwnership(connectionId: string, actor: ActorInfo): Promise<{ serviceOwnership: OpenConnectorServiceOwnershipMap; default: OpenConnectorServiceOwnership }>;
+  setOpenConnectorServiceOwnership(connectionId: string, service: string, ownership: OpenConnectorServiceOwnership, actor: ActorInfo): Promise<{ serviceOwnership: OpenConnectorServiceOwnershipMap; default: OpenConnectorServiceOwnership }>;
 };
+
+/** Normalized per-service ownership map from a broker gateway config; invalid entries are ignored. */
+export function brokerServiceOwnershipMap(config: Record<string, unknown> | null | undefined): OpenConnectorServiceOwnershipMap {
+  const raw = asOwnershipRecord(config?.brokerServiceOwnership);
+  const map: OpenConnectorServiceOwnershipMap = {};
+  for (const [service, value] of Object.entries(raw)) {
+    if (OPEN_CONNECTOR_SERVICE_PATTERN.test(service) && isOwnershipValue(value)) map[service] = value;
+  }
+  return map;
+}
+
+function asOwnershipRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function isOwnershipValue(value: unknown): value is OpenConnectorServiceOwnership {
+  return value === "per_user" || value === "shared" || value === "everyone";
+}
+
+/**
+ * G2 visibility rule shared by the connect-dialog listing and the aggregator
+ * catalog: under `per_user` (the default) an account is visible only to its
+ * binder; unattributed pre-migration rows stay visible so existing company-
+ * scope connections survive until the admin migrates them (R2).
+ */
+export function accountVisibleUnderOwnership(
+  ownership: OpenConnectorServiceOwnershipMap,
+  service: string | null,
+  boundByUserId: string | null | undefined,
+  viewerId: string | null,
+): boolean {
+  if (!viewerId || !service) return true;
+  if ((ownership[service] ?? OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT) !== "per_user") return true;
+  return !boundByUserId || boundByUserId === viewerId;
+}
 
 /** The broker REST API lives at the gateway origin; the MCP URL is `<origin>[/path]/mcp`. */
 export function brokerRestBase(config: Record<string, unknown> | null | undefined): URL {
@@ -250,10 +291,15 @@ export function createOpenConnectorAccounts(
         .from(toolConnectionAccountBinds)
         .where(and(eq(toolConnectionAccountBinds.companyId, connection.companyId), eq(toolConnectionAccountBinds.connectionId, connection.id)));
       const binderByKey = new Map(binds.map((bind) => [bind.accountKey, bind.boundByUserId]));
-      return list.map((row) => {
+      const ownership = brokerServiceOwnershipMap(connection.config);
+      const viewerId = connectionActorUserId(actor);
+      return list.flatMap((row) => {
         const key = typeof row.id === "string" && row.id ? row.id
           : typeof row.connectionName === "string" ? row.connectionName : null;
-        return { ...row, boundByUserId: (key && binderByKey.get(key)) || null };
+        const boundByUserId = (key && binderByKey.get(key)) || null;
+        const service = typeof row.service === "string" && OPEN_CONNECTOR_SERVICE_PATTERN.test(row.service) ? row.service : null;
+        if (!accountVisibleUnderOwnership(ownership, service, boundByUserId, viewerId)) return [];
+        return [{ ...row, boundByUserId }];
       });
     },
 
@@ -301,6 +347,27 @@ export function createOpenConnectorAccounts(
       assertService(service);
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
       return connectCustomCredential(connection, service, input, actor);
+    },
+
+    async openConnectorServiceOwnership(connectionId, actor) {
+      const connection = brokerConnectionRow(await getConnectionRow(connectionId));
+      void actor;
+      return { serviceOwnership: brokerServiceOwnershipMap(connection.config), default: OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT };
+    },
+
+    async setOpenConnectorServiceOwnership(connectionId, service, ownership, actor) {
+      assertService(service);
+      const connection = brokerConnectionRow(await getConnectionRow(connectionId));
+      const map = brokerServiceOwnershipMap(connection.config);
+      const previous = map[service] ?? OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT;
+      map[service] = ownership;
+      await db.update(toolConnections).set({ config: { ...connection.config, brokerServiceOwnership: map }, updatedAt: new Date() })
+        .where(and(eq(toolConnections.companyId, connection.companyId), eq(toolConnections.id, connection.id)));
+      // Broker scopes are fixed (reconnect keeps scope): the marking governs visibility
+      // and where future binds land — it never moves an existing connection (R2).
+      await audit({ companyId: connection.companyId, connectionId: connection.id, action: "tool_connection.broker_service_ownership_set", outcome: "success", actor,
+        details: { service, from: previous, to: ownership } });
+      return { serviceOwnership: map, default: OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT };
     },
 
     async disconnectOpenConnector(connectionId, appId, actor, { isAdmin = false } = {}) {

@@ -7,7 +7,7 @@ import { resolveAggregatorApp, type AppCatalogAggregator } from "@pilibalaai/sha
 import { AggregatorDiscoveryUnavailableError, discoverArcadeApps, discoverExecutorApps, type DiscoveredApp } from "../../aggregator-app-discovery.js";
 import { COMPOSIO_APP_TOOLKITS, findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
 import { COMPOSIO_SIGN_IN_LINK_MISSING, OPEN_CONNECTOR_SERVICE_PATTERN, type ComposioAppAccount, type ComposioAppAccountInput, type ComposioAppSetupInput, type ComposioAppSetupResult, type ComposioAppSnapshot, type ComposioAppsResponse, type OpenConnectorManagedConnection } from "@pilibalaai/shared";
-import { brokerAccountKey } from "./open-connector-accounts.js";
+import { accountVisibleUnderOwnership, brokerAccountKey, brokerServiceOwnershipMap } from "./open-connector-accounts.js";
 import { composioAddAccountLink, composioAppAccounts, composioAppSetupResult } from "../../composio-app-setup.js";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
@@ -342,6 +342,15 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
         isDefault: row.isDefault === true || row.default === true,
         ...(bind ? { boundByUserId: bind.boundByUserId, boundByLabel: bind.boundByLabel, boundAt: bind.boundAt.toISOString() } : {}),
       }]);
+    }
+    // Ownership marking (G2): `per_user` services (the default) show an account only to
+    // its binder; unattributed pre-migration bindings stay visible (R2).
+    const ownership = brokerServiceOwnershipMap(connection.config);
+    const viewerId = connectionActorUserId(actor);
+    for (const [service, accounts] of byService) {
+      const visible = accounts.filter(account => accountVisibleUnderOwnership(ownership, service, account.boundByUserId, viewerId));
+      if (visible.length) byService.set(service, visible);
+      else byService.delete(service);
     }
     return [...byService].map(([toolkit, accounts]) => ({ toolkit, accounts }));
   }

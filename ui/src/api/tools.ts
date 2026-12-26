@@ -10,6 +10,8 @@ import type {
   OpenConnectorOAuthStartInput,
   OpenConnectorPairingState,
   OpenConnectorProviderSetup,
+  OpenConnectorServiceOwnership,
+  OpenConnectorServiceOwnershipMap,
 } from "@pilibalaai/shared";
 import type {
   ToolApplication,
@@ -706,6 +708,17 @@ export const toolsApi = {
   disconnectOpenConnectorConnection: (connectionId: string, appId: string) =>
     api.delete<OpenConnectorManagedConnection>(
       `/tool-connections/${connectionId}/open-connector/connections/${encodeURIComponent(appId)}`,
+    ),
+  /** Service ownership marking (G2) — admin-only server side. */
+  openConnectorServiceOwnership: (connectionId: string) =>
+    api.get<{ serviceOwnership: OpenConnectorServiceOwnershipMap; default: OpenConnectorServiceOwnership }>(
+      `/tool-connections/${connectionId}/open-connector/service-ownership`,
+      { fresh: true },
+    ),
+  setOpenConnectorServiceOwnership: (connectionId: string, service: string, ownership: OpenConnectorServiceOwnership) =>
+    api.put<{ serviceOwnership: OpenConnectorServiceOwnershipMap; default: OpenConnectorServiceOwnership }>(
+      `/tool-connections/${connectionId}/open-connector/services/${encodeURIComponent(service)}/ownership`,
+      { ownership },
     ),
   startOpenConnectorWeixinPairing: (connectionId: string) =>
     api.post<OpenConnectorPairingState>(`/tool-connections/${connectionId}/open-connector/weixin-bot/pairing/start`, {}),

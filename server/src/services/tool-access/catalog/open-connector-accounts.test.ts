@@ -3,6 +3,7 @@ import { toolConnections } from "@pilibalaai/db";
 import { OPEN_CONNECTOR_BROKER_TOKEN_MISSING } from "@pilibalaai/shared";
 import { HttpError } from "../../../errors.js";
 import {
+  accountVisibleUnderOwnership,
   brokerAccountKey,
   brokerRestBase,
   createOpenConnectorAccounts,
@@ -61,6 +62,7 @@ function buildService(overrides: {
   const binderName = overrides.binderName === undefined ? "Very" : overrides.binderName;
   const bindRows = overrides.bindRows ?? [];
   const bindWrites: Record<string, unknown>[] = [];
+  const updates: Record<string, unknown>[] = [];
   // Serves both the binder user lookup (fields.name) and the bind-row reads of the
   // enrichment/disconnect paths (fields.boundByUserId). Rows recorded through insert
   // become visible to later reads, like the real table would; delete clears them.
@@ -80,6 +82,11 @@ function buildService(overrides: {
       return [];
     } }) }),
     delete: () => ({ where: async () => { bindRows.length = 0; return []; } }),
+    update: () => ({ set: (values: Record<string, unknown>) => ({ where: async () => {
+      updates.push(values);
+      if (row && values.config && typeof values.config === "object") row.config = values.config as Record<string, unknown>;
+      return [];
+    } }) }),
   };
   const service = createOpenConnectorAccounts(db as never, {
     audit: audit as never,
@@ -90,7 +97,7 @@ function buildService(overrides: {
     },
     fetchImpl: overrides.fetchImpl,
   });
-  return { service, audits, bindWrites, bindRows };
+  return { service, audits, bindWrites, bindRows, updates };
 }
 
 const actor = { actorType: "user" as const, actorId: "user-1" };
@@ -391,6 +398,78 @@ describe("open-connector per-account disconnect (G9)", () => {
     const { service } = buildService({ fetchImpl });
     await expect(service.disconnectOpenConnector("gw-1", "../escape", actor, { isAdmin: true })).rejects.toMatchObject({ status: 404 });
     expect(fetchImpl.calls).toHaveLength(0);
+  });
+});
+
+describe("open-connector service ownership marking (G2)", () => {
+  const listedAccounts = [
+    { id: "app-mine", service: "github", status: "active" },
+    { id: "app-other", service: "github", status: "active" },
+    { id: "app-legacy", service: "gmail", status: "active" },
+  ];
+
+  function ownershipFetch() {
+    return stubFetch((url) => {
+      expect(url.pathname).toBe("/v1/connections");
+      return jsonResponse({ success: true, data: listedAccounts });
+    });
+  }
+
+  it("reads unmarked services as per_user and exposes the ownership map", async () => {
+    const { service } = buildService({});
+    expect(await service.openConnectorServiceOwnership("gw-1", actor))
+      .toEqual({ serviceOwnership: {}, default: "per_user" });
+  });
+
+  it("hides another user's attributed accounts under the per_user default, keeping own and unattributed rows", async () => {
+    const { service } = buildService({
+      fetchImpl: ownershipFetch(),
+      bindRows: [{ accountKey: "app-mine", boundByUserId: "user-1" }, { accountKey: "app-other", boundByUserId: "user-2" }],
+    });
+    const rows = await service.openConnectorConnections("gw-1", actor);
+    expect(rows.map((row) => row.id)).toEqual(["app-mine", "app-legacy"]);
+  });
+
+  it("shows every account once an admin marks the service company shared", async () => {
+    const { service } = buildService({
+      row: brokerRow({ config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp", brokerServiceOwnership: { github: "shared" } } }),
+      fetchImpl: ownershipFetch(),
+      bindRows: [{ accountKey: "app-mine", boundByUserId: "user-1" }, { accountKey: "app-other", boundByUserId: "user-2" }],
+    });
+    const rows = await service.openConnectorConnections("gw-1", actor);
+    expect(rows.map((row) => row.id)).toEqual(["app-mine", "app-other", "app-legacy"]);
+  });
+
+  it("persists the ownership marking on the gateway config and audits the transition", async () => {
+    const { service, updates, audits } = buildService({});
+    const result = await service.setOpenConnectorServiceOwnership("gw-1", "gmail", "shared", actor);
+    expect(result.serviceOwnership).toEqual({ gmail: "shared" });
+    const written = updates[0]?.config as Record<string, unknown> | undefined;
+    expect(written?.brokerServiceOwnership).toEqual({ gmail: "shared" });
+    expect(audits).toEqual([expect.objectContaining({
+      action: "tool_connection.broker_service_ownership_set",
+      details: { service: "gmail", from: "per_user", to: "shared" },
+    })]);
+  });
+
+  it("refuses an invalid service slug before any write", async () => {
+    const { service, updates } = buildService({});
+    await expect(service.setOpenConnectorServiceOwnership("gw-1", "../escape", "shared", actor)).rejects.toMatchObject({ status: 404 });
+    expect(updates).toEqual([]);
+  });
+
+  it("applies one visibility rule to both listing sites", () => {
+    const perUser = {};
+    const shared = { github: "shared" as const };
+    // per_user default: other members' bindings hidden, own and unattributed visible.
+    expect(accountVisibleUnderOwnership(perUser, "github", "user-2", "user-1")).toBe(false);
+    expect(accountVisibleUnderOwnership(perUser, "github", "user-1", "user-1")).toBe(true);
+    expect(accountVisibleUnderOwnership(perUser, "github", null, "user-1")).toBe(true);
+    // shared/everyone: visible to everyone.
+    expect(accountVisibleUnderOwnership(shared, "github", "user-2", "user-1")).toBe(true);
+    // No viewer identity or unknown service: no filtering (legacy rows stay visible).
+    expect(accountVisibleUnderOwnership(perUser, "github", "user-2", null)).toBe(true);
+    expect(accountVisibleUnderOwnership(perUser, null, "user-2", "user-1")).toBe(true);
   });
 });
 
