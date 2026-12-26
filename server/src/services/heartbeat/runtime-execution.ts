@@ -40,7 +40,7 @@ import {
   attachPilibalaSessionMetadataToSessionParams,
 } from "./workspaces.js";
 import { recordLegacyWorkspaceRestoreFailure } from "../legacy-execution-recovery.js";
-import { matchDangerousPattern, matchHardlinePattern } from "./tool-approval-risk-patterns.js";
+import { matchDangerousPattern, matchHardlinePattern, matchSensitiveEditTarget, type RiskPattern } from "./tool-approval-risk-patterns.js";
 import { configuredEnvironmentProjection, NativeExecutionInput, NativeSessionBackend } from "../../vendor/pilibala-runner/index.js";
 import { buildAgentIdentityEnv } from "@pilibalaai/adapter-utils/server-utils";
 
@@ -541,6 +541,17 @@ async function classifyFileEditTarget(
   workspaceCwd: string | null | undefined,
 ): Promise<ToolApprovalClassification> {
   const candidate = extractPathCandidate(target);
+  // AMB-532 R0: the hardline floor applies to edit targets too — a credential
+  // or shell rc path must never reach the reversible-edit auto-consent (or an
+  // earlier allow_always grant) just because git could revert it. Checked on
+  // the raw candidate and its workspace-resolved form (covers `../` escapes),
+  // even when the workspace itself cannot be resolved.
+  const resolvedCandidate = candidate && workspaceCwd
+    ? (path.isAbsolute(candidate) ? candidate : path.resolve(workspaceCwd, candidate))
+    : null;
+  const sensitive = (candidate ? matchSensitiveEditTarget(candidate) : null)
+    ?? (resolvedCandidate ? matchSensitiveEditTarget(resolvedCandidate) : null);
+  if (sensitive) return { kind: "manual", reason: "hardline_pattern", riskNote: sensitive.description };
   if (!candidate || !workspaceCwd) return { kind: "manual", reason: "unverifiable" };
   const absolute = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceCwd, candidate);
   const relative = path.relative(workspaceCwd, absolute);
@@ -586,6 +597,23 @@ export async function classifyToolApprovalRequest(
     return classifyFileEditTarget(command, workspaceCwd);
   }
   return { kind: "manual", reason: "unverifiable" };
+}
+
+/**
+ * AMB-532 R0: the hardline hit for a request, mirroring the classifier's tool
+ * routing — shell commands go through the command-position patterns, file-edit
+ * tools through the sensitive-edit-target check on the title/command target.
+ * The grant bypass uses this so an earlier allow_always / this_session decision
+ * can never auto-answer a hardline operation either.
+ */
+function requestHardlineHit(request: { toolName: string; command: string | null | undefined }): RiskPattern | null {
+  const toolName = request.toolName.trim();
+  const command = typeof request.command === "string" ? request.command.trim() : "";
+  const titleTarget = EDIT_TITLE_TARGET_RE.exec(toolName)?.[1] ?? null;
+  if (FILE_EDIT_TOOL_RE.test(toolName) || titleTarget) {
+    return matchSensitiveEditTarget(titleTarget ?? command);
+  }
+  return command ? matchHardlinePattern(command) : null;
 }
 
 /**
@@ -838,7 +866,7 @@ export async function awaitBoardToolApproval(
   // AMB-532 R0: a hardline operation is never answered automatically — not by
   // an earlier allow_always / this_session grant, and not by the reversible-
   // edit auto-consent below. The card always goes back to a person.
-  const hardlineHit = request.command ? matchHardlinePattern(request.command) : null;
+  const hardlineHit = requestHardlineHit(request);
   const activeGrant = hardlineHit ? null : await readActiveToolApprovalGrant(db, input, request);
   if (activeGrant) {
     if (request.choices.includes("allow_always")) return { choice: "allow_always" };
@@ -872,6 +900,8 @@ export async function awaitBoardToolApproval(
   const classification = hardlineHit
     ? { kind: "manual" as const, reason: "hardline_pattern" as const, riskNote: hardlineHit.description }
     : await classifyToolApprovalRequest(request, input.workspaceCwd);
+  // Union narrowing: only the manual branch carries the risk note.
+  const riskNote = classification.kind === "manual" ? classification.riskNote : undefined;
   if (!existing) {
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
     if (classification.kind === "reversible_edit") {
@@ -930,7 +960,7 @@ export async function awaitBoardToolApproval(
               summary: buildToolApprovalSummary(request.toolName, request.command),
               // AMB-532 R0: the card says why it needed a person.
               classifierReason: classification.reason,
-              ...(classification.riskNote ? { riskNote: classification.riskNote } : {}),
+              ...(riskNote ? { riskNote } : {}),
             },
           })
           .returning();
@@ -996,7 +1026,7 @@ export async function awaitBoardToolApproval(
             // AMB-532 R0: refresh the card's self-description for the new
             // request behind the same gate.
             classifierReason: classification.reason,
-            ...(classification.riskNote ? { riskNote: classification.riskNote } : {}),
+            ...(riskNote ? { riskNote } : {}),
             reuseCount,
             lastRequestedAt: reusedAt.toISOString(),
           },

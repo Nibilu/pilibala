@@ -12,6 +12,7 @@ import {
   HARDLINE_RISK_PATTERNS,
   matchDangerousPattern,
   matchHardlinePattern,
+  matchSensitiveEditTarget,
 } from "./tool-approval-risk-patterns.js";
 
 describe("hardline risk patterns", () => {
@@ -233,6 +234,40 @@ describe("dangerous risk patterns", () => {
   it("keeps every pattern id unique across the dangerous tier", () => {
     const ids = DANGEROUS_RISK_PATTERNS.map((pattern) => pattern.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("sensitive edit targets (file-edit hardline floor)", () => {
+  const hits = [
+    "~/.ssh/authorized_keys",
+    "$HOME/.ssh/id_ed25519",
+    "/home/amber/.ssh/config",
+    "src/../../.ssh/authorized_keys", // `../` escape from the workspace
+    "/home/amber/.bashrc",
+    "config/../.zshrc",
+    "~/.aws/credentials",
+    "/home/amber/.netrc",
+  ];
+
+  it.each(hits)("hardline edit target: %s", (target) => {
+    const matched = matchSensitiveEditTarget(target);
+    expect(matched, `expected ${target} to be a sensitive edit target`).not.toBeNull();
+    expect(matched!.id).toBe("sensitive_edit_target");
+    expect(matched!.description.length).toBeGreaterThan(0);
+  });
+
+  const benign = [
+    "src/main.ts",
+    "docs/ssh-hardening.md",
+    "lib/ssh/client.ts",
+    "notes/profile.md",
+    "src/components/ApprovalCard.tsx",
+    "/home/amber/project/src/config.ts",
+    ".pilibala/worktrees/AMB-532/src/a.ts",
+  ];
+
+  it.each(benign)("benign edit target: %s", (target) => {
+    expect(matchSensitiveEditTarget(target)).toBeNull();
   });
 });
 

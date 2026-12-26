@@ -1200,6 +1200,67 @@ describe("awaitBoardToolApproval", () => {
       await expect(db.select().from(approvals)).resolves.toHaveLength(1);
     }, 40_000);
 
+    it("never auto-answers a hardline command, even from an explicit allow_always grant (AMB-532 R0)", async () => {
+      const { company, agent } = await seed();
+      // The person once chose "Always" on the exact hardline target.
+      const [grant] = await db.insert(approvals).values({
+        companyId: company.id,
+        type: "request_board_approval",
+        requestedByAgentId: agent.id,
+        status: "approved",
+        decidedAt: new Date(),
+        payload: { toolName: "terminal", command: "rm -rf /", decision: "allow_always" },
+      }).returning();
+
+      // The grant answers ordinary repeats without a card; a hardline target
+      // must still reach a person with the matched risk named on the card.
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+      }, { toolName: "terminal", command: "rm -rf /", requestId: "appr-71", choices: ["once", "allow_always", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(2); // the grant plus a fresh card — never an auto-answer
+      const card = rows.find((candidate) => candidate.id !== grant.id)!;
+      expect(card.status).toBe("pending");
+      expect(card.payload).toMatchObject({
+        classifierReason: "hardline_pattern",
+        riskNote: "recursive delete of root filesystem",
+      });
+      await db.update(approvals).set({ status: "cancelled", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+      await expect(repeat).resolves.toBeNull();
+    }, 20_000);
+
+    it("never auto-answers a file edit on a credential/rc target, even from an allow_always grant (AMB-532 R0)", async () => {
+      const { company, agent } = await seed();
+      const [grant] = await db.insert(approvals).values({
+        companyId: company.id,
+        type: "request_board_approval",
+        requestedByAgentId: agent.id,
+        status: "approved",
+        decidedAt: new Date(),
+        payload: { toolName: "Approve edit: ~/.ssh/authorized_keys", command: null, decision: "allow_always" },
+      }).returning();
+
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id,
+      }, { toolName: "Approve edit: ~/.ssh/authorized_keys", command: null, requestId: "acpx:edit-approval-71", choices: ["allow_once", "allow_always", "cancel"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(2);
+      const card = rows.find((candidate) => candidate.id !== grant.id)!;
+      expect(card.status).toBe("pending");
+      expect(card.payload).toMatchObject({
+        classifierReason: "hardline_pattern",
+        riskNote: "write to SSH keys or shell rc / credential file",
+      });
+      await db.update(approvals).set({ status: "cancelled", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+      await expect(repeat).resolves.toBeNull();
+    }, 20_000);
+
     it("bounds a this_session grant to the deciding run's lifetime (AMB-462)", async () => {
       const { company, agent, issue, run } = await seed();
       const pending = awaitBoardToolApproval(db, {
@@ -1423,5 +1484,33 @@ describe("awaitBoardToolApproval", () => {
         await rm(repo, { recursive: true, force: true });
       }
     }, 40_000);
+
+    it("names the matched risk tier on manual cards and keeps hardline outranking auto-consent (AMB-532 R0)", async () => {
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "rm -rf /" }, null))
+        .resolves.toEqual({ kind: "manual", reason: "hardline_pattern", riskNote: "recursive delete of root filesystem" });
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "sudo shutdown -h now" }, null))
+        .resolves.toEqual({ kind: "manual", reason: "hardline_pattern", riskNote: "system shutdown/reboot" });
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "git push --force origin main" }, null))
+        .resolves.toEqual({ kind: "manual", reason: "dangerous_pattern", riskNote: "git force push (rewrites remote history)" });
+      // A credential/rc edit target is hardline even without a resolvable workspace.
+      await expect(classifyToolApprovalRequest({ toolName: "Approve edit: ~/.ssh/authorized_keys", command: null }, null))
+        .resolves.toEqual({ kind: "manual", reason: "hardline_pattern", riskNote: "write to SSH keys or shell rc / credential file" });
+
+      // A git-tracked credential/rc path inside the repo still stays hardline —
+      // the pre-R0 classifier would have auto-consented it as reversible_edit.
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-r0-sensitive-"));
+      try {
+        const { execSync } = await import("node:child_process");
+        execSync(
+          "git init -q -b main && git config user.email t@t.local && git config user.name t"
+          + " && mkdir -p .ssh && echo k > .ssh/authorized_keys && git add -A && git commit -qm init",
+          { cwd: repo, stdio: "ignore" },
+        );
+        await expect(classifyToolApprovalRequest({ toolName: `Approve edit: ${join(repo, ".ssh", "authorized_keys")}`, command: null }, repo))
+          .resolves.toEqual({ kind: "manual", reason: "hardline_pattern", riskNote: "write to SSH keys or shell rc / credential file" });
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 20_000);
   });
 });

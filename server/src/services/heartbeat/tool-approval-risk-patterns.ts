@@ -46,8 +46,13 @@ const RM_FLAGS = String.raw`rm(?:\.exe)?\s+(?:-\S+\s+)*`;
 /** Raw block devices `dd`/redirect targets. */
 const BLOCK_DEVICE = String.raw`/dev/(?:sd|nvme|hd|mmcblk|vd|xvd)[a-z0-9]*`;
 
-/** User-level credential/rc paths a write must never reach silently. */
-const SENSITIVE_USER_PATH = String.raw`(?:~|\$\{?HOME\}?)/\.ssh(?:/|$)|(?:~|\$\{?HOME\}?)/\.(?:bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|kshrc|ashrc|shrc|cshrc|tcshrc|netrc|pgpass|npmrc|pypirc)\b`;
+/**
+ * User-level credential/rc paths a write must never reach silently. Wrapped in
+ * one non-capturing group: the group is concatenated after a write-verb
+ * prefix, and a top-level `|` here would detach the second alternative from
+ * that prefix (making a bare `~/.bashrc` mention count as a write).
+ */
+const SENSITIVE_USER_PATH = String.raw`(?:(?:~|\$\{?HOME\}?)/\.ssh(?:/|$)|(?:~|\$\{?HOME\}?)/\.(?:bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|kshrc|ashrc|shrc|cshrc|tcshrc|netrc|pgpass|npmrc|pypirc)\b)`;
 
 /** Secret-looking operand: env-var references naming a credential. */
 const SECRET_VAR = String.raw`\$\{?[A-Za-z_0-9]*(?:key|token|secret|passwd|password|credential)[A-Za-z_0-9]*\}?`;
@@ -69,7 +74,7 @@ export const HARDLINE_RISK_PATTERNS: readonly RiskPattern[] = [
     // forms. `/.ssh`, `/tmp` etc. must NOT match: only dot/dotdot/glob
     // segments after the leading slash collapse to `/` in the shell.
     re: new RegExp(
-      CMD_POS + RM_FLAGS + String.raw`(?:/\*(?=[\s;&|)"']|$)|/\s+\*|["']\/\s*["']\s*\*|/(?:\.{1,2}/)*(?:\.{1,2})?\*?(?=[\s;&|)"']|$))`,
+      CMD_POS + RM_FLAGS + String.raw`(?:/\*(?=[\s;&|)"']|$)|["']?\/\s*["']?(?:\s*\/\s*)?\*|/(?:\.{1,2}/)*(?:\.{1,2})?\*?(?=[\s;&|)"']|$))`,
       "i",
     ),
   },
@@ -173,7 +178,11 @@ export const DANGEROUS_RISK_PATTERNS: readonly RiskPattern[] = [
   {
     id: "recursive_delete",
     description: "recursive delete (rm -r / rm -rf)",
-    re: new RegExp(CMD_POS + String.raw`rm(?:\.exe)?\s+(?=[^;&|\n]*\b(?:-[^-\s]*r|--recursive)\b)`, "i"),
+    // The r-flag may sit anywhere in the flag cluster: a flag token starting
+    // with `-` that contains an `r`. A `\b` before the hyphen would never
+    // match (space → hyphen is no word transition), so the lookahead anchors
+    // the flag token on whitespace or the position right after `rm `.
+    re: new RegExp(CMD_POS + String.raw`rm(?:\.exe)?\s+(?=(?:[^;&|\n]*\s)?-[\w-]*r)`, "i"),
   },
   {
     id: "xargs_rm",
@@ -183,7 +192,9 @@ export const DANGEROUS_RISK_PATTERNS: readonly RiskPattern[] = [
   {
     id: "find_rm",
     description: "delete via find -exec rm / find -delete",
-    re: new RegExp(String.raw`\bfind\b[^\n;&|]*(?:\b-(?:exec|execdir)\b[^\n;&|]*\brm\b|\b-delete\b)`, "i"),
+    // Flags anchor on whitespace, not `\b`: a `\b` before the hyphen never
+    // matches (space → hyphen is no word transition).
+    re: new RegExp(String.raw`\bfind\b[^\n;&|]*(?:\s-(?:exec|execdir)\b[^\n;&|]*\brm\b|\s-delete\b)`, "i"),
   },
   {
     id: "git_force_push",
@@ -293,9 +304,46 @@ export const DANGEROUS_RISK_PATTERNS: readonly RiskPattern[] = [
   {
     id: "powershell_encoded",
     description: "PowerShell encoded command execution",
-    re: new RegExp(String.raw`-(?:EncodedCommand|iex)\b|\biwr\b[^\n;&|]*\|\s*iex\b`, "i"),
+    // Covers the flag form and the download-cradle forms — both orders of
+    // iex/iwr, with or without the pipe.
+    re: new RegExp(
+      String.raw`-(?:EncodedCommand|iex)\b`
+      + `|` + String.raw`\biwr\b[^\n;&|]*\biex\b`
+      + `|` + String.raw`\biex\b[^\n;&|]*\biwr\b`,
+      "i",
+    ),
   },
 ];
+
+/**
+ * Credential/rc path fragments for FILE-EDIT targets. File-edit tools carry a
+ * path (raw or resolved), not a shell command, so the command-position
+ * write-verb patterns above cannot see them. Matching the fragment anywhere in
+ * the target also covers `../` escapes (`src/../../.ssh/authorized_keys`) and
+ * absolute homes (`/home/amber/.bashrc`); an over-match only sends a card to a
+ * person, which is the safe direction.
+ */
+const SENSITIVE_EDIT_TARGET_RE = new RegExp(
+  String.raw`/\.ssh(?:/|\\|$)|(?:/|\\|^)\.(?:bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|kshrc|ashrc|shrc|cshrc|tcshrc|netrc|pgpass|npmrc|pypirc|aws)\b`,
+  "i",
+);
+
+/** The sensitive-edit-target pseudo-pattern (id/description like the table rows). */
+const SENSITIVE_EDIT_TARGET: RiskPattern = {
+  id: "sensitive_edit_target",
+  description: "write to SSH keys or shell rc / credential file",
+  re: SENSITIVE_EDIT_TARGET_RE,
+};
+
+/**
+ * Hardline check for a file-edit *target* path (the raw title/command string or
+ * its resolved absolute form), not a shell command. A tracked-file check must
+ * never auto-consent an edit that lands on a credential or shell rc file.
+ */
+export function matchSensitiveEditTarget(target: string): RiskPattern | null {
+  if (!target) return null;
+  return SENSITIVE_EDIT_TARGET_RE.test(target) ? SENSITIVE_EDIT_TARGET : null;
+}
 
 /** First hardline pattern whose regex matches `command`, or null. */
 export function matchHardlinePattern(command: string): RiskPattern | null {
