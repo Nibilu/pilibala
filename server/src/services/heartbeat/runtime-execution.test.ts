@@ -1341,5 +1341,41 @@ describe("awaitBoardToolApproval", () => {
         await rm(repo, { recursive: true, force: true });
       }
     }, 40_000);
+
+    it("routes platform self-repo edits to a human in production and auto-consents them in dev (AMB-534)", async () => {
+      const { execSync } = await import("node:child_process");
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-self-repo-"));
+      const prevRoot = process.env.PILIBALA_INSTALL_ROOT;
+      const prevConsent = process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT;
+      try {
+        execSync(
+          "git init -q -b main"
+          + " && git config user.email t@t.local && git config user.name t"
+          + " && mkdir -p server/src && echo hi > server/src/access.ts"
+          + " && git add -A && git commit -qm init",
+          { cwd: repo, stdio: "ignore" },
+        );
+        // The install-root marker points at the temp repo so the workspace
+        // counts as the platform's own checkout.
+        process.env.PILIBALA_INSTALL_ROOT = repo;
+        process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT = "false";
+        const trackedEdit = { toolName: `Approve edit: ${join(repo, "server", "src", "access.ts")}`, command: null };
+        await expect(classifyToolApprovalRequest(trackedEdit, repo)).resolves.toEqual({
+          kind: "manual", reason: "self_system",
+        });
+        // Dev carve-out: the instance opts in and the same tracked edit
+        // auto-consents as before.
+        process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT = "true";
+        await expect(classifyToolApprovalRequest(trackedEdit, repo)).resolves.toEqual({
+          kind: "reversible_edit", reason: "reversible_edit",
+        });
+      } finally {
+        if (prevRoot === undefined) delete process.env.PILIBALA_INSTALL_ROOT;
+        else process.env.PILIBALA_INSTALL_ROOT = prevRoot;
+        if (prevConsent === undefined) delete process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT;
+        else process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT = prevConsent;
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 40_000);
   });
 });

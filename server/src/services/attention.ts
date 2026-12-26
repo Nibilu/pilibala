@@ -1000,6 +1000,17 @@ export type AttentionAudienceInput = {
    * budget hard stop; PAP-749 plan §1, Rule 3). It still shows in Company.
    */
   escalatesToBudgetOwner?: boolean;
+  /**
+   * AMB-534: the requesting agent's owner user (`agents.created_by_user_id`) —
+   * the first escalation hop when an ownerless agent chain needs a person.
+   */
+  agentOwnerUserId?: string | null;
+  /**
+   * AMB-534: the card targets the platform's own checkout (`payload.selfSystem`)
+   * — such cards skip the agent owner (its creator may be an interested party)
+   * and go straight to the company tier.
+   */
+  selfSystem?: boolean;
 };
 
 /**
@@ -1019,6 +1030,11 @@ export type IssueAudienceContext = {
    * an active member; the first escalation owner of Rule 2 step 5.
    */
   projectOwnerUserId?: string | null;
+  /**
+   * AMB-534: the personal owner of the card's own project (G2 归属标记), when
+   * the project has no designated decision owner — the second escalation hop.
+   */
+  personalOwnerUserId?: string | null;
 };
 
 export const MAX_INSTIGATOR_CHAIN_DEPTH = 50;
@@ -1082,10 +1098,29 @@ export function resolveAttentionAudience(
   if (ctx?.assigneeUserId) return { kind: "user", userId: ctx.assigneeUserId, reason: "assignee" };
   // Step 4: the instigator — the human who created the original work, up the parent chain.
   if (ctx?.instigatorUserId) return { kind: "user", userId: ctx.instigatorUserId, reason: "instigator" };
-  // Step 5: an escalation owner, so an ownerless card lands on a real person's
-  // "For you" list instead of waiting in Unassigned.
-  const escalation = escalationOwnerAudience(ctx, companyConfig);
-  if (escalation) return escalation;
+  // Step 5 (AMB-534): escalation ladder for chains with no human anywhere.
+  // The agent's own owner (who runs it) comes first; then the project's
+  // decision owner and personal owner; then the company default. Self-system
+  // cards skip the agent owner — its creator may be an interested party — and
+  // go straight to the company tier.
+  if (input.selfSystem) {
+    if (companyConfig.defaultDecisionOwnerUserId) {
+      return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner", alsoInCompany: true };
+    }
+    return { kind: "company", userId: null, reason: "self_system_unowned" };
+  }
+  if (input.agentOwnerUserId) {
+    return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
+  }
+  if (ctx?.projectOwnerUserId) {
+    return { kind: "user", userId: ctx.projectOwnerUserId, reason: "project_owner" };
+  }
+  if (ctx?.personalOwnerUserId) {
+    return { kind: "user", userId: ctx.personalOwnerUserId, reason: "project_personal_owner" };
+  }
+  if (companyConfig.defaultDecisionOwnerUserId) {
+    return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "escalation_owner" };
+  }
   // Step 6: no owner — the card goes to the claimable Unassigned pool.
   return { kind: "pool", userId: null, reason: "none" };
 }
@@ -1384,6 +1419,9 @@ export async function resolveIssueAudienceContextMap(
               and cm.principal_id = ${projects.decisionOwnerUserId}
               and cm.status = 'active'
           ) then ${projects.decisionOwnerUserId} else null end`,
+          // AMB-534: the personal owner (G2 归属标记) as the second escalation
+          // hop when the project has no designated decision owner.
+          personalOwnerUserId: projects.personalOwnerUserId,
           p1Id: parent1.id,
           p1ParentId: parent1.parentId,
           p1CreatedByUserId: parent1.createdByUserId,
@@ -1670,7 +1708,13 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
             updatedAt: toIso(approval.updatedAt),
             relatedIssue: null,
             detail: approvalDetail(approval.type, approval.payload),
-          }), { issueId: linkedIssueId, requestedByUserId: approval.requestedByUserId }, {
+          }), {
+            issueId: linkedIssueId,
+            requestedByUserId: approval.requestedByUserId,
+            // AMB-534: escalation hops for ownerless agent chains.
+            agentOwnerUserId: approval.agentOwnerUserId ?? null,
+            selfSystem: approval.selfSystem === true,
+          }, {
             // `updatedAt` moves only when the request (re)enters pending, e.g. a
             // resubmission with a revised proposal; comments do not touch it.
             content: approval.changeContent,

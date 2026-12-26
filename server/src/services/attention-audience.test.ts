@@ -27,6 +27,37 @@ describe("resolveAttentionAudience — audience steps (PAP-749 plan §1, Rule 2)
       .toEqual({ kind: "user", userId: "scott", reason: "addressee" });
   });
 
+  it("routes ownerless agent-chain cards to the agent's owner user before the project ladder (AMB-534)", () => {
+    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting" }), ctx({ projectOwnerUserId: "mgr" })))
+      .toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+  });
+
+  it("falls back down the project ladder: decision owner → personal owner → company default (AMB-534)", () => {
+    expect(resolveAttentionAudience(input({}), ctx({ projectOwnerUserId: "mgr" })))
+      .toEqual({ kind: "user", userId: "mgr", reason: "project_owner" });
+    expect(resolveAttentionAudience(input({}), ctx({ personalOwnerUserId: "own" })))
+      .toEqual({ kind: "user", userId: "own", reason: "project_personal_owner" });
+    expect(resolveAttentionAudience(input({}), ctx({}), { defaultDecisionOwnerUserId: "admin" }))
+      .toEqual({ kind: "user", userId: "admin", reason: "escalation_owner" });
+  });
+
+  it("self-system cards skip the agent owner and go straight to the company tier (AMB-534)", () => {
+    expect(resolveAttentionAudience(
+      input({ selfSystem: true, agentOwnerUserId: "ting" }),
+      ctx({ projectOwnerUserId: "mgr" }),
+      { defaultDecisionOwnerUserId: "admin" },
+    )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
+    expect(resolveAttentionAudience(input({ selfSystem: true }), ctx({})))
+      .toEqual({ kind: "company", userId: null, reason: "self_system_unowned" });
+  });
+
+  it("issue-chain humans still outrank the agent owner (AMB-534)", () => {
+    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting", requestedByUserId: "scott" })))
+      .toEqual({ kind: "user", userId: "scott", reason: "requester" });
+    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting" }), ctx({ assigneeUserId: "scott" })))
+      .toEqual({ kind: "user", userId: "scott", reason: "assignee" });
+  });
+
   it("routes an approval to its requester", () => {
     expect(resolveAttentionAudience(input({ requestedByUserId: "scott" }), null))
       .toEqual({ kind: "user", userId: "scott", reason: "requester" });

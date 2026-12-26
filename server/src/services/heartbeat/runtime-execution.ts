@@ -16,6 +16,7 @@ import { environmentService } from "../environments.js";
 import { writeExecutionControl } from "../execution-control-notifications.js";
 import { inspectPluginWorkspaceForFinalization } from "../native-runtime/native-plugin-workspace-finalization.js";
 import path from "node:path";
+import { existsSync, realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -463,6 +464,54 @@ function extractPathCandidate(value: string): string | null {
   return null;
 }
 
+/**
+ * AMB-534: the platform's own checkout root, for the self-system risk axis.
+ * `PILIBALA_INSTALL_ROOT` overrides (tests / exotic layouts); otherwise walk up
+ * from the process cwd to the monorepo root (the directory holding both
+ * `server` and `ui`). Null when the marker cannot be found.
+ */
+let cachedInstallRoot: string | null | undefined;
+function platformInstallRoot(): string | null {
+  // The override is never cached — tests and ops may set it after boot.
+  const override = process.env.PILIBALA_INSTALL_ROOT?.trim();
+  if (override) return override;
+  if (cachedInstallRoot !== undefined) return cachedInstallRoot;
+  let dir = process.cwd();
+  for (let i = 0; i < 8; i++) {
+    if (existsSync(path.join(dir, "package.json")) && existsSync(path.join(dir, "server")) && existsSync(path.join(dir, "ui"))) {
+      cachedInstallRoot = dir;
+      return cachedInstallRoot;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  cachedInstallRoot = null;
+  return cachedInstallRoot;
+}
+
+/** True when the workspace is the platform's own checkout (or inside it). */
+function isSelfSystemWorkspace(workspaceCwd: string): boolean {
+  const root = platformInstallRoot();
+  if (!root) return false;
+  try {
+    const workspace = realpathSync(workspaceCwd);
+    const selfRoot = realpathSync(root);
+    return workspace === selfRoot || workspace.startsWith(selfRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * AMB-534: dev instances opt in (`PILIBALA_SELF_SYSTEM_AUTO_CONSENT=true`) so
+ * qualifying self-repo edits keep auto-consenting; production defaults to
+ * strict — self-repo edits always get a human.
+ */
+function selfSystemAutoConsentEnabled(): boolean {
+  return process.env.PILIBALA_SELF_SYSTEM_AUTO_CONSENT === "true";
+}
+
 async function classifyFileEditTarget(
   target: string,
   workspaceCwd: string | null | undefined,
@@ -478,6 +527,12 @@ async function classifyFileEditTarget(
   // the workspace root (plain workspace edits). Both must stay inside the
   // workspace's git scope; anything else keeps the human in the loop.
   if (await isGitTrackedInWorkspaceScope(workspaceCwd, absolute, relative)) {
+    // AMB-534: platform self-repo edits are a different risk class — the agent
+    // could weaken its own gates. Production always puts a human on them; dev
+    // instances opt out via PILIBALA_SELF_SYSTEM_AUTO_CONSENT.
+    if (isSelfSystemWorkspace(workspaceCwd) && !selfSystemAutoConsentEnabled()) {
+      return { kind: "manual", reason: "self_system" };
+    }
     return { kind: "reversible_edit", reason: "reversible_edit" };
   }
   return { kind: "manual", reason: "untracked_target" };
@@ -808,11 +863,14 @@ export async function awaitBoardToolApproval(
             requestedByAgentId: input.agentId,
             status: "pending",
             payload: {
-              // AMB-516: same folded-title rule as the auto-approve row —
+              // AMB-534: same folded-title rule as the auto-approve row —
               // bounded card titles on the issue strip, inbox row, approvals
               // list and detail header (the UI only contains overflows; the
               // server makes them short in the first place).
               title: `Tool approval: ${buildToolApprovalSummary(request.toolName, request.command)}`,
+              // AMB-534: self-system cards route to the company tier, not the
+              // agent's owner (its creator may be an interested party).
+              ...(isSelfSystemWorkspace(input.workspaceCwd ?? "") ? { selfSystem: true } : {}),
               gateway: request.source ?? "hermes_gateway",
               toolName: request.toolName,
               command: request.command,

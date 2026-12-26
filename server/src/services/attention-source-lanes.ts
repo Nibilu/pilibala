@@ -125,6 +125,11 @@ async function loadApprovalLane(
         status: approvals.status,
         requestedByAgentId: approvals.requestedByAgentId,
         requestedByUserId: approvals.requestedByUserId,
+        // AMB-534: the requesting agent's owner user — the first escalation hop
+        // for ownerless agent-chain cards — and the self-system marker written
+        // at card creation (platform self-repo edits).
+        agentOwnerUserId: agents.createdByUserId,
+        selfSystem: sql<boolean>`coalesce((${approvals.payload}->>'selfSystem')::boolean, false)`,
         changeContent: changeHashExpr(
           summaryOnly,
           dismissals,
@@ -137,6 +142,7 @@ async function loadApprovalLane(
         updatedAt: approvals.updatedAt,
       })
       .from(approvals)
+      .leftJoin(agents, eq(agents.id, approvals.requestedByAgentId))
       .where(and(
         eq(approvals.companyId, companyId),
         eq(approvals.status, "pending"),
