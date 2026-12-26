@@ -295,3 +295,71 @@ describe("audienceMatchesView (PAP-749 plan §1, Rule 3)", () => {
     expect(audienceMatchesView(userAudience, "company", "scott")).toBe(false);
   });
 });
+
+describe("ladderFallback — ownerless-chain alerts find a person before Company (AMB-532 R3)", () => {
+  it("routes an ownerless chain's failed run to the agent's creator, still visible in Company", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting" }),
+      EMPTY_CTX,
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner", alsoInCompany: true });
+  });
+
+  it("keeps a company-scoped default when the ladder finds nobody", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true }),
+      EMPTY_CTX,
+    )).toEqual({ kind: "company", userId: null, reason: "none" });
+  });
+
+  it("falls through the ladder: project decision owner → personal owner → company default", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true }), ctx({ projectOwnerUserId: "mgr" }),
+    )).toEqual({ kind: "user", userId: "mgr", reason: "project_owner", alsoInCompany: true });
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true }), ctx({ personalOwnerUserId: "own" }),
+    )).toEqual({ kind: "user", userId: "own", reason: "project_personal_owner", alsoInCompany: true });
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true }), EMPTY_CTX,
+      { defaultDecisionOwnerUserId: "admin" },
+    )).toEqual({ kind: "user", userId: "admin", reason: "escalation_owner", alsoInCompany: true });
+  });
+
+  it("a chain with a human anywhere keeps the Company default (no personal fallback)", () => {
+    const expectations: Array<[Partial<AttentionAudienceInput>, IssueAudienceContext]> = [
+      [{ agentOwnerUserId: "ting" }, ctx({ instigatorUserId: "scott" })],
+      [{ agentOwnerUserId: "ting" }, ctx({ assigneeUserId: "scott" })],
+      [{ agentOwnerUserId: "ting" }, ctx({ conversationUserId: "scott" })],
+      [{ agentOwnerUserId: "ting", requestedByUserId: "scott" }, EMPTY_CTX],
+    ];
+    for (const [overrides, context] of expectations) {
+      expect(resolveAttentionAudience(input({ companyScoped: true, ladderFallback: true, ...overrides }), context))
+        .toEqual({ kind: "company", userId: null, reason: "none" });
+    }
+  });
+
+  it("self-system alerts skip the agent owner, mirroring the approval rule", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
+      EMPTY_CTX,
+      { defaultDecisionOwnerUserId: "admin" },
+    )).toEqual({ kind: "user", userId: "admin", reason: "self_system_company_owner", alsoInCompany: true });
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", selfSystem: true }),
+      EMPTY_CTX,
+    )).toEqual({ kind: "company", userId: null, reason: "none" });
+  });
+
+  it("without ladderFallback the flag is inert — company stays company", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, agentOwnerUserId: "ting" }),
+      EMPTY_CTX,
+    )).toEqual({ kind: "company", userId: null, reason: "none" });
+  });
+
+  it("a provider-limited run (not company-scoped) reaches the agent owner via the plain ladder", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: false, agentOwnerUserId: "ting" }),
+      EMPTY_CTX,
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+  });
+});

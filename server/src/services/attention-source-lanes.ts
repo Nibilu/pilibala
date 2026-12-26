@@ -474,6 +474,7 @@ async function loadFailedRunLane(options: AttentionSourceLaneOptions) {
         | Awaited<ReturnType<typeof scheduledProviderWaits>>[number]
       >,
       failedRunsWithNewerRun: new Set<string>(),
+      agentOwnerByAgentId: new Map<string, string | null>(),
     };
   }
   return timing.time("lane_failed_runs", async () => {
@@ -500,7 +501,20 @@ async function loadFailedRunLane(options: AttentionSourceLaneOptions) {
     const failedRunsWithNewerRun = newerRunProbes.length > 0
       ? await listFailedRunsWithNewerRun(readDb, companyId, newerRunProbes)
       : new Set<string>();
-    return { scheduledByRun, failedRows, failedRunsWithNewerRun };
+    // AMB-532 R3: the ownerless-chain fallback needs the failed run's agent
+    // owner (`agents.created_by_user_id`) — one batched read per distinct agent.
+    const failedAgentIds = [...new Set(failedRows.map((row) => row.agentId))];
+    const agentOwnerByAgentId = failedAgentIds.length > 0
+      ? new Map((await readDb
+          .select({ id: agents.id, createdByUserId: agents.createdByUserId })
+          .from(agents)
+          .where(and(
+            eq(agents.companyId, companyId),
+            sql`${agents.id} = any(${sql.param(failedAgentIds)}::uuid[])`,
+          )))
+          .map((row) => [row.id, row.createdByUserId as string | null]))
+      : new Map<string, string | null>();
+    return { scheduledByRun, failedRows, failedRunsWithNewerRun, agentOwnerByAgentId };
   });
 }
 
@@ -555,6 +569,9 @@ function loadErroredAgentLane(options: AttentionSourceLaneOptions) {
         errorReason: agents.errorReason,
         lastRunId: agentRuntimeState.lastRunId,
         lastError: agentRuntimeState.lastError,
+        // AMB-532 R3: the ownerless-chain fallback routes an errored agent's
+        // card to its creator before Company.
+        createdByUserId: agents.createdByUserId,
         createdAt: agents.createdAt,
         updatedAt: agents.updatedAt,
       })
@@ -836,7 +853,7 @@ export async function loadAttentionSourceLanes(options: AttentionSourceLaneOptio
       { openDecisions, bundleRows },
       pendingJoins,
       { blockedIssues, countedBlockerAttention, usedFastBlockedOrder },
-      { scheduledByRun, failedRows, failedRunsWithNewerRun },
+      { scheduledByRun, failedRows, failedRunsWithNewerRun, agentOwnerByAgentId },
       openBudgetIncidents,
       erroredAgents,
     ]) => {
@@ -932,6 +949,7 @@ export async function loadAttentionSourceLanes(options: AttentionSourceLaneOptio
         blockerAttentionOf,
         scheduledByRun,
         survivingFailedRows,
+        failedRunAgentOwners: agentOwnerByAgentId,
         openBudgetIncidents,
         erroredAgents,
         reviewRowById,

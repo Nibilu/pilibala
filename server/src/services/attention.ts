@@ -1011,6 +1011,15 @@ export type AttentionAudienceInput = {
    * and go straight to the company tier.
    */
   selfSystem?: boolean;
+  /**
+   * AMB-532 R3: a company-operations alert anchored on work whose chain may
+   * have no human anywhere. Before the Company short-circuit, run the AMB-534
+   * ownerless-chain ladder (agent owner → project owners → company default);
+   * a found person holds the card personally with `alsoInCompany`, an unfound
+   * one keeps the card in Company exactly as before. Chains with a human
+   * (context or explicit person input) never leave the Company default.
+   */
+  ladderFallback?: boolean;
 };
 
 /**
@@ -1067,6 +1076,39 @@ function escalationOwnerAudience(
 }
 
 /**
+ * AMB-532 R3: the AMB-534 ownerless-chain ladder, applied to a company-scoped
+ * alert before it settles into the Company view. Yields a personal audience
+ * only when the chain has no human anywhere — an explicit person input or a
+ * human in the issue context (conversation/assignee/instigator) keeps the card
+ * company-scoped — and `null` when the ladder finds nobody (card stays in
+ * Company). Self-system cards skip the agent owner, mirroring the approval
+ * rule (the creator may be an interested party).
+ */
+function ownerlessChainLadderAudience(
+  input: AttentionAudienceInput,
+  ctx: IssueAudienceContext | null,
+  companyConfig: AttentionAudienceCompanyConfig,
+): AttentionAudience | null {
+  const hasHumanContext = Boolean(ctx?.conversationUserId || ctx?.assigneeUserId || ctx?.instigatorUserId);
+  const hasHumanInput = Boolean(input.addresseeUserId || input.requestedByUserId
+    || input.ownerUserId || input.reviewParticipantUserId);
+  if (hasHumanContext || hasHumanInput) return null;
+  if (input.selfSystem) {
+    if (companyConfig.defaultDecisionOwnerUserId) {
+      return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "self_system_company_owner" };
+    }
+    return null;
+  }
+  if (input.agentOwnerUserId) return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
+  if (ctx?.projectOwnerUserId) return { kind: "user", userId: ctx.projectOwnerUserId, reason: "project_owner" };
+  if (ctx?.personalOwnerUserId) return { kind: "user", userId: ctx.personalOwnerUserId, reason: "project_personal_owner" };
+  if (companyConfig.defaultDecisionOwnerUserId) {
+    return { kind: "user", userId: companyConfig.defaultDecisionOwnerUserId, reason: "escalation_owner" };
+  }
+  return null;
+}
+
+/**
  * Compute where a card shows (PAP-749 plan §1, Rule 2). Apply the first step in
  * the table that yields a user; otherwise the card goes to an escalation owner
  * (step 5: the project's decision owner, then the company's default decision
@@ -1080,6 +1122,12 @@ export function resolveAttentionAudience(
 ): AttentionAudience {
   // Company-operations alerts belong to the operator "Company" view. A budget
   // hard stop also goes to the budget owner, and Company still shows it (Rule 3).
+  // AMB-532 R3: a fallback-ladder alert anchored on an ownerless chain finds a
+  // person first and stays visible in Company next to the other alerts.
+  if (input.companyScoped && input.ladderFallback) {
+    const fallback = ownerlessChainLadderAudience(input, ctx, companyConfig);
+    if (fallback) return { ...fallback, alsoInCompany: true };
+  }
   if (input.companyScoped) {
     if (input.escalatesToBudgetOwner && companyConfig.budgetOwnerUserId) {
       return { kind: "user", userId: companyConfig.budgetOwnerUserId, reason: "budget_owner", alsoInCompany: true };
@@ -1636,6 +1684,7 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
         blockerAttentionOf,
         scheduledByRun,
         survivingFailedRows,
+        failedRunAgentOwners,
         openBudgetIncidents,
         erroredAgents,
         reviewRowById,
@@ -2237,7 +2286,16 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
               failureReasonExcerpt: excerpt((run.error ? withoutSqlStatementText(run.error) : null) ?? run.exhaustionMessage ?? run.errorCode),
               images: [],
             },
-          }), { issueId, companyScoped: !providerLimit }, {
+          }), {
+            issueId,
+            companyScoped: !providerLimit,
+            // AMB-532 R3: ownerless chains (agent-created, no human anywhere)
+            // get a personal fallback owner — the failed agent's creator —
+            // before the card settles into Company. Chains with a human keep
+            // the Company default.
+            ladderFallback: !providerLimit,
+            agentOwnerUserId: failedRunAgentOwners.get(run.agentId) ?? null,
+          }, {
             // Each failed run is its own card; nothing about it changes later.
             content: null,
             since: run.finishedAt ?? run.updatedAt ?? run.createdAt,
@@ -2354,7 +2412,14 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
               failureReasonExcerpt: excerpt(agent.errorReason),
               images: [],
             },
-          }), { issueId: null, companyScoped: true }, {
+          }), {
+            issueId: null,
+            companyScoped: true,
+            // AMB-532 R3: the errored agent's creator is the personal fallback
+            // owner; without one the card stays in Company as before.
+            ladderFallback: true,
+            agentOwnerUserId: agent.createdByUserId ?? null,
+          }, {
             content: { errorReason: agent.errorReason },
             since: agent.updatedAt,
           });
