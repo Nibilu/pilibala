@@ -10,7 +10,7 @@ export * from "./responsibility-metrics.js";
 export * from "./responsibility-runs.js";
 export * from "./responsibility-status-reports.js";
 export { COMPOSIO_SIGN_IN_LINK_MISSING, composioAppSetupSchema, composioAppsRefreshSchema, composioAppsSyncSchema, composioAppAccountSchema } from "./composio-app-setup.js";
-export { OPEN_CONNECTOR_SERVICE_PATTERN, OPEN_CONNECTOR_BROKER_MISSING, OPEN_CONNECTOR_BROKER_TOKEN_MISSING, openConnectorServiceParam, openConnectorOAuthStartSchema, openConnectorApiKeySchema, openConnectorCustomCredentialSchema, openConnectorPairingStatusSchema } from "./open-connector-setup.js";
+export { OPEN_CONNECTOR_SERVICE_PATTERN, OPEN_CONNECTOR_BROKER_MISSING, OPEN_CONNECTOR_BROKER_TOKEN_MISSING, openConnectorServiceParam, openConnectorOAuthStartSchema, openConnectorApiKeySchema, openConnectorCustomCredentialSchema, openConnectorPairingStatusSchema, OPEN_CONNECTOR_SERVICE_OWNERSHIPS, openConnectorServiceOwnershipSchema, openConnectorServiceOwnershipBodySchema, OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT } from "./open-connector-setup.js";
 export { agentAdapterTypeSchema, optionalAgentAdapterTypeSchema } from "./adapter-type.js";
 export { RUNNER_GOAL_MAX_OBJECTIVE_CHARS, runnerGoalAvailabilitySchema, runnerGoalCapabilityActionSchema, runnerGoalStatusSchema, runnerGoalActionSchema, runnerGoalPendingActionSchema, runnerGoalActionRequestSchema, } from "./runner-goal.js";
 export { ADAPTER_AUTH_MISSING_CHECK_CODE } from "./adapter-auth-check-code.js";

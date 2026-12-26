@@ -4,7 +4,7 @@ import { aiConnectionRouterPluginKey, isSamePilibalaInstance, pilibalaPeerFromMc
 import { aiConnectionRouterService } from "../services/ai-connection-router.js";
 import { loadPluginAppCatalog } from "../services/plugin-app-catalog.js";
 import { composioAppSetupSchema, composioAppsRefreshSchema, composioAppsSyncSchema, composioAppAccountSchema } from "@pilibalaai/shared";
-import { openConnectorServiceParam, openConnectorOAuthStartSchema, openConnectorApiKeySchema, openConnectorCustomCredentialSchema } from "@pilibalaai/shared";
+import { openConnectorServiceParam, openConnectorOAuthStartSchema, openConnectorApiKeySchema, openConnectorCustomCredentialSchema, openConnectorServiceOwnershipBodySchema } from "@pilibalaai/shared";
 import { aggregatorAppsSyncSchema, aggregatorAppsRefreshSchema, arcadeDiscoverySetupSchema } from "@pilibalaai/shared/aggregator-apps";
 import { Router, type Request, type Response } from "express";
 import type { Db } from "@pilibalaai/db";
@@ -2453,6 +2453,34 @@ export function toolAccessRoutes(
     res.set("Cache-Control", "private, no-store");
     const verifyCode = typeof req.query.verifyCode === "string" ? req.query.verifyCode : undefined;
     res.json(await svc.weixinBotPairingStatus(connection.id, String(req.params.pairingId), verifyCode, { ...connectionRequestActor(req) }));
+  });
+
+  // Service ownership marking (G2) — admin-only: ordinary members can neither
+  // see nor change who a broker service's bindings are visible to.
+  router.get("/tool-connections/:connectionId/open-connector/service-ownership", async (req, res) => {
+    assertInstanceAdmin(req);
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    res.json(await svc.openConnectorServiceOwnership(connection.id, { ...connectionRequestActor(req) }));
+  });
+
+  router.put("/tool-connections/:connectionId/open-connector/services/:service/ownership", validate(openConnectorServiceOwnershipBodySchema), async (req, res) => {
+    assertInstanceAdmin(req);
+    const connection = await openConnectorGateway(req, res);
+    if (!connection) return;
+    const service = openConnectorServiceParam.parse(req.params.service);
+    const actor = getActorInfo(req);
+    const result = await svc.setOpenConnectorServiceOwnership(connection.id, service, req.body.ownership, { ...connectionRequestActor(req) });
+    await logActivity(db, {
+      companyId: connection.companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      action: "tool_connection.broker_service_ownership_set",
+      entityType: "tool_connection",
+      entityId: connection.id,
+      details: { service, ownership: req.body.ownership },
+    });
+    res.json(result);
   });
 
   // An MCP Apps view's tools/call. It runs through the connection test-call

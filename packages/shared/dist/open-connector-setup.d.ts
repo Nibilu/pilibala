@@ -132,4 +132,30 @@ export interface OpenConnectorPairingState {
 }
 export declare const OPEN_CONNECTOR_BROKER_MISSING = "open_connector_broker_missing";
 export declare const OPEN_CONNECTOR_BROKER_TOKEN_MISSING = "open_connector_broker_token_missing";
+/**
+ * Service ownership marking (G2): who may see and use a broker service's
+ * bindings. `per_user` (default) = only the binder; `shared` = the whole
+ * company; `everyone` = the company plus newly provisioned agents by default.
+ * The marking lives on the broker gateway connection's config; it does not
+ * move any broker-side connection (scopes are fixed — see the R2 migration
+ * wording: switching to `per_user` asks members to re-connect, not transfer).
+ */
+export declare const OPEN_CONNECTOR_SERVICE_OWNERSHIPS: readonly ["per_user", "shared", "everyone"];
+export type OpenConnectorServiceOwnership = (typeof OPEN_CONNECTOR_SERVICE_OWNERSHIPS)[number];
+export declare const openConnectorServiceOwnershipSchema: z.ZodEnum<{
+    everyone: "everyone";
+    per_user: "per_user";
+    shared: "shared";
+}>;
+export declare const openConnectorServiceOwnershipBodySchema: z.ZodObject<{
+    ownership: z.ZodEnum<{
+        everyone: "everyone";
+        per_user: "per_user";
+        shared: "shared";
+    }>;
+}, z.core.$strict>;
+export type OpenConnectorServiceOwnershipBody = z.infer<typeof openConnectorServiceOwnershipBodySchema>;
+/** Per-service ownership map stored on the broker gateway connection config (absent service = `per_user`). */
+export type OpenConnectorServiceOwnershipMap = Partial<Record<string, OpenConnectorServiceOwnership>>;
+export declare const OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT: OpenConnectorServiceOwnership;
 //# sourceMappingURL=open-connector-setup.d.ts.map
