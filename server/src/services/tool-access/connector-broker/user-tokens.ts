@@ -542,8 +542,29 @@ export function createConnectorBrokerUserTokens(
     });
   }
 
+  /**
+   * Routing-time read (AMB-523 G4): ensure the user's enrollment is healthy and
+   * return the runtime token value for server-side Authorization injection.
+   * The value never leaves the server; callers only put it into the broker
+   * request header. Null when the user cannot be enrolled (not a member,
+   * broker credentials unset, or mint still failing) — callers must NOT fall
+   * back to the company token for per_user services.
+   */
+  async function ensureUserTokenValue(companyId: string, userId: string): Promise<string | null> {
+    const snap = await ensureUserEnrollment(companyId, userId, { trigger: "read" });
+    if (snap.state !== "enrolled" || !snap.secretId) return null;
+    return secrets.resolveSystemSecretValue(
+      companyId,
+      snap.secretId,
+      "latest",
+      CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE,
+      `connector_broker_user_token:${userId}`,
+    );
+  }
+
   return {
     ensureUserEnrollment,
+    ensureUserTokenValue,
     revokeUserToken,
     rotateUserToken,
     status: async (companyId: string, userId: string): Promise<ConnectorBrokerUserTokenSnapshot> => {

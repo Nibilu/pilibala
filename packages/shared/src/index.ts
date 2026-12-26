@@ -2635,6 +2635,8 @@ export {
   updateMemberPermissionsSchema,
   updateAgentPermissionGrantSchema,
   type UpdateAgentPermissionGrant,
+  updateAgentUserAuthorizationSchema,
+  type UpdateAgentUserAuthorization,
   searchAdminUsersQuerySchema,
   updateUserCompanyAccessSchema,
   type CreateCostEvent,

@@ -80,6 +80,7 @@ import {
   updatePrimaryAgentSchema,
   updateAgentPermissionsSchema,
   updateAgentPermissionGrantSchema,
+  updateAgentUserAuthorizationSchema,
   updateAgentInteractionPermissionsSchema,
   agentInteractionPermissionsSchema,
   addAgentProjectAccessSchema,
@@ -1516,6 +1517,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/chats/{agentRef}/onboarding",
   "POST /api/companies/{companyId}/chats/{agentRef}/onboarding/greeting",
   "PATCH /api/agents/{id}/permission-grants",
+  "GET /api/agents/{id}/user-authorizations",
+  "PATCH /api/agents/{id}/user-authorizations",
   "GET /api/agents/{id}/runtime-state",
   "POST /api/agents/{id}/runtime-state/reset-session",
   "GET /api/agents/{id}/task-sessions",
@@ -4136,6 +4139,30 @@ registry.registerPath({
   summary: "Grant or revoke one explicit agent permission",
   description: "Board-only. Requires users:manage_permissions in the agent's company. Enables an unscoped grant or removes that permission key without replacing other grants. Does not reactivate inactive memberships or start agent work. Writes an activity record in the same transaction.",
   request: { params: z.object({ id: z.string().uuid() }), body: jsonBody(updateAgentPermissionGrantSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+const agentUserAuthorizationsResponse = z.array(z.object({
+  id: z.string().uuid(), companyId: z.string().uuid(), agentId: z.string().uuid(), userId: z.string(),
+  status: z.string(), services: z.array(z.string()).nullable(), grantedBy: z.string().nullable(),
+  expiresAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string(),
+}));
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/{id}/user-authorizations",
+  tags: ["agents"],
+  summary: "List the agent's on-behalf-of connector authorizations",
+  description: "Board-only. Returns the standing agent_user_authorizations rows (status, per_user service whitelist) this agent holds toward company users.",
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: { 200: r.ok(agentUserAuthorizationsResponse), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registry.registerPath({
+  method: "patch",
+  path: "/api/agents/{id}/user-authorizations",
+  tags: ["agents"],
+  summary: "Grant or revoke an agent's on-behalf-of connector authorization",
+  description: "Board-only. Requires users:manage_permissions in the agent's company. Enables a standing (agent, user) authorization for per_user connector services, optionally whitelisted to specific services; disabling revokes it. Routing re-reads the row per broker call. Writes an activity record in the same transaction.",
+  request: { params: z.object({ id: z.string().uuid() }), body: jsonBody(updateAgentUserAuthorizationSchema) },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 
