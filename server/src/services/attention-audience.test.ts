@@ -52,7 +52,7 @@ describe("resolveAttentionAudience — audience steps (PAP-749 plan §1, Rule 2)
   });
 
   it("issue-chain humans still outrank the agent owner (AMB-534)", () => {
-    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting", requestedByUserId: "scott" })))
+    expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting", requestedByUserId: "scott" }), ctx({})))
       .toEqual({ kind: "user", userId: "scott", reason: "requester" });
     expect(resolveAttentionAudience(input({ agentOwnerUserId: "ting" }), ctx({ assigneeUserId: "scott" })))
       .toEqual({ kind: "user", userId: "scott", reason: "assignee" });

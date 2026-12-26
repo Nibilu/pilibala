@@ -18,6 +18,13 @@ export const ATTENTION_AUDIENCE_REASON_TEXT: Record<AttentionAudienceReason, str
   // hard stops.
   escalation_owner: "You are the default decision owner",
   project_owner: "You own this project's decisions",
+  // AMB-534: the ownerless agent-chain escalation ladder — the requesting
+  // agent's owner user first, then the project's personal owner, then the
+  // company tier for self-system cards (Company view when nobody is set).
+  agent_owner: "You own the agent that asked",
+  project_personal_owner: "You own this project",
+  self_system_company_owner: "You are the default decision owner",
+  self_system_unowned: null,
   budget_owner: "You own budget escalation",
   none: null,
 };

@@ -371,7 +371,7 @@ export type ToolApprovalClassification =
   | { kind: "reversible_edit"; reason: "reversible_edit" }
   | {
       kind: "manual";
-      reason: "irreversible_operation" | "outside_workspace" | "untracked_target" | "unverifiable";
+      reason: "irreversible_operation" | "outside_workspace" | "self_system" | "untracked_target" | "unverifiable";
     };
 
 const FILE_EDIT_TOOL_RE =

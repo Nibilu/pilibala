@@ -249,6 +249,14 @@ export type AttentionAudienceReason =
   | "escalation_owner"
   /** The decision owner of the card's project (task 1d). */
   | "project_owner"
+  /** AMB-534: the requesting agent's owner user (`agents.created_by_user_id`). */
+  | "agent_owner"
+  /** AMB-534: the project's personal owner (G2 marking), after its decision owner. */
+  | "project_personal_owner"
+  /** AMB-534: the company default decision owner answered a self-system card. */
+  | "self_system_company_owner"
+  /** AMB-534: a self-system card with no company default — Company view. */
+  | "self_system_unowned"
   /** The company's budget owner, on a budget hard stop (task 1d). */
   | "budget_owner"
   | "none";
