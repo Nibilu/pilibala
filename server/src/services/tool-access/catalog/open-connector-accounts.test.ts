@@ -603,3 +603,162 @@ describe("broker bind attribution (G3)", () => {
     expect(brokerAccountKey({}, "")).toBe(null);
   });
 });
+
+/**
+ * G10 (AMB-524): assembled per-category acceptance baselines for the requirements
+ * doc §7 scenarios. Each test walks a full user-visible flow through the service
+ * against a stubbed broker; unit-level edges are covered by the focused describes
+ * above, so these stay at scenario granularity.
+ */
+describe("G10 §7 binding acceptance scenario baselines", () => {
+  const very = { actorType: "user" as const, actorId: "user-1" };
+  const hylo = { actorType: "user" as const, actorId: "user-2" };
+  // Only responsibleUserId matters for agent routing; the full context shape is irrelevant.
+  const veryAgent = { actorType: "agent" as const, actorId: "agent-1", managementContext: { responsibleUserId: "user-1" } as never };
+  const userToken = async () => "user-runtime-token";
+
+  function gmailListFetch() {
+    return stubFetch((url) => {
+      if (url.pathname === "/v1/connections") {
+        return jsonResponse({ success: true, data: [
+          { id: "app-very", service: "gmail", status: "active" },
+          { id: "app-hylo", service: "gmail", status: "active" },
+          { id: "app-legacy", service: "gmail", status: "active" },
+        ] });
+      }
+      throw new Error(`unexpected broker call: ${url.pathname}`);
+    });
+  }
+
+  it("§7.1 per-user isolation: hylo cannot see very's Gmail binding; an authorized agent runs it as very; an unauthorized agent is refused", async () => {
+    // One stub dispatching on pathname so the scenario reads as a single session.
+    const sessionFetch = stubFetch((url, init) => {
+      if (url.pathname === "/v1/connections") {
+        return jsonResponse({ success: true, data: [
+          { id: "app-very", service: "gmail", status: "active" },
+          { id: "app-hylo", service: "gmail", status: "active" },
+        ] });
+      }
+      if (url.pathname === "/v1/connections/gmail/connect/api-key") {
+        // The agent call rides very's per-user broker token, never the company token.
+        expect(String((init?.headers as Record<string, string>)?.authorization)).toBe("Bearer user-runtime-token");
+        return jsonResponse({ success: true, data: { id: "app-agent", service: "gmail", status: "active" } });
+      }
+      throw new Error(`unexpected broker call: ${url.pathname}`);
+    });
+    const { service } = buildService({
+      fetchImpl: sessionFetch,
+      bindRows: [
+        { accountKey: "app-very", boundByUserId: "user-1" },
+        { accountKey: "app-hylo", boundByUserId: "user-2" },
+      ],
+      authzRows: [{ status: "active", services: null }],
+      brokerUserTokenValue: userToken,
+    });
+    // Under the per_user default hylo only sees their own binding…
+    expect((await service.openConnectorConnections("gw-1", hylo)).map((row) => row.id)).toEqual(["app-hylo"]);
+    // …and very symmetrically sees only their own.
+    expect((await service.openConnectorConnections("gw-1", very)).map((row) => row.id)).toEqual(["app-very"]);
+    // A run-scoped agent very authorized may exercise the binding as very.
+    await expect(service.connectOpenConnectorApiKey("gw-1", "gmail", { apiKey: "k" }, veryAgent)).resolves.toMatchObject({ status: "active" });
+  });
+
+  it("§7.1 complement: an agent without very's authorization is refused before any broker call", async () => {
+    const fetchImpl = stubFetch(() => { throw new Error("broker must not be called"); });
+    const { service } = buildService({ fetchImpl, authzRows: [], brokerUserTokenValue: userToken });
+    await expect(service.connectOpenConnectorApiKey("gw-1", "gmail", { apiKey: "k" }, veryAgent))
+      .rejects.toMatchObject({ status: 403, details: { code: "agent_user_authorization_missing" } });
+    expect(fetchImpl.calls).toHaveLength(0);
+  });
+
+  it("§7.3 paste-verify (2.1): the broker validates the QQ mail code first — success binds the account, a rejected code leaves no connection", async () => {
+    const fetchImpl = stubFetch((url) => {
+      if (url.pathname === "/v1/connections/qq_mail/connect/api-key") {
+        return jsonResponse({ success: true, data: { id: "app-qq", service: "qq_mail", status: "active" } });
+      }
+      throw new Error(`unexpected broker call: ${url.pathname}`);
+    });
+    const { service, bindWrites, audits } = buildService({ fetchImpl, brokerUserTokenValue: userToken });
+    await expect(service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "auth-code" }, very)).resolves.toMatchObject({ id: "app-qq", status: "active" });
+    expect(bindWrites).toEqual([expect.objectContaining({ service: "qq_mail", accountKey: "app-qq", boundByUserId: "user-1" })]);
+
+    // A wrong authorization code is rejected by the broker's vendor (IMAP) validation.
+    const rejected = stubFetch((url) => {
+      if (url.pathname === "/v1/connections/qq_mail/connect/api-key") {
+        return jsonResponse({ success: false, status: 422, errorCode: "imap_auth_failed", message: "QQ mail rejected the authorization code." }, 422);
+      }
+      throw new Error(`unexpected broker call: ${url.pathname}`);
+    });
+    const failed = buildService({ fetchImpl: rejected, brokerUserTokenValue: userToken });
+    await expect(failed.service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "wrong-code" }, very))
+      .rejects.toMatchObject({ status: 422, message: "QQ mail rejected the authorization code.", details: { code: "imap_auth_failed" } });
+    // No dead connection: nothing is stored on the Pilibala side and the member can simply retry.
+    expect(failed.bindWrites).toEqual([]);
+    expect(failed.bindRows).toEqual([]);
+    expect(failed.audits).toEqual([]);
+  });
+
+  it("§7.4 OAuth (2.2): connect opens the provider directly and polling completes the bind — no open-connector console login anywhere", async () => {
+    const fetchImpl = stubFetch((url) => {
+      if (url.pathname === "/v1/connections/gmail/connect") {
+        return jsonResponse({ success: true, data: { authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?client_id=x", connectionRequestId: "req-12345678" } });
+      }
+      if (url.pathname === "/v1/connection-requests/req-12345678") {
+        return jsonResponse({ success: true, data: { connectionRequestId: "req-12345678", service: "gmail", status: "connected", appId: "app-gmail", errorCode: null, errorMessage: null } });
+      }
+      throw new Error(`unexpected broker call: ${url.pathname}`);
+    });
+    const { service, audits, bindWrites } = buildService({ fetchImpl });
+    const started = await service.startOpenConnectorOAuth("gw-1", "gmail", {}, very);
+    // The popup goes straight to the provider's sign-in page.
+    expect(new URL(started.authorizationUrl).hostname).toBe("accounts.google.com");
+    expect(fetchImpl.calls.map((call) => call.url.pathname)).toEqual(["/v1/connections/gmail/connect"]);
+    const poll = await service.openConnectorConnectionRequest("gw-1", started.connectionRequestId, very);
+    expect(poll.status).toBe("connected");
+    expect(bindWrites).toEqual([expect.objectContaining({ service: "gmail", accountKey: "app-gmail", boundByUserId: "user-1" })]);
+    expect(audits.map((entry) => entry.action)).toEqual(["tool_connection.broker_oauth_start"]);
+    // Every network hop is the server-side broker REST API — the user never leaves Pilibala
+    // except into the provider popup, and never signs in to an open-connector console.
+    expect(fetchImpl.calls.map((call) => call.url.hostname)).toEqual(["broker.example", "broker.example"]);
+  });
+
+  it("§7.2 pre-provisioned (2.3): a member sees the company-provisioned bot with zero input, served by the company credential", async () => {
+    const shared = brokerRow({ config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp", brokerServiceOwnership: { wecom_bot: "shared" } } });
+    const fetchImpl = stubFetch((url, init) => {
+      if (url.pathname === "/v1/connections") {
+        // The listing rides the company credential: the member provided nothing.
+        expect(String((init?.headers as Record<string, string>)?.authorization)).toBe("Bearer broker-token");
+        return jsonResponse({ success: true, data: [{ id: "app-company", service: "wecom_bot", status: "active" }] });
+      }
+      throw new Error(`unexpected broker call: ${url.pathname}`);
+    });
+    const { service } = buildService({ row: shared, fetchImpl, brokerUserTokenValue: userToken });
+    const rows = await service.openConnectorConnections("gw-1", hylo);
+    expect(rows.map((row) => row.id)).toEqual(["app-company"]);
+  });
+
+  it("§7.5 ownership switch: marking gmail company-shared flips visibility without moving the broker connection; legacy unattributed rows stay visible", async () => {
+    const fetchImpl = gmailListFetch();
+    const { service, audits, updates } = buildService({
+      fetchImpl,
+      bindRows: [
+        { accountKey: "app-very", boundByUserId: "user-1" },
+        { accountKey: "app-hylo", boundByUserId: "user-2" },
+      ],
+    });
+    // Before the switch hylo sees their own binding plus the unattributed pre-migration row (R2 keeps it visible until migrated).
+    expect((await service.openConnectorConnections("gw-1", hylo)).map((row) => row.id)).toEqual(["app-hylo", "app-legacy"]);
+    const callsBeforeSwitch = fetchImpl.calls.length;
+
+    const result = await service.setOpenConnectorServiceOwnership("gw-1", "gmail", "shared", very);
+    expect(result.serviceOwnership).toEqual({ gmail: "shared" });
+    expect(audits.at(-1)).toMatchObject({ action: "tool_connection.broker_service_ownership_set", details: { service: "gmail", from: "per_user", to: "shared" } });
+    expect(updates).toHaveLength(1);
+    // R2: the marking never touches the broker — broker scopes are fixed and existing connections
+    // are not moved. Migration guidance is re-authorization, not this switch.
+    expect(fetchImpl.calls).toHaveLength(callsBeforeSwitch);
+
+    // After the switch hylo sees very's binding too.
+    expect((await service.openConnectorConnections("gw-1", hylo)).map((row) => row.id)).toEqual(["app-very", "app-hylo", "app-legacy"]);
+  });
+});
