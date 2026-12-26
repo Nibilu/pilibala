@@ -51,6 +51,9 @@ export function Approvals() {
     onSuccess: (_approval, id) => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) });
+      // AMB-516: drop the resolved card from the desk/inbox immediately,
+      // not only when the next activity-socket event arrives.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.attention(selectedCompanyId!) });
       navigate(`/approvals/${id}?resolved=approved`);
     },
     onError: (err) => {
@@ -63,6 +66,8 @@ export function Approvals() {
     onSuccess: () => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) });
+      // AMB-516: same immediate desk refresh as approve.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.attention(selectedCompanyId!) });
     },
     onError: (err) => {
       setActionError(describeError(err, { action: "reject this request" }).body);

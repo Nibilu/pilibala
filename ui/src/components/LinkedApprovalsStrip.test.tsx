@@ -93,8 +93,11 @@ describe("LinkedApprovalsStrip (AMB-462 design rev.3)", () => {
     );
     const strip = container.querySelector("[data-testid='linked-approvals-strip']");
     expect(strip).not.toBeNull();
-    // 75% cap on the chat/issue view width
-    expect(strip!.className).toContain("max-w-[75%]");
+    // User ruling 2026-12-26 (AMB-516): the strip reuses the /approvals
+    // pending layout — full-width card grid, not the chat-bubble 75% cap.
+    expect(strip!.className).toContain("grid");
+    expect(strip!.className).toContain("gap-3");
+    expect(strip!.className).not.toContain("max-w-[75%]");
     // resolved / auto-consented cards stay out
     expect(strip!.textContent).not.toContain("AMB-455_1");
     expect(strip!.textContent).not.toContain("AMB-455_2");

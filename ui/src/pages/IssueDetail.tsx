@@ -5224,6 +5224,12 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
         queryClient.invalidateQueries({
           queryKey: queryKeys.approvals.list(resolvedCompanyId),
         });
+        // AMB-516: don't rely on the activity socket alone — a dropped or
+        // reconnecting live-updates stream left the resolved card sitting in
+        // the desk/inbox view after the strip already dropped it.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.attention(resolvedCompanyId),
+        });
       }
       pushToast({
         title:

@@ -58,7 +58,11 @@ export function LinkedApprovalsStrip({
   };
 
   return (
-    <div className="mb-3 max-w-[75%] space-y-2" data-testid="linked-approvals-strip">
+    /* User ruling 2026-12-26 (AMB-516): the task-flow strip reuses the
+    /approvals pending layout (full-width card grid) instead of the
+    chat-bubble 75% cap, so a card looks and behaves the same in both
+    surfaces — approve from either and it leaves immediately. */
+    <div className="mb-3 grid gap-3" data-testid="linked-approvals-strip">
       <ApprovalCard {...cardProps(newest)} />
       {older.length > 0 && !expanded && (
         <button
