@@ -368,7 +368,10 @@ function readPayloadString(payload: unknown, key: string): string | null {
  * git-tracked, in-repo file edit stays with a human.
  */
 export type ToolApprovalClassification =
-  | { kind: "reversible_edit"; reason: "reversible_edit" }
+  | {
+      kind: "reversible_edit" | "readonly_allowlist";
+      reason: "reversible_edit" | "readonly_allowlist" | "untracked_target";
+    }
   | {
       kind: "manual";
       reason: "irreversible_operation" | "outside_workspace" | "self_system" | "untracked_target" | "unverifiable";
@@ -522,9 +525,19 @@ function selfSystemAutoConsentEnabled(): boolean {
   return process.env.NODE_ENV !== "production";
 }
 
+/**
+ * AMB-543: single read-only commands never open a card. Anchored so a crafted
+ * prefix cannot smuggle a write: `git log; rm -rf /` fails the chain guard.
+ */
+const READONLY_SHELL_RE =
+  /^(git (status|log|diff|show|branch|rev-parse|ls-files|remote|tag|describe|reflog|worktree|config --get)(\s|$)|ls(\s|$)|pwd(\s|$)|which(\s|$)|file(\s|$)|wc(\s|$))/;
+/** Anything that chains, pipes, redirects, or substitutes is not read-only. */
+const SHELL_CHAIN_RE = /[;&|<>`]|\$\(/;
+
 async function classifyFileEditTarget(
   target: string,
   workspaceCwd: string | null | undefined,
+  sandboxed = false,
 ): Promise<ToolApprovalClassification> {
   const candidate = extractPathCandidate(target);
   if (!candidate || !workspaceCwd) return { kind: "manual", reason: "unverifiable" };
@@ -545,23 +558,37 @@ async function classifyFileEditTarget(
     }
     return { kind: "reversible_edit", reason: "reversible_edit" };
   }
+  // AMB-544: inside a sandbox-declared run a brand-new workspace file is
+  // trivially reversible (delete it) — auto-consent unless it is the
+  // platform's own checkout, which stays with a human in production.
+  if (sandboxed && !isSelfSystemWorkspace(workspaceCwd)) {
+    return { kind: "reversible_edit", reason: "untracked_target" };
+  }
   return { kind: "manual", reason: "untracked_target" };
 }
 
 export async function classifyToolApprovalRequest(
   request: { toolName: string; command: string | null | undefined },
   workspaceCwd: string | null | undefined,
+  sandboxed = false,
 ): Promise<ToolApprovalClassification> {
   const toolName = request.toolName.trim();
   const command = typeof request.command === "string" ? request.command.trim() : "";
   const titleTarget = EDIT_TITLE_TARGET_RE.exec(toolName)?.[1] ?? null;
   if (FILE_EDIT_TOOL_RE.test(toolName) || titleTarget) {
-    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd);
+    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd, sandboxed);
   }
   if (!command) return { kind: "manual", reason: "unverifiable" };
   if (IRREVERSIBLE_SHELL_RE.test(command)) return { kind: "manual", reason: "irreversible_operation" };
   if (IN_PLACE_PATCH_RE.test(command)) {
-    return classifyFileEditTarget(command, workspaceCwd);
+    return classifyFileEditTarget(command, workspaceCwd, sandboxed);
+  }
+  // AMB-543: a single read-only command — repo inspection, file listing,
+  // safe repository inspection — never needs a human. Test runners are
+  // deliberately excluded: project scripts execute arbitrary code. Anything
+  // that chains, pipes, redirects, or substitutes stays manual.
+  if (READONLY_SHELL_RE.test(command) && !SHELL_CHAIN_RE.test(command)) {
+    return { kind: "readonly_allowlist", reason: "readonly_allowlist" };
   }
   return { kind: "manual", reason: "unverifiable" };
 }
@@ -623,8 +650,8 @@ export async function readActiveToolApprovalGrant(
   input: ToolApprovalScopeInput,
   target: { toolName: string; command: string | null | undefined },
 ): Promise<{
-  kind: "allow_always" | "this_session";
-  source: "decision" | "human_once";
+  kind: "allow_always" | "this_session" | "deny_task";
+  source: "decision" | "human_once" | "human_deny";
   sourceApprovalId: string;
   sourceApprovalNo: string | null;
 } | null> {
@@ -643,9 +670,25 @@ export async function readActiveToolApprovalGrant(
     .orderBy(desc(sql`coalesce(${approvals.decidedAt}, ${approvals.createdAt})`))
     .limit(1);
   if (!latestResolved) return null;
-  if (latestResolved.status === "rejected") return null;
-  const decision = readPayloadString(latestResolved.payload, "decision");
   const approvalNo = readPayloadString(latestResolved.payload, "approvalNo");
+  if (latestResolved.status === "rejected") {
+    // AMB-548: a human deny is remembered within the deciding run — the same
+    // LIVE run asking again for the same target is denied silently (the agent
+    // was already told no); another run still opens a fresh card, and once
+    // the deciding run stops, the run-ended close-out owns the outcome. A
+    // deny never grants an allow.
+    const denyRunId = readPayloadString(latestResolved.payload, "runId");
+    if (!denyRunId || denyRunId !== input.runId) return null;
+    const [denyRunRow] = await db
+      .select({ mode: heartbeatRuns.status })
+      .from(heartbeatRuns)
+      .where(eq(heartbeatRuns.id, denyRunId))
+      .limit(1);
+    return denyRunRow?.mode === "running"
+      ? { kind: "deny_task", source: "human_deny", sourceApprovalId: latestResolved.id, sourceApprovalNo: approvalNo }
+      : null;
+  }
+  const decision = readPayloadString(latestResolved.payload, "decision");
   if (decision === "allow_always") {
     return { kind: "allow_always", source: "decision", sourceApprovalId: latestResolved.id, sourceApprovalNo: approvalNo };
   }
@@ -684,6 +727,7 @@ async function autoApproveReversibleEdit(
     issueIdentifier?: string | null;
   },
   request: ToolApprovalRequest,
+  classifierReason: "reversible_edit" | "readonly_allowlist" | "untracked_target" = "reversible_edit",
 ): Promise<boolean> {
   const decidedAt = new Date();
   const summary = buildToolApprovalSummary(request.toolName, request.command);
@@ -718,7 +762,7 @@ async function autoApproveReversibleEdit(
           // inheriting a persistent allow_always.
           decision: "this_session",
           autoApproved: true,
-          classifierReason: "reversible_edit",
+          classifierReason,
         },
         decidedAt,
         updatedAt: decidedAt,
@@ -748,7 +792,7 @@ async function autoApproveReversibleEdit(
     details: {
       approvalNo: readPayloadString(approval.payload, "approvalNo"),
       summary,
-      reason: "reversible_edit",
+      reason: classifierReason,
       scope: "this_session",
       toolName: request.toolName,
       command: request.command ?? null,
@@ -829,6 +873,8 @@ export async function awaitBoardToolApproval(
     issueIdentifier?: string | null;
     /** Execution workspace root used to verify reversible in-repo edits (AMB-462). */
     workspaceCwd?: string | null;
+    /** AMB-544: true only when this run's verified execution target is sandbox transport. */
+    sandboxed?: boolean;
   },
   request: ToolApprovalRequest,
 ): Promise<{ choice: string } | null> {
@@ -863,6 +909,29 @@ export async function awaitBoardToolApproval(
         },
       });
     }
+    if (activeGrant.kind === "deny_task") {
+      // AMB-548: the deciding deny card is the record; stamp the silent
+      // release with an activity row so it stays auditable.
+      await logActivity(db, {
+        companyId: input.companyId,
+        actorType: "agent",
+        actorId: input.agentId,
+        agentId: input.agentId,
+        runId: input.runId,
+        issueId: input.issueId ?? null,
+        action: "agent.tool_approval_grant_denied",
+        entityType: "approval",
+        entityId: activeGrant.sourceApprovalId,
+        details: {
+          approvalNo: activeGrant.sourceApprovalNo,
+          scope: "this_session",
+          source: "human_deny",
+          toolName: request.toolName,
+          command: request.command ?? null,
+        },
+      });
+      return { choice: "deny" };
+    }
     if (request.choices.includes("allow_always")) return { choice: "allow_always" };
     if (request.choices.includes("allow_once")) return { choice: "allow_once" };
     return { choice: "once" };
@@ -888,11 +957,16 @@ export async function awaitBoardToolApproval(
     .orderBy(sql`${approvals.createdAt} desc`)
     .limit(1);
 
+  let classification: ToolApprovalClassification | null = null;
   if (!existing) {
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
-    const classification = await classifyToolApprovalRequest(request, input.workspaceCwd);
-    if (classification.kind === "reversible_edit") {
-      const autoApproved = await autoApproveReversibleEdit(db, input, request);
+    // AMB-544: only the explicit sandbox transport is treated as isolated.
+    // `runtimeMode=native` is NOT proof of container isolation; host/local/SSH
+    // targets keep the human for untracked writes.
+    const sandboxed = input.sandboxed === true;
+    classification = await classifyToolApprovalRequest(request, input.workspaceCwd, sandboxed);
+    if (classification.kind === "reversible_edit" || classification.kind === "readonly_allowlist") {
+      const autoApproved = await autoApproveReversibleEdit(db, input, request, classification.reason);
       if (autoApproved) {
         // Revised design: the provider outcome is the lowest-persistence
         // option that releases this call — the board's session grant covers
@@ -913,6 +987,21 @@ export async function awaitBoardToolApproval(
     : await db.transaction(async (tx) => {
         // Same transaction-to-Db narrowing writeApprovalChange applies to its callbacks.
         const approvalNo = await nextApprovalNumber(tx as unknown as Db, input.companyId, input.issueId, input.issueIdentifier);
+        // AMB-549: how many times has a HUMAN already approved this exact
+        // target for this agent? Three or more -> the card carries an
+        // "allow always?" hint instead of staying silently repetitive.
+        const [repeatRow] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(approvals)
+          .where(and(
+            eq(approvals.companyId, input.companyId),
+            eq(approvals.requestedByAgentId, input.agentId),
+            eq(approvals.status, "approved"),
+            sql`${approvals.decidedByUserId} is not null`,
+            sql`${approvals.payload}->>'toolName' = ${request.toolName}`,
+            sql`coalesce(${approvals.payload}->>'command', '') = ${request.command ?? ""}`,
+          ));
+        const repeatApprovals = repeatRow?.count ?? 0;
         const [approval] = await tx
           .insert(approvals)
           .values({
@@ -929,6 +1018,9 @@ export async function awaitBoardToolApproval(
               // AMB-534: self-system cards route to the company tier, not the
               // agent's owner (its creator may be an interested party).
               ...(isSelfSystemWorkspace(input.workspaceCwd ?? "") ? { selfSystem: true } : {}),
+              // AMB-546: persist the classifier tier so the board endpoint can
+              // require an operating member only for irreversible operations.
+              ...(classification ? { classifierReason: classification.reason } : {}),
               gateway: request.source ?? "hermes_gateway",
               toolName: request.toolName,
               command: request.command,
@@ -939,6 +1031,10 @@ export async function awaitBoardToolApproval(
               // close-out reads the registry to spare cards a parallel run
               // still waits on (cross-run reuse, AMB-455).
               waiters: [input.runId],
+              // AMB-549: after three human approvals of the same target,
+              // surface a one-line "allow always?" hint on the card — the
+              // decision stays with the user, nothing is auto-granted.
+              ...(repeatApprovals >= 3 ? { suggestAlways: { count: repeatApprovals } } : {}),
               agentName: input.agentName,
               choices: request.choices,
               // AMB-462: stable task-scoped number + ≤30-char summary, shown
@@ -1805,6 +1901,7 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
                   issueId: issueRef?.id ?? null,
                   issueIdentifier: issueRef?.identifier ?? null,
                   workspaceCwd: executionWorkspace.cwd ?? null,
+                  sandboxed: executionTarget?.kind === "remote" && executionTarget.transport === "sandbox",
                 }, request),
               onExternalRunCreated: async (info) => {
                 // AMB-16: persist the provider-side run id as soon as it

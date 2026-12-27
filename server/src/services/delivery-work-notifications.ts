@@ -71,6 +71,7 @@ export const DELIVERY_QUEUES = {
   approvalQueueSeeding: "approval-queue-seeding",
   attentionRetention: "attention-retention",
   approvalRetention: "approval-retention",
+  approvalWaitingReminders: "approval-waiting-reminders",
   joinRequestRetention: "join-request-retention",
   decisionTargets: "decision-targets",
   decisionEffectRecovery: "decision-effect-recovery",

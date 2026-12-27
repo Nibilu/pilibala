@@ -29,6 +29,7 @@ import { registerToolConnectionHealthWork } from "./services/tool-connection-hea
 import { approvalQueueSeedingService, registerApprovalQueueSeedingWork } from "./services/approval-queue-seeding-work.js";
 import { joinRequestRetentionService, registerJoinRequestRetentionWork } from "./services/join-request-retention.js";
 import { approvalRetentionService, registerApprovalRetentionWork } from "./services/approval-retention.js";
+import { approvalWaitingReminderService, registerApprovalWaitingReminderWork } from "./services/approval-waiting-reminders.js";
 import { registerDecisionTargetWork } from "./services/decision-target-work.js";
 import { registerDecisionEffectRecoveryWork } from "./services/decision-effect-recovery-work.js";
 import { registerDecisionExpiryWork } from "./services/decision-expiry-work.js";
@@ -2089,6 +2090,8 @@ async function startServerWithDatabaseTeardown(
       // Once per start, not a recurring scan: clear agent setup checklists a day past expiry.
       await step("agent_setup_progress_cleanup", () => agentSetupProgressService(db).sweepExpired());
       await step("approval_retention", () => registerApprovalRetentionWork(deliveryWork, approvalRetentionService(db as any),
+        () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
+      await step("approval_waiting_reminders", () => registerApprovalWaitingReminderWork(deliveryWork, approvalWaitingReminderService(db as any),
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
       await step("join_request_retention", () => registerJoinRequestRetentionWork(deliveryWork, joinRequestRetentionService(db as any),
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);

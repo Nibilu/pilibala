@@ -97,7 +97,7 @@ describe("LinkedApprovalsStrip (AMB-462 design rev.3)", () => {
         approvals={[
           approvalFixture({ id: "appr-auto", status: "approved", payload: { approvalNo: "AMB-455_1", summary: "edit …/x.ts" } }),
           approvalFixture({ id: "appr-rej", status: "rejected", payload: { approvalNo: "AMB-455_2", summary: "terminal · rm" } }),
-          approvalFixture(),
+          approvalFixture({ payload: { approvalNo: "AMB-455_3", summary: "edit …/ui/ApprovalCard.tsx", choices: ["allow_once", "this_session", "allow_always", "deny"], remindedAt: "2026-12-14T10:11:00.000Z" } }),
         ]}
         agentMap={new Map()}
         onDecide={vi.fn()}
@@ -117,6 +117,7 @@ describe("LinkedApprovalsStrip (AMB-462 design rev.3)", () => {
     // the /approvals-consistent card: number badge + four explicit scopes
     expect(strip!.textContent).toContain("AMB-455_3");
     expect(strip!.textContent).toContain("edit …/ui/ApprovalCard.tsx");
+    expect(strip!.textContent).toContain("Still waiting for a decision");
     expect(findButton(strip!, "Allow once")).not.toBeNull();
     expect(findButton(strip!, "This session")).not.toBeNull();
     expect(findButton(strip!, "Always")).not.toBeNull();

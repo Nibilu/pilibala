@@ -255,6 +255,14 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
   const recommendedAction = firstNonEmptyString(payload.recommendedAction);
   const nextActionOnApproval = firstNonEmptyString(payload.nextActionOnApproval);
   const proposedComment = firstNonEmptyString(payload.proposedComment);
+  // AMB-549: the server counted three or more human approvals of this exact
+  // target — surface a one-line persistent-scope hint. The decision stays
+  // with the user; nothing is auto-granted.
+  const suggestAlwaysRaw = (payload.suggestAlways as { count?: unknown } | undefined)?.count;
+  const suggestAlways = typeof suggestAlwaysRaw === "number" && suggestAlwaysRaw >= 3 ? suggestAlwaysRaw : null;
+  const remindedAt = typeof payload.remindedAt === "string" && Number.isFinite(new Date(payload.remindedAt).getTime())
+    ? payload.remindedAt
+    : null;
 
   return (
     <div className="mt-4 space-y-3.5 text-sm">
@@ -278,6 +286,16 @@ function BoardApprovalPayloadContent({ payload }: { payload: Record<string, unkn
             Recommended action
           </p>
           <MarkdownBody className="mt-1 leading-6 text-foreground">{recommendedAction}</MarkdownBody>
+        </div>
+      )}
+      {suggestAlways !== null && (
+        <div className="rounded-lg border border-border/60 bg-background/60 px-3.5 py-3 text-sm text-muted-foreground">
+          Approved {suggestAlways} times for this target. If it will keep coming back, prefer the persistent scope when the provider offers one.
+        </div>
+      )}
+      {remindedAt && (
+        <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3.5 py-3 text-sm text-amber-800 dark:text-amber-200">
+          Still waiting for a decision · reminder sent {timeAgo(remindedAt)}
         </div>
       )}
       {nextActionOnApproval && (

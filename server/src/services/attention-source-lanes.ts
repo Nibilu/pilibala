@@ -130,6 +130,9 @@ async function loadApprovalLane(
         // at card creation (platform self-repo edits).
         agentOwnerUserId: agents.createdByUserId,
         selfSystem: sql<boolean>`coalesce((${approvals.payload}->>'selfSystem')::boolean, false)`,
+        // AMB-546: irreversible-class cards (classifier reason) escalate to a
+        // capable member, never a viewer.
+        irreversible: sql<boolean>`coalesce((${approvals.payload}->>'classifierReason') = 'irreversible_operation', false)`,
         changeContent: changeHashExpr(
           summaryOnly,
           dismissals,

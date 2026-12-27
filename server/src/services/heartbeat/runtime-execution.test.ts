@@ -38,6 +38,7 @@ import { createHeartbeatRunState } from "./run-state.js";
 import { buildEffectiveRunSessionConfigMetadata } from "./workspaces.js";
 import { revokeHeartbeatRunGatewayTokens } from "./run-preparation.js";
 import { awaitBoardToolApproval, buildToolApprovalSummary, classifyToolApprovalRequest, executeHeartbeatRuntime, type HeartbeatRuntimeExecutionInput } from "./runtime-execution.js";
+import { APPROVAL_REMINDER_AFTER_MS, approvalWaitingReminderService } from "../approval-waiting-reminders.js";
 
 import { liveNativeFinalizationReserved } from "../native-runtime/live-native-finalization.js";
 import { onNativeWorkspaceFinalizationRelease } from "../native-workspace-finalization-notifications.js";
@@ -1254,6 +1255,140 @@ describe("awaitBoardToolApproval", () => {
       expect(openCard?.status).toBe("pending");
       await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, openCard!.id));
       await expect(second).resolves.toEqual({ choice: "once" });
+    }, 40_000);
+
+    it("auto-approves a read-only allowlist command without a card (AMB-543)", async () => {
+      const { company, agent, run } = await seed();
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "git status" }, "/ws"))
+        .resolves.toEqual({ kind: "readonly_allowlist", reason: "readonly_allowlist" });
+      // Test runners execute arbitrary project scripts, so they are not in the read-only lane.
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "pnpm test" }, "/ws"))
+        .resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "git status", requestId: "appr-91", choices: ["once", "deny"] });
+      await expect(pending).resolves.toEqual({ choice: "once" });
+      const [row] = await db.select().from(approvals);
+      expect(row.status).toBe("approved");
+      expect((row.payload as Record<string, unknown>).classifierReason).toBe("readonly_allowlist");
+      // a chained command is NOT read-only even when it starts with a safe verb
+      const chained = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "git status; rm -rf /", requestId: "appr-92", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(2);
+      const card = rows.find((candidate) => candidate.id !== row.id)!;
+      expect(card.status).toBe("pending");
+      await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+      await expect(chained).resolves.toEqual({ choice: "deny" });
+    }, 40_000);
+
+    it("keeps untracked targets manual on the host, auto-consenting them on a declared sandbox run (AMB-544)", async () => {
+      const { execSync } = await import("node:child_process");
+      const { company, agent, issue, run } = await seed();
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-544-"));
+      try {
+        execSync(
+          "git init -q -b main"
+          + " && git config user.email t@t.local && git config user.name t"
+          + " && mkdir -p src && echo hi > src/a.ts"
+          + " && git add src/a.ts && git commit -qm init",
+          { cwd: repo, stdio: "ignore" },
+        );
+        const input = {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
+        };
+        // Host runtime: untracked stays manual even without a sandbox declaration.
+        const host = awaitBoardToolApproval(db, input, {
+          toolName: "write_file", command: join(repo, "notes.md"), requestId: "appr-101", choices: ["once", "deny"],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        let rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].status).toBe("pending");
+        await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, rows[0].id));
+        await expect(host).resolves.toEqual({ choice: "deny" });
+        // Only the verified sandbox transport may auto-consent a new file; native runtime labels are irrelevant.
+        const second = awaitBoardToolApproval(db, { ...input, sandboxed: true }, {
+          toolName: "write_file", command: join(repo, "notes-2.md"), requestId: "appr-102", choices: ["once", "deny"],
+        });
+        await expect(second).resolves.toEqual({ choice: "once" });
+        rows = await db.select().from(approvals);
+        const auto = rows.find((candidate) => (candidate.payload as Record<string, unknown>).autoApproved === true);
+        expect(auto?.status).toBe("approved");
+        expect((auto!.payload as Record<string, unknown>).autoApproved).toBe(true);
+      } finally {
+        await db.update(heartbeatRuns).set({ runtimeMode: "legacy" }).where(eq(heartbeatRuns.id, run.id));
+        await rm(repo, { recursive: true, force: true });
+      }
+    }, 60_000);
+
+    it("remembers a human deny within the deciding run and still cards other runs (AMB-548)", async () => {
+      const { company, agent, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl restart nginx", requestId: "appr-111", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [row] = await db.select().from(approvals);
+      await db.update(approvals).set({
+        status: "rejected", decidedAt: new Date(),
+        payload: { ...(row.payload as Record<string, unknown>), runId: run.id },
+      }).where(eq(approvals.id, row.id));
+      await expect(pending).resolves.toEqual({ choice: "deny" });
+      // the SAME run asks again: denied silently, no new card, audit row present
+      const repeat = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "systemctl restart nginx", requestId: "appr-112", choices: ["once", "deny"] });
+      await expect(repeat).resolves.toEqual({ choice: "deny" });
+      await expect(db.select().from(approvals)).resolves.toHaveLength(1);
+      const [activity] = await db.select().from(activityLog).where(eq(activityLog.action, "agent.tool_approval_grant_denied"));
+      expect(activity).toMatchObject({ entityType: "approval", entityId: row.id, details: { source: "human_deny" } });
+    }, 40_000);
+
+    it("re-arms an aged approval in attention once, with a live activity signal (AMB-547)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+        issueId: issue.id, issueIdentifier: issue.identifier,
+      }, { toolName: "terminal", command: "systemctl restart nginx", requestId: "appr-121", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const before = new Date(Date.now() + APPROVAL_REMINDER_AFTER_MS + 1_000);
+      const service = approvalWaitingReminderService(db);
+      await expect(service.sweepWaitingReminders(before)).resolves.toEqual({ scanned: 1, reminded: 1 });
+      await expect(service.sweepWaitingReminders(before)).resolves.toEqual({ scanned: 0, reminded: 0 });
+      const [card] = await db.select().from(approvals);
+      expect((card.payload as Record<string, unknown>).remindedAt).toBe(before.toISOString());
+      expect(card.updatedAt.toISOString()).toBe(before.toISOString());
+      const [activity] = await db.select().from(activityLog).where(eq(activityLog.action, "approval.waiting_reminder"));
+      expect(activity).toMatchObject({ action: "approval.waiting_reminder", entityType: "approval", entityId: card.id });
+      await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+      await expect(pending).resolves.toEqual({ choice: "deny" });
+    }, 40_000);
+
+    it("suggests a persistent scope after three prior human approvals without granting it automatically (AMB-549)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const toolName = "terminal";
+      const command = "systemctl restart nginx";
+      for (let index = 0; index < 3; index += 1) {
+        await db.insert(approvals).values({
+          companyId: company.id, type: "request_board_approval", requestedByAgentId: agent.id,
+          status: "approved", decidedByUserId: "human-user", decidedAt: new Date(Date.now() - (3-index) * 1000),
+          payload: { toolName, command, decision: "once", runId: `prior-${index}` },
+        });
+      }
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+        issueId: issue.id, issueIdentifier: issue.identifier,
+      }, { toolName, command, requestId: "appr-131", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      const card = rows.find((row) => (row.payload as Record<string, unknown>).requestId === "appr-131");
+      expect(card?.status).toBe("pending");
+      expect((card?.payload as Record<string, unknown>).suggestAlways).toEqual({ count: 3 });
+      await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, card!.id));
+      await expect(pending).resolves.toEqual({ choice: "deny" });
     }, 40_000);
 
     it("bounds a this_session grant to the deciding run's lifetime (AMB-462)", async () => {

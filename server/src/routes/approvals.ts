@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
-import { eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@pilibalaai/db";
+import { and, eq } from "drizzle-orm";
+import { companyMemberships, heartbeatRuns, type Db } from "@pilibalaai/db";
 import {
   addApprovalCommentSchema,
   cancelApprovalSchema,
@@ -461,9 +461,35 @@ export function approvalRoutes(
   router.post("/approvals/:id/approve", validate(resolveApprovalSchema), async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;
-    if (!(await requireApprovalAccess(req, id))) {
+    const approvable = await requireApprovalAccess(req, id);
+    if (!approvable) {
       res.status(404).json({ error: "Approval not found" });
       return;
+    }
+    // AMB-546: irreversible-class cards need an operating member. Viewers and
+    // plain members are guided to an elevated member instead of getting a
+    // silent success on an operation nobody can undo.
+    if (
+      (approvable.payload as Record<string, unknown> | null)?.classifierReason === "irreversible_operation" &&
+      req.actor.source !== "local_implicit" &&
+      !(req.actor as { isInstanceAdmin?: boolean }).isInstanceAdmin
+    ) {
+      const [membership] = await db
+        .select({ role: companyMemberships.membershipRole })
+        .from(companyMemberships)
+        .where(and(
+          eq(companyMemberships.companyId, approvable.companyId),
+          eq(companyMemberships.principalType, "user"),
+          eq(companyMemberships.principalId, req.actor.userId ?? ""),
+        ))
+        .limit(1);
+      const role = membership?.role ?? null;
+      if (!role || !["owner", "admin", "operator"].includes(role)) {
+        res.status(403).json({
+          error: "Irreversible operations require an operator, admin, or company owner. Ask a member with elevated rights to decide this card.",
+        });
+        return;
+      }
     }
     const decidedByUserId = req.actor.userId ?? "board";
     // Who the card was for, read before the decision (PAP-749 plan §6).

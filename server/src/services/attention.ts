@@ -848,11 +848,21 @@ export async function loadCompanyAttentionConfig(db: Db, companyId: string) {
         ne(companyMemberships.membershipRole, "viewer"),
       ),
     );
+  const irreversibleCapable = await db
+    .select({ principalId: companyMemberships.principalId })
+    .from(companyMemberships)
+    .where(and(
+      eq(companyMemberships.companyId, companyId),
+      eq(companyMemberships.principalType, "user"),
+      eq(companyMemberships.status, "active"),
+      inArray(companyMemberships.membershipRole, ["owner", "admin", "operator"]),
+    ));
   return {
     prefix: row?.issuePrefix ?? "PAP",
     defaultDecisionOwnerUserId: row?.defaultDecisionOwnerUserId ?? null,
     budgetOwnerUserId: row?.budgetOwnerUserId ?? null,
     decisionCapableUserIds: new Set(capable.map((m) => m.principalId)),
+    irreversibleCapableUserIds: new Set(irreversibleCapable.map((m) => m.principalId)),
   };
 }
 
@@ -1026,6 +1036,12 @@ export type AttentionAudienceInput = {
    */
   selfSystem?: boolean;
   /**
+   * AMB-546: the card guards an IRREVERSIBLE operation (classifier reason
+   * `irreversible_operation`) — the creator escalation hop then requires a
+   * member who may actually operate (owner/admin/operator), never a viewer.
+   */
+  irreversible?: boolean;
+  /**
    * AMB-532 R3: a company-operations alert anchored on work whose chain may
    * have no human anywhere. Before the Company short-circuit, run the AMB-534
    * ownerless-chain ladder (agent owner → project owners → company default);
@@ -1080,6 +1096,13 @@ export type AttentionAudienceCompanyConfig = {
    * the gate is not armed; an empty set denies the hop.
    */
   decisionCapableUserIds?: ReadonlySet<string> | null;
+  /**
+   * AMB-546: the company's active user members who may decide IRREVERSIBLE
+   * operations (owner/admin/operator; viewers and plain members are guided to
+   * an elevated member instead). Same undefined-means-ungated contract as
+   * `decisionCapableUserIds`.
+   */
+  irreversibleCapableUserIds?: ReadonlySet<string> | null;
 };
 
 /**
@@ -1108,6 +1131,18 @@ function creatorMayDecide(
   creatorUserId: string,
 ): boolean {
   const capable = companyConfig.decisionCapableUserIds;
+  return capable === undefined || capable === null || capable.has(creatorUserId);
+}
+
+/**
+ * AMB-546: irreversible-class cards escalate only to a creator who may
+ * operate (owner/admin/operator). Same undefined-means-ungated contract.
+ */
+function creatorMayOperate(
+  companyConfig: AttentionAudienceCompanyConfig,
+  creatorUserId: string,
+): boolean {
+  const capable = companyConfig.irreversibleCapableUserIds;
   return capable === undefined || capable === null || capable.has(creatorUserId);
 }
 
@@ -1152,11 +1187,16 @@ function ownerlessChainLadderAudience(
     }
     return null;
   }
-  // AMB-539: the capability gate arms only for self-system alerts; other
+  // AMB-539/546: the capability gate arms only for self-system alerts; an
+  // irreversible alert additionally requires an operating member. Other
   // alerts escalate to their creator regardless of role. The configured
   // company default is the last rung, not an override, so a self-system alert
   // rides the same ladder in dev.
-  if (input.agentOwnerUserId && (!input.selfSystem || creatorMayDecide(companyConfig, input.agentOwnerUserId))) {
+  if (
+    input.agentOwnerUserId &&
+    (!input.selfSystem || creatorMayDecide(companyConfig, input.agentOwnerUserId)) &&
+    (!input.irreversible || creatorMayOperate(companyConfig, input.agentOwnerUserId))
+  ) {
     return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
   }
   if (ctx?.projectOwnerUserId) return { kind: "user", userId: ctx.projectOwnerUserId, reason: "project_owner" };
@@ -1186,6 +1226,13 @@ export function resolveAttentionAudience(
   if (input.companyScoped && input.ladderFallback) {
     const fallback = ownerlessChainLadderAudience(input, ctx, companyConfig);
     if (fallback) return { ...fallback, alsoInCompany: true };
+    // AMB-545: a failed run on work a human actually created must reach that
+    // person — Company-only left the owner of a user-connected remote agent
+    // (or any task author) without a personal signal. The instigator holds
+    // the alert with Company still visible beside it.
+    if (ctx?.instigatorUserId) {
+      return { kind: "user", userId: ctx.instigatorUserId, reason: "instigator", alsoInCompany: true };
+    }
   }
   if (input.companyScoped) {
     if (input.escalatesToBudgetOwner && companyConfig.budgetOwnerUserId) {
@@ -1218,12 +1265,17 @@ export function resolveAttentionAudience(
     }
     return { kind: "company", userId: null, reason: "self_system_unowned" };
   }
-  // AMB-539: the capability gate arms ONLY for self-system cards (a platform
-  // edit must not land on a read-only observer). Every other card escalates to
-  // its creator regardless of role — a viewer creator may still approve
-  // low-risk operations (web views, small test scripts), and the risk tiering
-  // itself lives in the consent classifier, not the audience ladder.
-  if (input.agentOwnerUserId && (!input.selfSystem || creatorMayDecide(companyConfig, input.agentOwnerUserId))) {
+  // AMB-539/546: the capability gate arms only for self-system cards; an
+  // IRREVERSIBLE card additionally requires a creator who may operate
+  // (owner/admin/operator). Every other card escalates to its creator
+  // regardless of role — a viewer creator may still approve low-risk
+  // operations (web views, small test scripts), and the risk tiering itself
+  // lives in the consent classifier, not the audience ladder.
+  if (
+    input.agentOwnerUserId &&
+    (!input.selfSystem || creatorMayDecide(companyConfig, input.agentOwnerUserId)) &&
+    (!input.irreversible || creatorMayOperate(companyConfig, input.agentOwnerUserId))
+  ) {
     return { kind: "user", userId: input.agentOwnerUserId, reason: "agent_owner" };
   }
   if (ctx?.projectOwnerUserId) {
@@ -1829,6 +1881,7 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
             // AMB-534: escalation hops for ownerless agent chains.
             agentOwnerUserId: approval.agentOwnerUserId ?? null,
             selfSystem: approval.selfSystem === true,
+            irreversible: approval.irreversible === true,
           }, {
             // `updatedAt` moves only when the request (re)enters pending, e.g. a
             // resubmission with a revised proposal; comments do not touch it.

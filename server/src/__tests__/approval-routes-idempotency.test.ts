@@ -54,7 +54,7 @@ const routeModules = hoistModuleGraph(registerModuleMocks, async () => {
   return { errorHandler, approvalRoutes };
 });
 
-async function createApp(actorOverrides: Record<string, unknown> = {}) {
+async function createApp(actorOverrides: Record<string, unknown> = {}, membershipRole: string | null = null) {
   const { errorHandler, approvalRoutes } = routeModules.value;
   const app = express();
   app.use(express.json());
@@ -69,28 +69,39 @@ async function createApp(actorOverrides: Record<string, unknown> = {}) {
     };
     next();
   });
-  app.use("/api", approvalRoutes(createRouteDb()));
+  app.use("/api", approvalRoutes(createRouteDb({}, "run-1", "agent-1", membershipRole)));
   app.use(errorHandler);
   return app;
 }
 
-function createRouteDb(contextSnapshot: Record<string, unknown> = {}, runId = "run-1", agentId = "agent-1") {
+function createRouteDb(
+  contextSnapshot: Record<string, unknown> = {},
+  runId = "run-1",
+  agentId = "agent-1",
+  membershipRole: string | null = null,
+) {
   const runRows = [{
     id: runId,
     companyId: "company-1",
     agentId,
     contextSnapshot,
   }];
+  const membershipRows = membershipRole ? [{ role: membershipRole }] : [];
   return {
-    select: vi.fn((selection: Record<string, unknown> = {}) => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          then: async (resolve: (rows: unknown[]) => unknown) => resolve(
-            Object.keys(selection).includes("contextSnapshot") ? runRows : [],
-          ),
-        })),
-      })),
-    })),
+    select: vi.fn((selection: Record<string, unknown> = {}) => {
+      const rows = Object.keys(selection).includes("contextSnapshot")
+        ? runRows
+        : Object.keys(selection).includes("role")
+          ? membershipRows
+          : [];
+      const query = {
+        from: vi.fn(() => query),
+        where: vi.fn(() => query),
+        limit: vi.fn(() => query),
+        then: (resolve: (rows: unknown[]) => unknown) => resolve(rows),
+      };
+      return query;
+    }),
   } as any;
 }
 
@@ -141,6 +152,30 @@ describe("approval routes idempotent retries", () => {
     mockHeartbeatService.wakeup.mockResolvedValue({ id: "wake-1" });
     mockIssueApprovalService.listIssuesForApproval.mockResolvedValue([{ id: "issue-1" }]);
     mockLogActivity.mockResolvedValue(undefined);
+  });
+
+  it("requires an operating company role to decide irreversible tool approvals (AMB-546)", async () => {
+    const approval = {
+      id: "approval-irreversible",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "pending",
+      payload: { classifierReason: "irreversible_operation" },
+      requestedByAgentId: "agent-1",
+    };
+    mockApprovalService.getById.mockResolvedValue(approval);
+    mockApprovalService.approve.mockResolvedValue({ approval: { ...approval, status: "approved" }, applied: true });
+
+    const viewer = await request(await createApp({}, "viewer")).post("/api/approvals/approval-irreversible/approve").send({});
+    expect(viewer.status).toBe(403);
+    expect(viewer.body.error).toContain("require an operator");
+    expect(mockApprovalService.approve).not.toHaveBeenCalled();
+
+    const operator = await request(await createApp({}, "operator"))
+      .post("/api/approvals/approval-irreversible/approve")
+      .send({});
+    expect(operator.status).toBe(200);
+    expect(mockApprovalService.approve).toHaveBeenCalledTimes(1);
   });
 
   it("does not emit duplicate approval side effects when approve is already resolved", async () => {

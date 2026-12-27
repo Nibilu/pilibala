@@ -318,6 +318,38 @@ describe("resolveAttentionAudience — creator permission gate + self-system rou
   });
 });
 
+describe("resolveAttentionAudience — alert personalization + irreversible gate (AMB-545, AMB-546)", () => {
+  it("a failed run on human-created work reaches the instigator, still visible in Company (AMB-545)", () => {
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true }),
+      ctx({ instigatorUserId: "author" }),
+    )).toEqual({ kind: "user", userId: "author", reason: "instigator", alsoInCompany: true });
+    // ownerless chains keep the AMB-532 R3 ladder (this is covered by its own tests).
+  });
+
+  it("an irreversible card escalates only to a creator who may operate (AMB-546)", () => {
+    // operator+ creator -> the hop fires.
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting", irreversible: true }), ctx({}),
+      { decisionCapableUserIds: new Set(["ting"]), irreversibleCapableUserIds: new Set(["ting"]) },
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    // viewer/member creator -> hop skipped, ladder continues.
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting", irreversible: true }), ctx({ projectOwnerUserId: "mgr" }),
+      { irreversibleCapableUserIds: new Set(["boss"]) },
+    )).toEqual({ kind: "user", userId: "mgr", reason: "project_owner" });
+    // capability set not loaded -> gate not armed (legacy callers).
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting", irreversible: true }), ctx({}),
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+    // non-irreversible cards are unaffected by the operator set.
+    expect(resolveAttentionAudience(
+      input({ agentOwnerUserId: "ting" }), ctx({}),
+      { irreversibleCapableUserIds: new Set() },
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner" });
+  });
+});
+
 describe("resolveAttentionAudience — forbidden routing signals", () => {
   // `responsibleUserId`, the routine creator, the connected account, the agent
   // owner, and a manual routine starter are deliberately not inputs, so a card
@@ -400,17 +432,26 @@ describe("ladderFallback — ownerless-chain alerts find a person before Company
     )).toEqual({ kind: "user", userId: "admin", reason: "escalation_owner", alsoInCompany: true });
   });
 
-  it("a chain with a human anywhere keeps the Company default (no personal fallback)", () => {
-    const expectations: Array<[Partial<AttentionAudienceInput>, IssueAudienceContext]> = [
-      [{ agentOwnerUserId: "ting" }, ctx({ instigatorUserId: "scott" })],
-      [{ agentOwnerUserId: "ting" }, ctx({ assigneeUserId: "scott" })],
-      [{ agentOwnerUserId: "ting" }, ctx({ conversationUserId: "scott" })],
-      [{ agentOwnerUserId: "ting", requestedByUserId: "scott" }, EMPTY_CTX],
-    ];
-    for (const [overrides, context] of expectations) {
-      expect(resolveAttentionAudience(input({ companyScoped: true, ladderFallback: true, ...overrides }), context))
-        .toEqual({ kind: "company", userId: null, reason: "none" });
-    }
+  it("a chain with a human requester/reviewer keeps the Company default; the instigator personally holds failed runs (AMB-545)", () => {
+    // AMB-545: the instigator (the task's human author) personally holds the
+    // failed-run alert with Company beside it; assignee/reviewer/requester
+    // chains keep the Company-only default (their humans are not the author).
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting" }),
+      ctx({ instigatorUserId: "scott" }),
+    )).toEqual({ kind: "user", userId: "scott", reason: "instigator", alsoInCompany: true });
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting" }),
+      ctx({ assigneeUserId: "scott" }),
+    )).toEqual({ kind: "company", userId: null, reason: "none" });
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting" }),
+      ctx({ projectOwnerUserId: "mgr" }),
+    )).toEqual({ kind: "user", userId: "ting", reason: "agent_owner", alsoInCompany: true });
+    expect(resolveAttentionAudience(
+      input({ companyScoped: true, ladderFallback: true, agentOwnerUserId: "ting", requestedByUserId: "scott" }),
+      EMPTY_CTX,
+    )).toEqual({ kind: "company", userId: null, reason: "none" });
   });
 
   it("self-system alerts ride the same ladder in dev: capable creator first, configured default last (AMB-538)", () => {
