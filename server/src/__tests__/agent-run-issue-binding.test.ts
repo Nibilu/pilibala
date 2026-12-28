@@ -86,9 +86,15 @@ describe.skipIf(!support.supported)("agent run ↔ issue task-context write bind
   });
 
   it("does not bind a run that carries linked issues but no bound task", async () => {
-    const { issueB, token } = await seedWithRun({ issueIds: [randomUUID(), "not-a-uuid"] });
-    // No bound task → the binding rule does not fire (previous behavior).
-    await request(probeApp()).patch(`/api/issues/${issueB.id}`).set("Authorization", `Bearer ${token}`).expect(200);
+    const { company, agent, issueB } = await seedWithRun(null);
+    // A run whose wake context carries only linked issues (no bound task) is
+    // not task-bound: previous behavior applies.
+    const [linkedRun] = await db.insert(heartbeatRuns).values({
+      companyId: company.id, agentId: agent.id, status: "running", runtimeMode: "legacy",
+      contextSnapshot: { issueIds: [randomUUID(), "not-a-uuid"] },
+    }).returning();
+    const linkedToken = createLocalAgentJwt(agent.id, company.id, "hermes_local", linkedRun.id, null)!;
+    await request(probeApp()).patch(`/api/issues/${issueB.id}`).set("Authorization", `Bearer ${linkedToken}`).expect(200);
   });
 
   it("exempts the wake context's linked issues and rejects anything outside the scope", async () => {
