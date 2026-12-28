@@ -31,6 +31,7 @@ import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
 import { localAgentProcessBoundary, type LocalAgentProcessBoundary } from "./local-agent-process-boundary.js";
 import { resolveRequestRunIdentity } from "../services/run-identity.js";
+import { boundRunIssueScope } from "../services/run-task-binding.js";
 import { boardAuthService } from "../services/board-auth.js";
 import { preparedStatement } from "../services/prepared-statements.js";
 import { retryIdempotentDatabaseOperation } from "../database-retry.js";
@@ -233,6 +234,47 @@ async function auditAgentJwtRunHeaderMismatch(
     logger.warn(
       { err, companyId: input.companyId, agentId: input.agentId, claimRunId: input.claimRunId },
       "Failed to audit rejected agent JWT run header mismatch",
+    );
+  }
+}
+
+/**
+ * AMB-553 (R1): the issue id a mutating agent-JWT request addresses, when the
+ * path targets a task-context write surface: the issue record itself
+ * (status/title), comments, or documents. Relation/link/attachment/checkout
+ * surfaces are deliberately unbound — authorized cross-task operations keep
+ * working there, and checkout already carries its own lease.
+ */
+const ISSUE_TASK_CONTEXT_WRITE_RE =
+  /^\/api\/issues\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(?:comments(?:\/[^/]+)?|documents(?:\/[^/]+)?|title))?\/?$/i;
+
+function issueTaskContextWriteTarget(path: string): string | null {
+  return ISSUE_TASK_CONTEXT_WRITE_RE.exec(path)?.[1] ?? null;
+}
+
+async function auditAgentRunIssueMismatch(
+  db: Db,
+  input: { companyId: string; agentId: string; runId: string; targetIssueId: string; method: string; url: string },
+) {
+  try {
+    await db.insert(activityLog).values({
+      companyId: input.companyId,
+      actorType: "agent",
+      actorId: input.agentId,
+      action: "auth.agent_run_issue_mismatch",
+      entityType: "heartbeat_run",
+      entityId: input.runId,
+      ...(isUuidLike(input.runId) ? { runId: input.runId } : {}),
+      details: {
+        targetIssueId: input.targetIssueId,
+        method: input.method,
+        url: input.url,
+      },
+    });
+  } catch (err) {
+    logger.warn(
+      { err, companyId: input.companyId, agentId: input.agentId, runId: input.runId },
+      "Failed to audit rejected agent run issue mismatch",
     );
   }
 }
@@ -489,6 +531,37 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
       if (identityRun) {
         Object.assign(identityRun, await resolveRequestRunIdentity(db,
           { companyId: claims.company_id, agentId: claims.sub, runId: claims.run_id }, identityRun));
+      }
+      // AMB-553 (R1): a run-scoped agent write may only address its own task.
+      // The allowed set derives from the run row (issue_id / native_issue_id /
+      // wake context), never from the URL or body; a mismatched task-context
+      // write is rejected and audited. Reads, runs without a bound task, and
+      // the wake payload's linked issues keep the previous behavior.
+      if (identityRun && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+        const targetIssueId = issueTaskContextWriteTarget(req.path);
+        if (targetIssueId) {
+          const runScope = boundRunIssueScope({
+            nativeIssueId: identityRun.nativeIssueId,
+            issueId: identityRun.issueId,
+            contextSnapshot: identityRun.taskContext,
+          });
+          if (!runScope.has(targetIssueId)) {
+            await auditAgentRunIssueMismatch(db, {
+              companyId: claims.company_id,
+              agentId: claims.sub,
+              runId: claims.run_id,
+              targetIssueId,
+              method: req.method,
+              url: req.originalUrl,
+            });
+            _res.status(403).json({
+              error: "This run's writes are bound to its own task; the target issue does not match",
+              code: "agent_run_issue_mismatch",
+              details: { targetIssueId },
+            });
+            return;
+          }
+        }
       }
       if (claims.authorizing_user_id) {
         // This signed projection exists only for internal native tools. Recheck
