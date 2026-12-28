@@ -1,5 +1,5 @@
 import { Router, type Request } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { companyMemberships, heartbeatRuns, type Db } from "@pilibalaai/db";
 import {
   addApprovalCommentSchema,
@@ -294,6 +294,24 @@ export async function cancelApprovalAndNotify(input: {
   return { approval, issueId: primaryIssueId };
 }
 
+/**
+ * AMB-553: run ids from the card's waiter registry (legacy rows fall back to
+ * payload.runId) that are STILL running — i.e. a parked wait that will consume
+ * the decision through its own poll loop.
+ */
+async function liveRequesterWaiterRunIds(db: Db, payload: unknown): Promise<string[]> {
+  const record = (payload ?? {}) as Record<string, unknown>;
+  const waiters = Array.isArray(record.waiters)
+    ? record.waiters.filter((id): id is string => typeof id === "string")
+    : typeof record.runId === "string" ? [record.runId] : [];
+  if (waiters.length === 0) return [];
+  const live = await db
+    .select({ id: heartbeatRuns.id })
+    .from(heartbeatRuns)
+    .where(and(inArray(heartbeatRuns.id, waiters), eq(heartbeatRuns.status, "running")));
+  return live.map((row) => row.id);
+}
+
 export function approvalRoutes(
   db: Db,
   options: { pluginWorkerManager?: PluginWorkerManager } = {},
@@ -525,10 +543,17 @@ export function approvalRoutes(
       let primaryReviewPathWakeCovered = false;
       if (approval.requestedByAgentId) {
         try {
-          const wakeRun = await heartbeat.wakeup(approval.requestedByAgentId, {
+          // AMB-553: a decision reached while a requester run is still parked
+          // is consumed by that wait's own 2s poll — a wake on top would stack
+          // a phantom approval_approved continuation (the AMB-544 reasoning
+          // excerpt). Wake only the recovery path (no live waiter remains);
+          // the idempotency key collapses double-queues of one decision.
+          const liveWaiterIds = await liveRequesterWaiterRunIds(db, approval.payload);
+          const wakeRun = liveWaiterIds.length > 0 ? null : await heartbeat.wakeup(approval.requestedByAgentId, {
             source: "automation",
             triggerDetail: "system",
             reason: "approval_approved",
+            idempotencyKey: `approval-requester-wake:${approval.id}:approved`,
             payload: {
               approvalId: approval.id,
               approvalStatus: approval.status,
@@ -555,13 +580,16 @@ export function approvalRoutes(
             companyId: approval.companyId,
             actorType: "user",
             actorId: req.actor.userId ?? "board",
-            action: "approval.requester_wakeup_queued",
+            action: liveWaiterIds.length > 0
+              ? "approval.requester_wakeup_skipped_live_waiter"
+              : "approval.requester_wakeup_queued",
             entityType: "approval",
             entityId: approval.id,
             details: {
               requesterAgentId: approval.requestedByAgentId,
               wakeRunId: wakeRun?.id ?? null,
               linkedIssueIds,
+              ...(liveWaiterIds.length > 0 ? { liveWaiterRunIds: liveWaiterIds } : {}),
             },
           });
         } catch (err) {
