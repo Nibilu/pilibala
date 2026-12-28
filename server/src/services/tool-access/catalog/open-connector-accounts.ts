@@ -126,11 +126,15 @@ export function createOpenConnectorAccounts(
   {
     audit,
     resolveCredentialHeaders,
+    resolveUserToken,
     getConnectionRow,
     fetchImpl = fetch,
   }: {
     audit: ToolAccessAudit;
     resolveCredentialHeaders: (connection: typeof toolConnections.$inferSelect, actor?: ActorInfo, options?: { forceRefresh?: boolean }) => Promise<Record<string, string>>;
+    /** Server-only personal broker token. The fallback keeps legacy/company
+     * connections usable in tests and for non-user management actors. */
+    resolveUserToken?: (companyId: string, userId: string) => Promise<string | null>;
     getConnectionRow: (idOrUid: string, companyId?: string) => Promise<typeof toolConnections.$inferSelect>;
     fetchImpl?: OpenConnectorFetcher;
   },
@@ -153,6 +157,16 @@ export function createOpenConnectorAccounts(
 
 
   async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string> {
+    const userId = connectionActorUserId(actor);
+    if (userId && resolveUserToken) {
+      const token = await resolveUserToken(connection.companyId, userId);
+      if (!token) {
+        throw unprocessable("Your OpenConnector personal token is not ready. Try again after the broker is configured.", {
+          code: OPEN_CONNECTOR_BROKER_TOKEN_MISSING,
+        });
+      }
+      return `Bearer ${token}`;
+    }
     const headers = await resolveCredentialHeaders(connection, actor);
     const authorization = headers["authorization"] ?? headers["Authorization"];
     if (!authorization) {

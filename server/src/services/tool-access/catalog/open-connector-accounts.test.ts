@@ -52,6 +52,7 @@ function buildService(overrides: {
   failBindWrite?: boolean;
   /** Rows the stubbed tool_connection_account_binds table starts with. */
   bindRows?: { accountKey: string; boundByUserId: string | null }[];
+  resolveUserToken?: (companyId: string, userId: string) => Promise<string | null>;
 } = {}) {
   const row = overrides.row === null ? null : overrides.row ?? brokerRow();
   const headers = overrides.headers === null ? {} : overrides.headers ?? { authorization: "Bearer broker-token" };
@@ -91,6 +92,7 @@ function buildService(overrides: {
   const service = createOpenConnectorAccounts(db as never, {
     audit: audit as never,
     resolveCredentialHeaders: async () => headers,
+    resolveUserToken: overrides.resolveUserToken,
     getConnectionRow: async (id: string) => {
       if (!row || row.id !== id) throw new HttpError(404, "Connection not found");
       return row;
@@ -135,6 +137,33 @@ describe("open-connector provider setup discovery", () => {
       status: 422,
       details: { code: OPEN_CONNECTOR_BROKER_TOKEN_MISSING },
     });
+  });
+
+  it("uses the requesting user's personal broker token for every proxied call", async () => {
+    const fetchImpl = stubFetch((url, init) => {
+      expect(url.pathname).toBe("/v1/providers/github/setup");
+      expect(init?.headers).toMatchObject({ authorization: "Bearer personal-token" });
+      return jsonResponse({ success: true, data: { service: "github", auth: [] } });
+    });
+    const { service } = buildService({
+      fetchImpl,
+      resolveUserToken: async (companyId, userId) => {
+        expect(companyId).toBe("co-1");
+        expect(userId).toBe("user-1");
+        return "personal-token";
+      },
+    });
+    await service.openConnectorProviderSetup("gw-1", "github", actor);
+  });
+
+  it("fails closed when a user has no personal token", async () => {
+    const fetchImpl = stubFetch(() => { throw new Error("must not call the broker"); });
+    const { service } = buildService({ fetchImpl, resolveUserToken: async () => null });
+    await expect(service.openConnectorProviderSetup("gw-1", "github", actor)).rejects.toMatchObject({
+      status: 422,
+      details: { code: OPEN_CONNECTOR_BROKER_TOKEN_MISSING },
+    });
+    expect(fetchImpl.calls).toHaveLength(0);
   });
 
   it("propagates the broker's status, code and message", async () => {

@@ -544,6 +544,24 @@ export function createConnectorBrokerUserTokens(
 
   return {
     ensureUserEnrollment,
+    /**
+     * Resolve the enrolled token only for the server-side broker proxy. The
+     * value is never returned by an API route and remains protected by the
+     * system-purpose secret gate.
+     */
+    resolveUserToken: async (companyId: string, userId: string): Promise<string | null> => {
+      const enrollment = await ensureUserEnrollment(companyId, userId, { trigger: "manual" });
+      if (enrollment.state !== "enrolled" || !enrollment.secretId) return null;
+      const row = await findUserTokenRow(companyId, userId);
+      if (!row || row.id !== enrollment.secretId) return null;
+      return secrets.resolveSystemSecretValue(
+        companyId,
+        row.id,
+        "latest",
+        CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE,
+        `open-connector-proxy:${companyId}:${userId}`,
+      );
+    },
     revokeUserToken,
     rotateUserToken,
     status: async (companyId: string, userId: string): Promise<ConnectorBrokerUserTokenSnapshot> => {
