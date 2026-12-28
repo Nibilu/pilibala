@@ -6263,10 +6263,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             : toolStalled
               ? toolStalledMessage
               : sessionUnavailable
-                ? // The dead session is already discarded (`clearSession`) and the
-                  // next attempt replays the full task conversation — tell the
-                  // user that instead of the raw gateway refusal.
-                  formatSessionResumeRefusalFailure(resultErrorMessage(terminal), failureDiagnostic)
+              ? // The dead session is already discarded (`clearSession`) and the
+                // next attempt replays the full task conversation — tell the
+                // user that instead of the raw gateway refusal. AMB-556: the
+                // lane rides along so vendor attribution follows evidence.
+                formatSessionResumeRefusalFailure(resultErrorMessage(terminal), failureDiagnostic, prepared.acpxAgent)
                 : formatTerminalSessionFailure(resultErrorMessage(terminal), failureDiagnostic);
         const terminalStopReason = terminal.status === "failed" ? terminal.error.message : terminal.stopReason;
         // Silent session-loss fallback (see `isSilentSessionLossAfterResume`).

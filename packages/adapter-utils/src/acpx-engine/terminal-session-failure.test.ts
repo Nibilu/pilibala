@@ -165,17 +165,19 @@ describe("terminal session failure diagnostics", () => {
     expect(diagnostic.truncatedFields).toEqual(["title"]);
   });
 
-  it("formats a resume refusal with next-step guidance and keeps the raw detail", () => {
+  it("formats a resume refusal with adapter-generic guidance and keeps the raw detail (AMB-556)", () => {
     const formatted = formatSessionResumeRefusalFailure(
       "Persistent ACP session local-abc could not be resumed: Internal error",
       { category: "service", title: "gateway refused", details: "storage_unavailable" },
+      "codex",
     );
     expect(formatted).toContain("系统已自动重置会话");
     expect(formatted).toContain("重新发送消息即可继续");
     expect(formatted).toContain("有界任务历史摘要");
-    expect(formatted).toContain("v0.22.x");
     expect(formatted).toContain("代价");
     expect(formatted).toContain("get_task_history");
+    // A codex-lane failure must not be blamed on a Hermes defect.
+    expect(formatted).not.toContain("Hermes");
     expect(formatted).toContain("Persistent ACP session local-abc could not be resumed: Internal error");
     expect(formatted).toContain("gateway refused");
     expect(formatted).toContain("storage_unavailable");
@@ -185,6 +187,24 @@ describe("terminal session failure diagnostics", () => {
       null,
     );
     expect(bare).toContain("系统已自动重置会话");
+    expect(bare).not.toContain("Hermes");
     expect(bare).toContain("Persistent ACP session local-abc could not be resumed: Internal error");
+  });
+
+  it("attributes the Hermes lineage defect only on lane or provider-text evidence (AMB-556)", () => {
+    const hermesLane = formatSessionResumeRefusalFailure(
+      "Persistent ACP session local-hermes could not be resumed: Internal error",
+      { category: "service", title: "gateway refused", details: "storage_unavailable" },
+      "hermes",
+    );
+    expect(hermesLane).toContain("lineage");
+    expect(hermesLane).toContain("2026.9.24");
+    // Provider text that points at the Hermes lineage issue attributes it too.
+    const textEvidence = formatSessionResumeRefusalFailure(
+      "gateway lineage-policy state drift detected",
+      null,
+      "codex",
+    );
+    expect(textEvidence).toContain("lineage");
   });
 });

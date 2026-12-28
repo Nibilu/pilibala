@@ -117,15 +117,27 @@ export function formatTerminalSessionFailure(
  * 2026-11-04: "Persistent ACP session … could not be resumed: Internal error"
  * with no guidance — hermes daemon refuses session.resume with a bare
  * storage_unavailable for both resume and load). Keep the raw text below the
- * guidance: the run log and the recovery classification still need it. */
+ * guidance: the run log and the recovery classification still need it.
+ *
+ * AMB-556: the guidance is adapter-generic — a codex_local run hitting its own
+ * session-store resume failure must not be blamed on a Hermes defect. Vendor
+ * attribution follows evidence only: the lane that failed (`lane`, the acpx
+ * agent kind) or provider text that actually points at the Hermes lineage
+ * issue. */
 export function formatSessionResumeRefusalFailure(
   message: string | null,
   diagnostic: AcpxTerminalSessionFailureDiagnostic | null,
+  lane?: string | null,
 ): string {
   const detail = [...new Set([message, diagnostic?.title, diagnostic?.details].filter(Boolean))].join("\n");
+  const hermesAttributed = lane === "hermes" || /hermes|lineage/i.test(detail);
   return [
-    "会话恢复失败——已知为 Hermes Agent v0.22.x 的网关会话续传缺陷（实测基线 2026.9.24；诱因：多次重置/迁移后网关 lineage 策略状态错位，随对话积累出现，与本次消息内容无关）。处理：系统已自动重置会话，重新发送消息即可继续。代价：本次执行需重发；新会话仅注入有界任务历史摘要（24KB 上限），agent 的会话内推理状态不逐字延续——详细历史按需用 get_task_history / get_task_context / read_document 检索。若你的 Hermes 已升级到修复版本仍出现本提示，请反馈。",
-    "Session restore failed — known Hermes Agent v0.22.x gateway resume defect (baseline 2026.9.24; trigger: gateway lineage-policy state drift after repeated resets/migrations — accumulation-related, unrelated to this message). Remediation: the session was reset; resend to continue. Cost: this attempt must be resent; the new session receives only a bounded 24KB handoff digest, and in-session reasoning state is not carried over verbatim — retrieve details on demand via get_task_history / get_task_context / read_document. If your Hermes is newer than the fixed version and you still see this, please report it.",
+    "会话恢复失败——该 agent 的持久 ACP 会话无法续传。处理：系统已自动重置会话，重新发送消息即可继续。代价：本次执行需重发；新会话仅注入有界任务历史摘要（24KB 上限），agent 的会话内推理状态不逐字延续——详细历史按需用 get_task_history / get_task_context / read_document 检索。",
+    "Session restore failed — the agent's persistent ACP session could not be resumed. Remediation: the session was reset; resend to continue. Cost: this attempt must be resent; the new session receives only a bounded 24KB handoff digest, and in-session reasoning state is not carried over verbatim — retrieve details on demand via get_task_history / get_task_context / read_document.",
+    ...(hermesAttributed ? [
+      "疑似 Hermes 网关 lineage 缺陷（实测基线 2026.9.24；多次重置/迁移后随对话积累出现，与本次消息内容无关）。若你的 Hermes 已升级到修复版本仍出现本提示，请反馈。",
+      "Suspected Hermes gateway lineage defect (baseline 2026.9.24; accumulation-related, unrelated to this message). If your Hermes is newer than the fixed version and you still see this, please report it.",
+    ] : []),
     detail,
   ].filter(Boolean).join("\n");
 }
