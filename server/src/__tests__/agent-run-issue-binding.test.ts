@@ -85,18 +85,23 @@ describe.skipIf(!support.supported)("agent run ↔ issue task-context write bind
     for (const row of rows) expect(row.details).toMatchObject({ targetIssueId: issueB.id });
   });
 
-  it("allows the wake payload's linked issues as write targets", async () => {
-    const { issueB, token } = await seedWithRun({ issueId: null, issueIds: [randomUUID(), "not-a-uuid"] });
-    // A scope without the target still rejects…
-    await request(probeApp()).post(`/api/issues/${issueB.id}/comments`)
-      .set("Authorization", `Bearer ${token}`).send({ body: "x" }).expect(403);
+  it("does not bind a run that carries linked issues but no bound task", async () => {
+    const { issueB, token } = await seedWithRun({ issueIds: [randomUUID(), "not-a-uuid"] });
+    // No bound task → the binding rule does not fire (previous behavior).
+    await request(probeApp()).patch(`/api/issues/${issueB.id}`).set("Authorization", `Bearer ${token}`).expect(200);
   });
 
-  it("exempts issues listed in the run's wake context (multi-issue decision wakes)", async () => {
-    const { issueA, issueB, token } = await seedWithRun({ issueId: issueA.id, issueIds: [issueA.id, issueB.id] });
+  it("exempts the wake context's linked issues and rejects anything outside the scope", async () => {
+    const { company, agent, issueA, issueB, run, token } = await seedWithRun(null);
+    const [issueC] = await db.insert(issues).values({ companyId: company.id, title: "Third task", issueNumber: 3, identifier: "BND-3" }).returning();
+    await db.update(heartbeatRuns).set({ contextSnapshot: { issueId: issueA.id, issueIds: [issueA.id, issueB.id] } }).where(eq(heartbeatRuns.id, run.id));
+    // Linked wake issues are writable…
     await request(probeApp()).post(`/api/issues/${issueB.id}/comments`)
       .set("Authorization", `Bearer ${token}`).send({ body: "linked issue" }).expect(201);
     await request(probeApp()).patch(`/api/issues/${issueA.id}`).set("Authorization", `Bearer ${token}`).expect(200);
+    // …but anything outside bound + linked is not.
+    await request(probeApp()).post(`/api/issues/${issueC.id}/comments`)
+      .set("Authorization", `Bearer ${token}`).send({ body: "x" }).expect(403);
   });
 
   it("leaves runs without a bound task unscoped (conversation runs)", async () => {

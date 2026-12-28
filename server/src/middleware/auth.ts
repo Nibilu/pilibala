@@ -31,7 +31,7 @@ import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
 import { localAgentProcessBoundary, type LocalAgentProcessBoundary } from "./local-agent-process-boundary.js";
 import { resolveRequestRunIdentity } from "../services/run-identity.js";
-import { boundRunIssueScope } from "../services/run-task-binding.js";
+import { boundRunIssueId, boundRunIssueScope } from "../services/run-task-binding.js";
 import { boardAuthService } from "../services/board-auth.js";
 import { preparedStatement } from "../services/prepared-statements.js";
 import { retryIdempotentDatabaseOperation } from "../database-retry.js";
@@ -537,15 +537,23 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
       // wake context), never from the URL or body; a mismatched task-context
       // write is rejected and audited. Reads, runs without a bound task, and
       // the wake payload's linked issues keep the previous behavior.
-      if (identityRun && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      if (
+        identityRun
+        // Run-bound diagnostics already carry a stricter wake-context guard
+        // below; their narrow write surface wins over the task binding.
+        && claims.wake_context?.wake_reason !== "reconciliation_analysis"
+        && !["GET", "HEAD", "OPTIONS"].includes(req.method)
+      ) {
         const targetIssueId = issueTaskContextWriteTarget(req.path);
         if (targetIssueId) {
-          const runScope = boundRunIssueScope({
+          const binding = {
             nativeIssueId: identityRun.nativeIssueId,
             issueId: identityRun.issueId,
             contextSnapshot: identityRun.taskContext,
-          });
-          if (!runScope.has(targetIssueId)) {
+          };
+          // An empty scope means the run carries no bound task at all
+          // (conversation runs) — nothing to bind, previous behavior applies.
+          if (boundRunIssueId(binding) && !boundRunIssueScope(binding).has(targetIssueId)) {
             await auditAgentRunIssueMismatch(db, {
               companyId: claims.company_id,
               agentId: claims.sub,

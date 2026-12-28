@@ -1349,7 +1349,9 @@ describe("awaitBoardToolApproval", () => {
       expect(rows).toHaveLength(2); // cross-issue: no card reuse across tasks
       const links = await db.select().from(issueApprovals);
       expect(links.filter((l) => l.issueId === issue2.id)).toHaveLength(1);
-      await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, rows[0].id));
+      // Settle BOTH parked waits (they only exit on a decision), then reap.
+      await db.update(approvals).set({ status: "approved", decidedAt: new Date() })
+        .where(eq(approvals.status, "pending"));
       await Promise.allSettled([first, second]);
     }, 40_000);
 
