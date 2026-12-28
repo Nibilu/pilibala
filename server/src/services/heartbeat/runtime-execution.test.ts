@@ -1284,10 +1284,10 @@ describe("awaitBoardToolApproval", () => {
       await expect(chained).resolves.toEqual({ choice: "deny" });
     }, 40_000);
 
-    it("keeps untracked targets manual on the host, auto-consenting them on a declared sandbox run (AMB-544)", async () => {
+    it("auto-consents untracked workspace files on any verified transport (AMB-553 policy)", async () => {
       const { execSync } = await import("node:child_process");
       const { company, agent, issue, run } = await seed();
-      const repo = await mkdtemp(join(tmpdir(), "pilibala-544-"));
+      const repo = await mkdtemp(join(tmpdir(), "pilibala-553-"));
       try {
         execSync(
           "git init -q -b main"
@@ -1300,30 +1300,58 @@ describe("awaitBoardToolApproval", () => {
           companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
           issueId: issue.id, issueIdentifier: issue.identifier, workspaceCwd: repo,
         };
-        // Host runtime: untracked stays manual even without a sandbox declaration.
+        // AMB-553: a brand-new file under the server-attested task workspace is
+        // trivially reversible — auto-consent without a card, no sandbox
+        // declaration required (policy supersedes the AMB-544 sandbox-only gate).
         const host = awaitBoardToolApproval(db, input, {
           toolName: "write_file", command: join(repo, "notes.md"), requestId: "appr-101", choices: ["once", "deny"],
         });
-        await new Promise((resolve) => setTimeout(resolve, 2_600));
-        let rows = await db.select().from(approvals);
-        expect(rows).toHaveLength(1);
-        expect(rows[0].status).toBe("pending");
-        await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, rows[0].id));
-        await expect(host).resolves.toEqual({ choice: "deny" });
-        // Only the verified sandbox transport may auto-consent a new file; native runtime labels are irrelevant.
-        const second = awaitBoardToolApproval(db, { ...input, sandboxed: true }, {
-          toolName: "write_file", command: join(repo, "notes-2.md"), requestId: "appr-102", choices: ["once", "deny"],
-        });
-        await expect(second).resolves.toEqual({ choice: "once" });
-        rows = await db.select().from(approvals);
+        await expect(host).resolves.toEqual({ choice: "once" });
+        const rows = await db.select().from(approvals);
         const auto = rows.find((candidate) => (candidate.payload as Record<string, unknown>).autoApproved === true);
         expect(auto?.status).toBe("approved");
         expect((auto!.payload as Record<string, unknown>).autoApproved).toBe(true);
+        expect((auto!.payload as Record<string, unknown>).classifierReason).toBe("untracked_target");
       } finally {
         await db.update(heartbeatRuns).set({ runtimeMode: "legacy" }).where(eq(heartbeatRuns.id, run.id));
         await rm(repo, { recursive: true, force: true });
       }
     }, 60_000);
+
+    it("keeps write-form git ref commands out of the readonly lane (AMB-553)", async () => {
+      const classify = (command: string) => classifyToolApprovalRequest({ toolName: "terminal", command }, "/ws");
+      await expect(classify("git branch -a")).resolves.toEqual({ kind: "readonly_allowlist", reason: "readonly_allowlist" });
+      await expect(classify("git tag -l 'v*'")).resolves.toEqual({ kind: "readonly_allowlist", reason: "readonly_allowlist" });
+      await expect(classify("git worktree list")).resolves.toEqual({ kind: "readonly_allowlist", reason: "readonly_allowlist" });
+      await expect(classify("git remote -v")).resolves.toEqual({ kind: "readonly_allowlist", reason: "readonly_allowlist" });
+      await expect(classify("git branch -D feature")).resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+      await expect(classify("git branch topic")).resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+      await expect(classify("git tag -f v1")).resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+      await expect(classify("git worktree add ../wt")).resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+      await expect(classify("git remote add origin https://example.com/x.git")).resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+      await expect(classify("git reflog delete HEAD@{1}")).resolves.toEqual({ kind: "manual", reason: "unverifiable" });
+    });
+
+    it("does not reuse another issue's pending card for the same target (AMB-553)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const [issue2] = await db.insert(issues).values({ companyId: company.id, title: "Second task", issueNumber: 2, identifier: "APR-2" }).returning();
+      const first = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, issueId: issue.id,
+      }, { toolName: "Approve edit: /ws/file.ts", command: null, requestId: "acpx:553-1", choices: ["allow_once", "cancel"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const second = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run2.id, issueId: issue2.id,
+      }, { toolName: "Approve edit: /ws/file.ts", command: null, requestId: "acpx:553-2", choices: ["allow_once", "cancel"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows = await db.select().from(approvals);
+      expect(rows).toHaveLength(2); // cross-issue: no card reuse across tasks
+      const links = await db.select().from(issueApprovals);
+      expect(links.filter((l) => l.issueId === issue2.id)).toHaveLength(1);
+      await db.update(approvals).set({ status: "approved", decidedAt: new Date() }).where(eq(approvals.id, rows[0].id));
+      await Promise.allSettled([first, second]);
+    }, 40_000);
 
     it("remembers a human deny within the deciding run and still cards other runs (AMB-548)", async () => {
       const { company, agent, run } = await seed();
@@ -1509,10 +1537,11 @@ describe("awaitBoardToolApproval", () => {
         await expect(classifyToolApprovalRequest(worktreeEdit, repo)).resolves.toEqual({
           kind: "reversible_edit", reason: "reversible_edit",
         });
-        // A brand-new file in the worktree is untracked at write time — stays with a person.
+        // A brand-new file in the worktree is untracked at write time — AMB-553
+        // auto-consents it under the verified workspace (trivially reversible).
         await expect(classifyToolApprovalRequest(
           { toolName: `Approve edit: ${join(worktreeRoot, "src", "new.ts")}`, command: null }, repo,
-        )).resolves.toEqual({ kind: "manual", reason: "untracked_target" });
+        )).resolves.toEqual({ kind: "reversible_edit", reason: "untracked_target" });
         // A tracked path outside the workspace boundary stays with a person.
         await expect(classifyToolApprovalRequest(
           { toolName: `Approve edit: ${join(repo, "..", "elsewhere.ts")}`, command: null }, repo,

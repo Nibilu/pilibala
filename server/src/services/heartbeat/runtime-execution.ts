@@ -534,10 +534,50 @@ const READONLY_SHELL_RE =
 /** Anything that chains, pipes, redirects, or substitutes is not read-only. */
 const SHELL_CHAIN_RE = /[;&|<>`]|\$\(/;
 
+/**
+ * AMB-543/AMB-553: `git branch|tag|worktree|remote|reflog` prefixes can carry
+ * write arguments (`branch -D x`, `tag -f v1`, `worktree add`, `remote add`,
+ * `reflog delete`) — the command name alone never proves read-only. These
+ * subcommands pass the readonly gate only in their read-only argument grammar;
+ * every other command keeps the prefix rule above.
+ */
+function isReadOnlyGitRefInvocation(command: string): boolean {
+  const match = /^git (branch|tag|worktree|remote|reflog)((?:\s+\S+)*)\s*$/.exec(command);
+  if (!match) return true; // not one of the guarded subcommands
+  const args = match[2]!.trim() ? match[2]!.trim().split(/\s+/) : [];
+  if (match[1] === "worktree") return args.length === 0 || args[0] === "list";
+  if (match[1] === "remote") {
+    return args.length === 0 || args.every((arg) => arg === "-v" || arg === "--verbose") || args[0] === "get-url";
+  }
+  if (match[1] === "reflog") return args.length === 0 || args[0] === "show";
+  // branch/tag: read-only flags only; positionals are queries and are allowed
+  // only after a query flag (-l/--list/--contains/--merged/--no-merged/
+  // --points-at/--sort/--format). Anything else (a bare positional creates a
+  // branch/tag; -D/-f/-m writes) keeps the human.
+  const queryLongFlags = new Set(["--list", "--contains", "--merged", "--no-merged", "--points-at", "--sort", "--format"]);
+  const safeLongFlags = new Set([...queryLongFlags, "--show-current", "--porcelain", "-z", "--all"]);
+  let inQuery = false;
+  for (const arg of args) {
+    if (arg.startsWith("--")) {
+      const key = arg.split("=")[0]!;
+      if (!safeLongFlags.has(key)) return false;
+      if (queryLongFlags.has(key)) inQuery = true;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      const chars = arg.slice(1);
+      if (!chars || ![...chars].every((c) => "alrv".includes(c))) return false;
+      if (chars.includes("l")) inQuery = true;
+      continue;
+    }
+    if (!inQuery) return false; // a bare positional would create a branch/tag
+  }
+  return true;
+}
+
 async function classifyFileEditTarget(
   target: string,
   workspaceCwd: string | null | undefined,
-  sandboxed = false,
 ): Promise<ToolApprovalClassification> {
   const candidate = extractPathCandidate(target);
   if (!candidate || !workspaceCwd) return { kind: "manual", reason: "unverifiable" };
@@ -558,10 +598,11 @@ async function classifyFileEditTarget(
     }
     return { kind: "reversible_edit", reason: "reversible_edit" };
   }
-  // AMB-544: inside a sandbox-declared run a brand-new workspace file is
-  // trivially reversible (delete it) — auto-consent unless it is the
-  // platform's own checkout, which stays with a human in production.
-  if (sandboxed && !isSelfSystemWorkspace(workspaceCwd)) {
+  // AMB-553 policy (supersedes the AMB-544 sandbox-only gate): a brand-new
+  // file under the server-attested task workspace is trivially reversible
+  // (delete it) — auto-consent with audit, unless it is the platform's own
+  // checkout. Path escapes already fell to outside_workspace above.
+  if (!isSelfSystemWorkspace(workspaceCwd)) {
     return { kind: "reversible_edit", reason: "untracked_target" };
   }
   return { kind: "manual", reason: "untracked_target" };
@@ -570,24 +611,27 @@ async function classifyFileEditTarget(
 export async function classifyToolApprovalRequest(
   request: { toolName: string; command: string | null | undefined },
   workspaceCwd: string | null | undefined,
-  sandboxed = false,
 ): Promise<ToolApprovalClassification> {
   const toolName = request.toolName.trim();
   const command = typeof request.command === "string" ? request.command.trim() : "";
   const titleTarget = EDIT_TITLE_TARGET_RE.exec(toolName)?.[1] ?? null;
   if (FILE_EDIT_TOOL_RE.test(toolName) || titleTarget) {
-    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd, sandboxed);
+    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd);
   }
   if (!command) return { kind: "manual", reason: "unverifiable" };
   if (IRREVERSIBLE_SHELL_RE.test(command)) return { kind: "manual", reason: "irreversible_operation" };
   if (IN_PLACE_PATCH_RE.test(command)) {
-    return classifyFileEditTarget(command, workspaceCwd, sandboxed);
+    return classifyFileEditTarget(command, workspaceCwd);
   }
   // AMB-543: a single read-only command — repo inspection, file listing,
   // safe repository inspection — never needs a human. Test runners are
   // deliberately excluded: project scripts execute arbitrary code. Anything
   // that chains, pipes, redirects, or substitutes stays manual.
-  if (READONLY_SHELL_RE.test(command) && !SHELL_CHAIN_RE.test(command)) {
+  if (
+    READONLY_SHELL_RE.test(command)
+    && !SHELL_CHAIN_RE.test(command)
+    && isReadOnlyGitRefInvocation(command)
+  ) {
     return { kind: "readonly_allowlist", reason: "readonly_allowlist" };
   }
   return { kind: "manual", reason: "unverifiable" };
@@ -873,8 +917,6 @@ export async function awaitBoardToolApproval(
     issueIdentifier?: string | null;
     /** Execution workspace root used to verify reversible in-repo edits (AMB-462). */
     workspaceCwd?: string | null;
-    /** AMB-544: true only when this run's verified execution target is sandbox transport. */
-    sandboxed?: boolean;
   },
   request: ToolApprovalRequest,
 ): Promise<{ choice: string } | null> {
@@ -952,6 +994,17 @@ export async function awaitBoardToolApproval(
         eq(approvals.status, "pending"),
         sql`${approvals.payload}->>'toolName' = ${request.toolName}`,
         sql`coalesce(${approvals.payload}->>'command', '') = ${request.command ?? ""}`,
+        // AMB-553: a pending card answers only its own task — a same-target
+        // card parked for another issue must not release this run's "once"
+        // (the user approved that task's action, not this one). Same-task
+        // multi-run reuse (AMB-455) keeps working; runs without a task
+        // context keep the unscoped behavior.
+        ...(input.issueId
+          ? [sql`exists (select 1 from ${issueApprovals} ia
+                where ia.approval_id = ${approvals.id}
+                  and ia.company_id = ${input.companyId}
+                  and ia.issue_id = ${input.issueId})`]
+          : []),
       ),
     )
     .orderBy(sql`${approvals.createdAt} desc`)
@@ -960,11 +1013,9 @@ export async function awaitBoardToolApproval(
   let classification: ToolApprovalClassification | null = null;
   if (!existing) {
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
-    // AMB-544: only the explicit sandbox transport is treated as isolated.
-    // `runtimeMode=native` is NOT proof of container isolation; host/local/SSH
-    // targets keep the human for untracked writes.
-    const sandboxed = input.sandboxed === true;
-    classification = await classifyToolApprovalRequest(request, input.workspaceCwd, sandboxed);
+    // AMB-553: any untracked file under the verified task workspace is
+    // auto-consented (policy supersedes the AMB-544 sandbox-only gate).
+    classification = await classifyToolApprovalRequest(request, input.workspaceCwd);
     if (classification.kind === "reversible_edit" || classification.kind === "readonly_allowlist") {
       const autoApproved = await autoApproveReversibleEdit(db, input, request, classification.reason);
       if (autoApproved) {
@@ -1901,7 +1952,6 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
                   issueId: issueRef?.id ?? null,
                   issueIdentifier: issueRef?.identifier ?? null,
                   workspaceCwd: executionWorkspace.cwd ?? null,
-                  sandboxed: executionTarget?.kind === "remote" && executionTarget.transport === "sandbox",
                 }, request),
               onExternalRunCreated: async (info) => {
                 // AMB-16: persist the provider-side run id as soon as it
