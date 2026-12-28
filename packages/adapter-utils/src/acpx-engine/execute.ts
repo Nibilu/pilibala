@@ -2146,13 +2146,24 @@ async function buildRuntime(input: {
   // The ACP daemon is a persistent process: a fresh session can land on a warm
   // daemon whose process env carries a PREVIOUS run's credentials (or none), so
   // bash children cannot rely on inherited env — probes showed both zero vars
-  // and stale-previous-run vars. The engine therefore rewrites a session-stable
-  // 0600 env file at EVERY run start; the agent sources it before API calls.
+  // and stale-previous-run vars. The engine therefore rewrites a per-run 0600
+  // env file at every run start; the agent sources it before API calls.
   // The path rides the daemon env for freshly spawned daemons; the path is also
   // deterministic from the per-agent stateDir, so reused daemons work via the
   // run prompt/agent instructions pointing at the same file.
   const agentRunEnvDir = path.join(stateDir, "agent-run-env");
-  const agentRunEnvPath = path.join(agentRunEnvDir, `${agent.id}.env`);
+  // AMB-553: the file is PER RUN (`<agentId>.<runId>.env`). The legacy shared
+  // `<agentId>.env` was rewritten at every run start, so two concurrent runs
+  // of one agent flip-flopped the file and a run sourcing it after the other's
+  // write inherited the other run's TASK_ID/RUN_ID/API_KEY — the AMB-550
+  // misdelivered-report mechanism. A per-run file keeps the AMB-169 property
+  // (warm daemons and fresh terminal shells can always load current
+  // credentials) because the run prompt, built per turn below, embeds the
+  // literal per-run path. Runs without a run id keep the legacy name.
+  const runScopedEnvName = typeof env.PILIBALA_RUN_ID === "string" && env.PILIBALA_RUN_ID.trim()
+    ? `${agent.id}.${env.PILIBALA_RUN_ID.trim()}.env`
+    : `${agent.id}.env`;
+  const agentRunEnvPath = path.join(agentRunEnvDir, runScopedEnvName);
   {
     const lines: string[] = [];
     for (const key of [
@@ -2187,6 +2198,18 @@ async function buildRuntime(input: {
         await fs.writeFile(tmpPath, `${lines.join("\n")}\n`, { mode: 0o600 });
         await fs.rename(tmpPath, agentRunEnvPath);
         env.PILIBALA_RUN_ENV_FILE = agentRunEnvPath;
+        // AMB-553: retire the legacy shared file so an old instruction can
+        // never source a stale identity, and keep the per-agent directory
+        // bounded (files are self-valid, so which survivors stay does not
+        // matter — only that stale identities do not accumulate forever).
+        await fs.rm(path.join(agentRunEnvDir, `${agent.id}.env`), { force: true });
+        const staleFiles = (await fs.readdir(agentRunEnvDir))
+          .filter((name) => name.startsWith(`${agent.id}.`) && name.endsWith(".env") && name !== runScopedEnvName)
+          .sort()
+          .slice(0, -7);
+        for (const name of staleFiles) {
+          await fs.rm(path.join(agentRunEnvDir, name), { force: true });
+        }
       } catch (error) {
         // The credentials file is a delivery enhancement (AMB-169); a sandboxed
         // or mocked FS must not fail the run. The daemon env still carries the
@@ -3325,10 +3348,11 @@ function renderPilibalaEnvNote(env: Record<string, string>): string {
   if (env.PILIBALA_RUN_ENV_FILE) {
     lines.push(
       // AMB-169: terminal tool children may not inherit these variables, and a
-      // reused daemon can carry a PREVIOUS run's stale values. The run env file
-      // is rewritten with the current run's credentials on every run start.
+      // reused daemon can carry a PREVIOUS run's stale values. AMB-553: the
+      // file is per run and the path below is THIS run's literal path — never
+      // trust a warm daemon's stale $PILIBALA_RUN_ENV_FILE.
       "Important: before your FIRST Pilibala API call in a terminal session, load the current run's credentials:",
-      `  source "$PILIBALA_RUN_ENV_FILE"`,
+      `  source ${JSON.stringify(env.PILIBALA_RUN_ENV_FILE)}`,
       "Then verify: [ -n \"$PILIBALA_RUN_ID\" ] && echo \"$PILIBALA_RUN_ID\" — it must be THIS run's id. Never scan /proc or self-mint tokens.",
     );
   }
@@ -3368,7 +3392,7 @@ function renderApiAccessNote(
   if (env.PILIBALA_RUN_ENV_FILE) {
     lines.push(
       "Load the run credentials before the first API call of each terminal session (the child shell does not reliably inherit them):",
-      `  source "$PILIBALA_RUN_ENV_FILE"`,
+      `  source ${JSON.stringify(env.PILIBALA_RUN_ENV_FILE)}`,
     );
   }
   lines.push(

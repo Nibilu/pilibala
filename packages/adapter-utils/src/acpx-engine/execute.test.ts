@@ -1100,8 +1100,10 @@ describe("shared ACPX engine runtime behavior", () => {
       else process.env.PILIBALA_API_URL = prevApiUrl;
     }
 
+    // AMB-553: the file is per run (`<agentId>.<runId>.env`), defaulting to the
+    // executor's run id.
     const envFile = await fs.readFile(
-      path.join(stateDir, "agent-run-env", "agent-1.env"),
+      path.join(stateDir, "agent-run-env", "agent-1.run-1.env"),
       "utf8",
     );
     expect(envFile).toContain('export PILIBALA_API_URL="http://127.0.0.1:3104/api/"');
@@ -1111,6 +1113,33 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(envFile).toContain('export PILIBALA_API_KEY="runtime-secret-token"');
     expect(envFile).toContain('export PILIBALA_TASK_ID="issue-1"');
     expect(envFile).toContain('export PILIBALA_RUN_ID="run-1"');
+  });
+
+  it("isolates run identity per file: concurrent runs of one agent never share the env file (AMB-550/553)", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const prevApiUrl = process.env.PILIBALA_API_URL;
+    process.env.PILIBALA_API_URL = "http://127.0.0.1:3104/api/";
+    try {
+      const run = (runId: string, taskId: string) => runExecutor(
+        { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir },
+        { authToken: `token-${runId}`, runId, context: { taskId, wakeReason: "issue_assigned" } },
+      );
+      await run("run-a", "issue-a");
+      await run("run-b", "issue-b");
+    } finally {
+      if (prevApiUrl === undefined) delete process.env.PILIBALA_API_URL;
+      else process.env.PILIBALA_API_URL = prevApiUrl;
+    }
+    const envDir = path.join(stateDir, "agent-run-env");
+    const fileA = await fs.readFile(path.join(envDir, "agent-1.run-a.env"), "utf8");
+    const fileB = await fs.readFile(path.join(envDir, "agent-1.run-b.env"), "utf8");
+    expect(fileA).toContain('export PILIBALA_RUN_ID="run-a"');
+    expect(fileA).toContain('export PILIBALA_TASK_ID="issue-a"');
+    expect(fileB).toContain('export PILIBALA_RUN_ID="run-b"');
+    expect(fileB).toContain('export PILIBALA_TASK_ID="issue-b"');
+    // The legacy shared identity file is retired on every per-run write.
+    await expect(fs.access(path.join(envDir, "agent-1.env"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("scales the env/API notes to the turn type: conversation turns lose publish teaching, execution turns keep it", async () => {
@@ -1135,7 +1164,10 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(executionPrompt).toContain("Pilibala runtime note:");
     expect(executionPrompt).toContain("Pilibala API access note:");
     expect(executionPrompt).toContain("Scoped issue comment example");
-    expect(executionPrompt).toContain("PILIBALA_RUN_ENV_FILE");
+    // AMB-553: the prompt embeds THIS run's literal env-file path (a warm
+    // daemon's stale $PILIBALA_RUN_ENV_FILE must not be trusted).
+    expect(executionPrompt).toContain('source "');
+    expect(executionPrompt).toContain("agent-1.run-1.env");
 
     const conversationPrompt = await run({ ...baseContext, conversationMode: true });
     expect(conversationPrompt).toContain("Pilibala conversation note:");
