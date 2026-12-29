@@ -147,6 +147,13 @@ export declare const updateAgentPermissionGrantSchema: z.ZodObject<{
     enabled: z.ZodBoolean;
 }, z.core.$strict>;
 export type UpdateAgentPermissionGrant = z.infer<typeof updateAgentPermissionGrantSchema>;
+/** Board-managed "agent acts on behalf of user" connector authorization (AMB-523 G4). */
+export declare const updateAgentUserAuthorizationSchema: z.ZodObject<{
+    userId: z.ZodString;
+    enabled: z.ZodBoolean;
+    services: z.ZodNullable<z.ZodOptional<z.ZodArray<z.ZodString>>>;
+}, z.core.$strict>;
+export type UpdateAgentUserAuthorization = z.infer<typeof updateAgentUserAuthorizationSchema>;
 export declare const updateCompanyMemberSchema: z.ZodObject<{
     membershipRole: z.ZodNullable<z.ZodOptional<z.ZodEnum<{
         admin: "admin";

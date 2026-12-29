@@ -63,6 +63,13 @@ export const updateAgentPermissionGrantSchema = z.object({
     permissionKey: z.enum(PERMISSION_KEYS),
     enabled: z.boolean(),
 }).strict();
+/** Board-managed "agent acts on behalf of user" connector authorization (AMB-523 G4). */
+export const updateAgentUserAuthorizationSchema = z.object({
+    userId: z.string().min(1),
+    enabled: z.boolean(),
+    /** Allowed per_user services; omitted/null = every per_user service of this user. */
+    services: z.array(z.string().regex(/^[a-z0-9_]{1,64}$/)).max(100).optional().nullable(),
+}).strict();
 const editableMembershipStatuses = ["pending", "active", "suspended"];
 export const updateCompanyMemberSchema = z.object({
     membershipRole: z.enum(HUMAN_COMPANY_MEMBERSHIP_ROLES).optional().nullable(),
