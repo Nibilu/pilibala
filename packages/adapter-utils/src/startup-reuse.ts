@@ -10,7 +10,7 @@ export type StartupReuseLayer = (typeof STARTUP_REUSE_LAYERS)[number];
 export type StartupReuseState = "reused" | "fresh" | "unknown" | "not_applicable";
 export const STARTUP_REUSE_REASONS = [
   "verified_reuse", "created", "replacement", "not_found", "expired",
-  "identity_mismatch", "resume_failed", "configuration_changed", "tools_changed",
+  "identity_mismatch", "resume_failed", "dead_process", "configuration_changed", "tools_changed",
   "workspace_changed", "cache_miss", "not_applicable", "evidence_missing",
 ] as const;
 export type StartupReuseReason = (typeof STARTUP_REUSE_REASONS)[number];

@@ -1640,6 +1640,51 @@ function isCompatibleSession(
   return stableJson(savedRemote) === stableJson(runtime.remoteExecutionIdentity ?? {});
 }
 
+/**
+ * AMB-557: liveness of the daemon process that owns the persisted acpx resume
+ * candidate. Every run spawns a fresh agent daemon and the warm save is gated,
+ * so a saved session's daemon is usually gone by the next run; resuming such a
+ * record deterministically fails (`Persistent ACP session … could not be
+ * resumed`) and burns a whole run on the post-failure self-heal. This reads the
+ * persisted record for the session key and verifies its daemon `pid` is still
+ * alive AND still runs the recorded agent command — a recycled pid must not
+ * pass, so on Linux `/proc/<pid>/cmdline` has to carry the command too.
+ *
+ * Returns the dead owner's pid, or `null` when the candidate is alive or
+ * cannot be verified. An unverifiable candidate (no record, no pid, a
+ * non-ESRCH kill error, no readable cmdline off Linux) keeps today's resume
+ * behavior — the pre-check only removes the deterministic dead-daemon failure.
+ */
+async function deadAcpxResumeDaemonPid(input: {
+  stateDir: string;
+  sessionKey: string;
+}): Promise<number | null> {
+  let record: AcpSessionRecord | undefined;
+  try {
+    record = await createRuntimeStore({ stateDir: input.stateDir }).load(input.sessionKey);
+  } catch {
+    return null;
+  }
+  const pid = record?.pid;
+  const agentCommand = record?.agentCommand;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || !agentCommand) return null;
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    // ESRCH = no such process. Any other error (EPERM …) means it exists.
+    return (err as NodeJS.ErrnoException)?.code === "ESRCH" ? pid : null;
+  }
+  if (process.platform !== "linux") return null;
+  let cmdline: string;
+  try {
+    cmdline = await fs.readFile(path.join("/proc", String(pid), "cmdline"), "utf8");
+  } catch {
+    return null;
+  }
+  // argv is NUL-separated; normalize so the recorded command string matches.
+  return cmdline.replace(/\0/g, " ").includes(agentCommand) ? null : pid;
+}
+
 function buildSessionParams(input: {
   prepared: AcpxPreparedRuntime;
   handle: AcpRuntimeHandle;
@@ -4979,7 +5024,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
 
         const previousParams = parseObject(ctx.runtime.sessionParams);
         const canResume = isCompatibleSession(previousParams, prepared);
-        const resumeSessionId = canResume ? asString(previousParams.acpSessionId, "") || undefined : undefined;
+        let resumeSessionId = canResume ? asString(previousParams.acpSessionId, "") || undefined : undefined;
         // Borrow the warm entry without removing it, so an overlapping run of the
         // same session still sees it. The borrow clears the entry's idle timer, so
         // the reused runtime cannot expire under its own timer while this run uses
@@ -4994,6 +5039,41 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             ? "configuration_changed" : "tools_changed";
           await hostStore.discard(prepared.sessionKey);
           cached = undefined;
+        }
+        // AMB-557: pid-liveness pre-check on the legacy acpx resume candidate.
+        // On a cold host-lane run whose saved params point at a backend session
+        // owned by a daemon process that has since exited, the resume attempt
+        // deterministically fails (`Persistent ACP session … could not be
+        // resumed`) and burns this run on the post-failure self-heal. Before
+        // the handshake, verify the persisted record's daemon pid; when it is
+        // dead, skip the resume entirely: persist the reset marker through the
+        // session-discard gate (so acpx's own reuse policy refuses the record
+        // and this ensure bootstraps a fresh session), drop the resume id, and
+        // audit the decision on the provider_session reuse layer with the
+        // distinct `dead_process` reason. No `clearSession`: the fresh session
+        // this run establishes is saved normally. A warm handle means the
+        // daemon is alive in-process, and a remote lane's recorded pid belongs
+        // to the sandbox, so both keep today's behavior.
+        if (canResume && resumeSessionId && !cached && !prepared.processSessionBridge) {
+          const deadDaemonPid = await deadAcpxResumeDaemonPid({ stateDir: prepared.stateDir, sessionKey: prepared.sessionKey });
+          if (deadDaemonPid !== null) {
+            await ensurePersistentDiscardConfirmed({
+              mode: "direct",
+              handle: syntheticCloseHandle(),
+              reason: "pilibala dead-daemon liveness pre-check",
+              discardPersistentState: true,
+              dropWarmEntry: false,
+              recordCloseError: true,
+              cancelTurnReason: null,
+              skipRemoteClose: false,
+            });
+            await ctx.onLog(
+              "stdout",
+              `[pilibala] ACPX resume session "${resumeSessionId}" skipped: its daemon process (pid ${deadDaemonPid}) is gone; bootstrapping a fresh session with a full replay.\n`,
+            );
+            providerProcessReason = "dead_process";
+            resumeSessionId = undefined;
+          }
         }
         childStderrState = cached?.childStderrState ?? { logPath: null, pendingLiveLine: "" };
         processIdentitySink = cached?.processIdentitySink ?? {

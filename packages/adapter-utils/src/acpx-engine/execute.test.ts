@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { summarizeStartupReuse } from "../startup-reuse.js";
@@ -117,6 +118,24 @@ afterEach(async () => {
 
 async function pathExists(candidate: string): Promise<boolean> {
   return fs.access(candidate).then(() => true).catch(() => false);
+}
+
+// Spawn a real process and wait for its exit, yielding a pid that answers
+// nothing: the deterministic "daemon process is gone" evidence for the
+// AMB-557 liveness pre-check tests. Waiting for the exit event also means
+// the pid is already reaped, so kill(pid, 0) rejects with ESRCH instead of
+// answering a zombie.
+async function spawnExitedPid(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const child = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+    const pid = child.pid;
+    if (typeof pid !== "number") {
+      reject(new Error("the fixture spawn reported no pid"));
+      return;
+    }
+    child.on("exit", () => resolve(pid));
+    child.on("error", reject);
+  });
 }
 
 async function onlyChildDir(parent: string): Promise<string> {
@@ -8370,6 +8389,159 @@ describe("ACPX engine run lifecycle corrections (F3: one teardown error policy)"
         discardPersistentState: testCase.discard,
       });
     }
+  });
+
+  // Regression for AMB-557: the legacy acpx lane resumed a reuse candidate
+  // whose daemon process had already exited (every run spawns a fresh daemon),
+  // so the resume deterministically failed (`Persistent ACP session … could
+  // not be resumed`) and burned a whole run on the post-failure self-heal.
+  // Before the handshake the engine must liveness-check the candidate's
+  // recorded daemon pid and, when it is dead, skip the resume entirely: run
+  // the fresh bootstrap + full replay in the SAME run, never fail, and leave
+  // a distinct `dead_process` audit reason on the provider_session reuse
+  // layer.
+  it("skips the resume for a dead-daemon reuse candidate and replays fresh in the same run", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const context = createPromptContextFixture();
+    const config = { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir };
+    const first = await runExecutor(config, { context });
+    const savedParams = first.result.sessionParams!;
+    const sessionKey = String(savedParams.sessionKey);
+    // A real pid that has exited: the deterministic "daemon is gone" evidence.
+    const deadPid = await spawnExitedPid();
+    const store = createRuntimeStore({ stateDir });
+    await store.save({
+      schema: "acpx.session.v1",
+      acpxRecordId: sessionKey,
+      acpSessionId: String(savedParams.acpSessionId),
+      agentCommand: "node ./fake-acp.js",
+      cwd: root,
+      createdAt: "2026-12-29T00:00:00.000Z",
+      lastUsedAt: "2026-12-29T00:00:01.000Z",
+      lastSeq: 0,
+      eventLog: { active_path: path.join(stateDir, "fixture.jsonl"), segment_count: 1, max_segment_bytes: 1024, max_segments: 2 },
+      messages: [],
+      updated_at: "2026-12-29T00:00:01.000Z",
+      closed: true,
+      pid: deadPid,
+    } as never);
+    // Fail fast when the seeded shape stops round-tripping through the real
+    // store parser: the assertions below are only meaningful for a record the
+    // resume decision actually loads.
+    expect(await store.load(sessionKey)).toBeDefined();
+
+    const second = await runExecutor(config, { context, runtime: { sessionParams: first.result.sessionParams } });
+
+    // The resume was never attempted: the engine bootstraps fresh in-run.
+    expect(second.sessionInputs[0]?.resumeSessionId).toBeUndefined();
+    // The run did not fail, and the fresh session it established stays saved
+    // (no clearSession — the server must keep the new session params).
+    expect(second.result.exitCode).toBe(0);
+    expect(second.result.clearSession).toBe(false);
+    // Full replay: the prompt matches a fresh (no-params) run, not the
+    // compact resume delta.
+    const prompt = String(second.turnInputs[0]?.text ?? "");
+    expect(prompt).toContain(context.pilibalaTaskMarkdownAssignment);
+    expect(prompt).not.toContain(context.pilibalaTaskMarkdownAssignmentCompact);
+    // Audit: the provider_session reuse layer reports the skip distinctly.
+    expect(second.events.some((event) =>
+      event.eventType === "run.startup.reuse" &&
+      event.payload?.layer === "provider_session" &&
+      event.payload?.state === "fresh" &&
+      event.payload?.reason === "dead_process",
+    )).toBe(true);
+    // The persisted record is reset-marked through the session-discard gate,
+    // so acpx's own reuse policy refuses the dead record at the ensure.
+    const healed = await store.load(sessionKey);
+    expect(healed?.acpx?.reset_on_next_ensure).toBe(true);
+    // Run-log evidence names the skip decision and the dead pid.
+    expect(second.logs.map((log) => log.text).join("")).toContain(`daemon process (pid ${deadPid}) is gone`);
+  });
+
+  it("keeps resuming when the reuse candidate's daemon process is alive", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const context = createPromptContextFixture();
+    const config = { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir };
+    const first = await runExecutor(config, { context });
+    const savedParams = first.result.sessionParams!;
+    const sessionKey = String(savedParams.sessionKey);
+    // A real live process whose /proc cmdline carries the recorded agent
+    // command — the exact record shape acpx writes for a living daemon.
+    await fs.writeFile(path.join(root, "fake-acp.js"), "setInterval(() => {}, 1000);\n", "utf8");
+    const live = spawn(process.execPath, ["./fake-acp.js"], { cwd: root, stdio: "ignore" });
+    try {
+      const store = createRuntimeStore({ stateDir });
+      await store.save({
+        schema: "acpx.session.v1",
+        acpxRecordId: sessionKey,
+        acpSessionId: String(savedParams.acpSessionId),
+        agentCommand: "node ./fake-acp.js",
+        cwd: root,
+        createdAt: "2026-12-29T00:00:00.000Z",
+        lastUsedAt: "2026-12-29T00:00:01.000Z",
+        lastSeq: 0,
+        eventLog: { active_path: path.join(stateDir, "fixture.jsonl"), segment_count: 1, max_segment_bytes: 1024, max_segments: 2 },
+        messages: [],
+        updated_at: "2026-12-29T00:00:01.000Z",
+        closed: false,
+        pid: live.pid,
+      } as never);
+      expect(await store.load(sessionKey)).toBeDefined();
+
+      const second = await runExecutor(config, { context, runtime: { sessionParams: first.result.sessionParams } });
+
+      // The resume was attempted against the live daemon candidate.
+      expect(second.sessionInputs[0]?.resumeSessionId).toBe(String(savedParams.acpSessionId));
+      // The liveness pre-check left no dead_process audit and no reset marker.
+      expect(second.events.some((event) => event.payload?.reason === "dead_process")).toBe(false);
+      const healed = await store.load(sessionKey);
+      expect(healed?.acpx?.reset_on_next_ensure).toBeUndefined();
+    } finally {
+      live.kill();
+    }
+  });
+
+  it.skipIf(process.platform !== "linux")("treats a recycled pid as a dead daemon candidate (cmdline no longer carries the agent command)", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const context = createPromptContextFixture();
+    const config = { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir };
+    const first = await runExecutor(config, { context });
+    const savedParams = first.result.sessionParams!;
+    const sessionKey = String(savedParams.sessionKey);
+    // A live pid (this worker) whose cmdline cannot contain the recorded
+    // agent command: the pid was recycled, so the daemon that owned the
+    // session is gone even though the pid answers kill(pid, 0).
+    const store = createRuntimeStore({ stateDir });
+    await store.save({
+      schema: "acpx.session.v1",
+      acpxRecordId: sessionKey,
+      acpSessionId: String(savedParams.acpSessionId),
+      agentCommand: "node ./fake-acp.js",
+      cwd: root,
+      createdAt: "2026-12-29T00:00:00.000Z",
+      lastUsedAt: "2026-12-29T00:00:01.000Z",
+      lastSeq: 0,
+      eventLog: { active_path: path.join(stateDir, "fixture.jsonl"), segment_count: 1, max_segment_bytes: 1024, max_segments: 2 },
+      messages: [],
+      updated_at: "2026-12-29T00:00:01.000Z",
+      closed: true,
+      pid: process.pid,
+    } as never);
+    expect(await store.load(sessionKey)).toBeDefined();
+
+    const second = await runExecutor(config, { context, runtime: { sessionParams: first.result.sessionParams } });
+
+    // The recycled pid fails the cmdline check, so the resume is skipped.
+    expect(second.sessionInputs[0]?.resumeSessionId).toBeUndefined();
+    expect(second.result.exitCode).toBe(0);
+    expect(second.events.some((event) =>
+      event.eventType === "run.startup.reuse" &&
+      event.payload?.layer === "provider_session" &&
+      event.payload?.reason === "dead_process",
+    )).toBe(true);
   });
 
   // Regression for the AMB-132/133 resume loop: a backend without
