@@ -4,7 +4,7 @@ import { aiConnectionsApi } from "@/api/ai-connections";
 import { AiConnectionCredentialStep } from "@/components/ai-connections/AiConnectionCredentialStep";
 import { AiProviderSetup } from "@/components/ai-connections/AiProviderSetup";
 import { AiConnectionPoolConnector } from "@/components/ai-connections/AiConnectionPoolConnector";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { isPluginAppSlug, isRetiredComposioConnection } from "@pilibalaai/shared";
 import { findAggregatorApp, findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
 import { toolsApi } from "@/api/tools";
@@ -49,21 +49,47 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
     && !byoOnly && credentialSource === "pilibala_vault";
   // A broker gateway already being saved turns the per-service deep link back into the
   // Apps page, where the direct authorization dialog for the requested service opens.
-  const reuseOpenConnector = source === "open-connector" && Boolean(toolkit && findAggregatorApp("open-connector", toolkit))
+  // OpenConnector is an internally enrolled broker, not a user-pasted MCP
+  // endpoint.  The normal gallery entry and a service deep-link both use the
+  // same automatic enrollment path. `new=1`/BYO remains the explicit operator
+  // recovery escape hatch handled by the generic setup flow.
+  const autoEnrollOpenConnector = source === "open-connector"
     && searchParams.get("new") !== "1" && !searchParams.get("resume") && !searchParams.get("reconnect")
     && !byoOnly && credentialSource === "pilibala_vault";
-  const saved = useQuery({ queryKey: queryKeys.tools.connections(selectedCompanyId ?? "__none__"),
-    queryFn: () => toolsApi.listConnections(selectedCompanyId!), enabled: (reuseComposio || reuseOpenConnector) && Boolean(selectedCompanyId) });
+  const reuseOpenConnector = autoEnrollOpenConnector && Boolean(toolkit && findAggregatorApp("open-connector", toolkit));
+  const saved = useQuery({
+    queryKey: queryKeys.tools.connections(selectedCompanyId ?? "__none__"),
+    queryFn: () => toolsApi.listConnections(selectedCompanyId!),
+    enabled: (reuseComposio || autoEnrollOpenConnector) && Boolean(selectedCompanyId),
+    // Reading connections starts idempotent broker enrollment server-side. Poll
+    // briefly so the first-connect flow can use that result instead of sending
+    // the user into the generic oct_… credential form.
+    refetchInterval: reuseOpenConnector ? 1_000 : false,
+  });
   const savedView = useQueryView(saved);
   const hasSavedComposio = reuseComposio && saved.data?.connections.some(connection =>
     connection.config?.sourceTemplateKey === "composio" && connection.transport === "mcp_remote"
     && connection.status === "active" && connection.enabled && !isRetiredComposioConnection(connection));
-  const hasSavedOpenConnector = reuseOpenConnector && saved.data?.connections.some(connection =>
-    connection.config?.sourceTemplateKey === "open-connector" && connection.transport === "mcp_remote"
+  const hasSavedOpenConnector = autoEnrollOpenConnector && saved.data?.connections.some(connection =>
+    (connection.config?.sourceTemplateKey ?? connection.transportConfig?.sourceTemplateKey) === "open-connector" && connection.transport === "mcp_remote"
     && connection.status === "active" && connection.enabled);
+  const [openConnectorEnrollmentExpired, setOpenConnectorEnrollmentExpired] = useState(false);
+  useEffect(() => {
+    if (!autoEnrollOpenConnector || hasSavedOpenConnector) {
+      setOpenConnectorEnrollmentExpired(false);
+      return;
+    }
+    setOpenConnectorEnrollmentExpired(false);
+    const timer = window.setTimeout(() => setOpenConnectorEnrollmentExpired(true), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [autoEnrollOpenConnector, hasSavedOpenConnector]);
   useEffect(() => {
     if (hasSavedComposio) navigate(`/apps?source=composio&targetToolkit=${encodeURIComponent(toolkit!)}`, { replace: true });
-    if (hasSavedOpenConnector) navigate(`/apps?source=open-connector&targetToolkit=${encodeURIComponent(toolkit!)}`, { replace: true });
+    if (hasSavedOpenConnector) {
+      navigate(toolkit
+        ? `/apps?source=open-connector&targetToolkit=${encodeURIComponent(toolkit)}`
+        : "/apps", { replace: true });
+    }
   }, [hasSavedComposio, hasSavedOpenConnector, toolkit, navigate]);
   const legacyCopilotLink = source === "github" && searchParams.get("method") === "copilot-token";
   const legacyAntigravityLink = source === "google" || source === "google-ai";
@@ -75,10 +101,23 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
     navigate(`/apps/connect?${params.toString()}`, { replace: true });
   }, [legacyCopilotLink, legacyAntigravityLink, searchParams, navigate]);
   if (legacyCopilotLink || legacyAntigravityLink) return null;
-  if ((reuseComposio || reuseOpenConnector) && selectedCompanyId && (saved.isPending || savedView.kind === "reconnecting" || hasSavedComposio || hasSavedOpenConnector)) return <p role="status" className="text-sm text-muted-foreground">Checking saved accounts…</p>;
-  if ((reuseComposio || reuseOpenConnector) && savedView.kind === "error") return <div className="space-y-3">
+  if ((reuseComposio || autoEnrollOpenConnector) && selectedCompanyId && (saved.isPending || savedView.kind === "reconnecting" || hasSavedComposio || hasSavedOpenConnector)) return <p role="status" className="text-sm text-muted-foreground">Checking saved accounts…</p>;
+  if ((reuseComposio || autoEnrollOpenConnector) && savedView.kind === "error") return <div className="space-y-3">
     <QueryErrorState error={saved.error} action="load your saved accounts" onRetry={savedView.retry} retrying={savedView.isFetching} />
     <Button variant="ghost" onClick={() => navigate("/apps")}>Cancel</Button>
+  </div>;
+  if (autoEnrollOpenConnector && !hasSavedOpenConnector && !openConnectorEnrollmentExpired) return <div className="space-y-3" role="status" aria-live="polite">
+    <p className="text-sm font-medium">Preparing the OpenConnector connection…</p>
+    <p className="text-sm text-muted-foreground">Pilibala is enrolling this company automatically. You do not need to find or paste a runtime token.</p>
+  </div>;
+  if (autoEnrollOpenConnector && !hasSavedOpenConnector && openConnectorEnrollmentExpired) return <div className="space-y-4" role="alert">
+    <div className="space-y-2">
+      <p className="text-sm font-medium">OpenConnector is not ready for this company</p>
+      <p className="text-sm text-muted-foreground">An instance operator must configure the broker admin credential in Secrets. After that, return here and connect again; Pilibala will mint and store the company and personal user-scoped tokens automatically.</p>
+    </div>
+    <div className="flex justify-end">
+      <Button variant="ghost" onClick={() => navigate("/apps")}>Back to Connectors</Button>
+    </div>
   </div>;
   const returningToSkills = source === "github" && selectedCompanyId && skillSourceReturnPath(selectedCompanyId);
   function returnToSkills() {

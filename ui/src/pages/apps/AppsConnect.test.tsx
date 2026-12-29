@@ -179,4 +179,47 @@ describe("AppsConnect Antigravity routing and branding", () => {
     expect(host.querySelector('section[aria-label="Agent instructions"]')).toBeNull();
     expect(host.textContent).not.toContain("Tell agents to use SpreadJam");
   });
+
+  it("reuses an auto-enrolled OpenConnector gateway marked in transport config", async () => {
+    vi.mocked(toolsApi.listGallery).mockResolvedValueOnce({ apps: [] } as never);
+    vi.mocked(toolsApi.listConnections).mockResolvedValueOnce({ connections: [{
+      id: "broker-1",
+      transport: "mcp_remote",
+      status: "active",
+      enabled: true,
+      config: {},
+      transportConfig: { sourceTemplateKey: "open-connector" },
+    }] } as never);
+    mocks.searchParams = new URLSearchParams({ source: "open-connector", targetToolkit: "gmail" });
+    renderAppsConnect();
+
+    await vi.waitFor(() => {
+      expect(mocks.navigate).toHaveBeenCalledWith("/apps?source=open-connector&targetToolkit=gmail", { replace: true });
+    });
+  });
+
+  it("does not expose the runtime token form while first enrollment is pending", async () => {
+    vi.mocked(toolsApi.listGallery).mockResolvedValueOnce({ apps: [] } as never);
+    vi.mocked(toolsApi.listConnections).mockResolvedValueOnce({ connections: [] } as never);
+    mocks.searchParams = new URLSearchParams({ source: "open-connector", targetToolkit: "gmail" });
+    renderAppsConnect();
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("Preparing the OpenConnector connection");
+      expect(host.textContent).toContain("do not need to find or paste a runtime token");
+      expect(host.querySelector('input[placeholder="oct_…"]')).toBeNull();
+    });
+  });
+
+  it("uses automatic enrollment for the direct OpenConnector entry too", async () => {
+    vi.mocked(toolsApi.listGallery).mockResolvedValueOnce({ apps: [] } as never);
+    vi.mocked(toolsApi.listConnections).mockResolvedValueOnce({ connections: [] } as never);
+    mocks.searchParams = new URLSearchParams({ source: "open-connector" });
+    renderAppsConnect();
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("Preparing the OpenConnector connection");
+      expect(host.querySelector('input[placeholder="oct_…"]')).toBeNull();
+    });
+  });
 });

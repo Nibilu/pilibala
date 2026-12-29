@@ -40,7 +40,9 @@ export function AggregatorConnectDialog({ app, connections, initialProvider, onC
   const existing = selected ? connections[selected.provider] ?? [] : [];
   const usableConnection = existing.find((connection) => connection.status === "active" && connection.enabled && !isToolConnectionAttentionHealth(connection.healthStatus));
   const account = existing.find(connection => connection.id === selectedAccountId) ?? usableConnection ?? existing[0];
-  const managementUrl = selected ? aggregatorManagementUrl(selected.provider, typeof account?.config?.managementUrl === "string" ? account.config.managementUrl : null) : null;
+  const managementUrl = selected ? aggregatorManagementUrl(selected.provider,
+    typeof account?.config?.managementUrl === "string" ? account.config.managementUrl
+      : typeof account?.config?.url === "string" ? account.config.url : null) : null;
   const provider = selected ? remoteMcpProviders[selected.provider] : null;
   function choose(route: AggregatorAppRoute) {
     const accounts = connections[route.provider] ?? [];
@@ -199,6 +201,14 @@ export function OpenConnectorAccountsPanel({ gateway, service, appName, onConnec
   }
 
   return <div className="space-y-4">
+    {aggregatorManagementUrl("open-connector",
+      typeof gateway.config?.managementUrl === "string" ? gateway.config.managementUrl
+        : typeof gateway.config?.url === "string" ? gateway.config.url : null) ? <div className="flex justify-end">
+      <a className="text-xs text-primary underline-offset-4 hover:underline" href={aggregatorManagementUrl("open-connector",
+        typeof gateway.config?.managementUrl === "string" ? gateway.config.managementUrl
+          : typeof gateway.config?.url === "string" ? gateway.config.url : null) ?? undefined}
+        target="_blank" rel="noopener noreferrer">Native Extended Service ↗</a>
+    </div> : null}
     {accounts.length > 0 ? <div className="space-y-2">
       <Label htmlFor="open-connector-service-account">{appName} account</Label>
       <select id="open-connector-service-account" value={selectedAccount?.id ?? "__new__"}

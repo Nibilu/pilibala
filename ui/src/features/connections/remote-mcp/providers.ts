@@ -59,11 +59,11 @@ export const remoteMcpProviders: Record<RemoteMcpProviderId, RemoteMcpProvider> 
   "open-connector": {
     id: "open-connector", name: "Naive", supportsBrowserAuth: false,
     description: "Use the apps and actions served by your self-hosted OpenConnector broker.",
-    instructions: ["Ask the broker operator to enroll this company (mints a scoped oc_… runtime token).", "Paste the broker MCP URL, then the oc_… token when prompted."],
+    instructions: ["Open the target service from Plugins → Pilibala. Pilibala enrolls the broker and creates your personal scoped access automatically.", "After enrollment, configure the selected service in the broker; do not paste a broker runtime token."],
     setupUrl: "https://github.com/oomol-lab/open-connector",
     dashboardUrl: "https://github.com/oomol-lab/open-connector",
     defaultUrl: "", placeholder: "Paste the broker MCP URL",
     urlHelp: "Use the broker's MCP URL (for example https://connector.pilibala.in/mcp). Loopback endpoints are allowed while bringing a broker up.",
-    authHelp: "Use the company-scoped oc_… runtime token from broker enrollment as the bearer. The broker holds the vendor credentials.",
+    authHelp: "Normal Pilibala setup handles the broker credential server-side. The broker holds provider credentials; users only authorize the selected service.",
   },
 };
