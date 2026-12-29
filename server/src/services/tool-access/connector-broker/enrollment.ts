@@ -430,7 +430,14 @@ export function createConnectorBrokerEnrollment(
       credentialValues: { [BROKER_CREDENTIAL_CONFIG_PATH]: token },
       // AMB-508 S5a: dev instances point the curated card at the dev broker
       // (validated against the app's urlPatterns inside connectGalleryApp).
-      ...(mcpUrl !== defaultMcpUrl ? { configValues: { serverUrl: mcpUrl } } : {}),
+      // Keep the broker's operator console beside the managed gateway so the
+      // service dialog can offer the documented Native Extended Service link.
+      // This is a non-secret origin derived from the already allowlisted MCP
+      // URL; credentials never enter browser config or this field.
+      configValues: {
+        ...(mcpUrl !== defaultMcpUrl ? { serverUrl: mcpUrl } : {}),
+        managementUrl: new URL(mcpUrl).origin,
+      },
     };
     const connected = await toolAccess.connectGalleryApp(companyId, connectInput, ENROLLMENT_ACTOR);
     const enabledIds = connected.catalog

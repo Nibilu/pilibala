@@ -22,7 +22,9 @@ export function aggregatorManagementUrl(provider, configured) {
                 return null;
             if (provider === "arcade" && url.hostname !== "app.arcade.dev")
                 return null;
-            return url.toString();
+            // OpenConnector's MCP URL and operator console share an origin; never
+            // send the user to the MCP transport path when opening the console.
+            return provider === "open-connector" ? url.origin : url.toString();
         }
         catch {
             return null;

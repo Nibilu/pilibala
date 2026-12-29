@@ -90,6 +90,15 @@ Every connector is a **plane P2** resource credential governed by the Pilibala i
 - OAuth **client-registration** secrets remain company-owned and are resolved separately from action credentials. Declaration paths are canonical (`credentials.authorization`, `headers.X-Api-Key`, `remote.url`, `oauth.access_token`), never double-prefixed.
 - Durable vendor credentials never enter agent env, adapter config, logs, audit, screenshots, or API responses. Agents hold a run-scoped gateway token; the server resolves credentials and audits every call.
 
+Open Connector broker integrations follow the same boundary: the instance/company
+admin credential is used only to enroll runtime tokens, while a board user (or an
+agent request with a responsible user) is proxied with that user's personal
+broker token. The personal token is a server-only system-purpose vault secret;
+if it is unavailable, broker setup, account listing, authorization, polling, and
+disconnect fail closed rather than falling back to the company token. Existing
+non-user management actors may use the company gateway credential for operator
+maintenance paths.
+
 ### 4. Module Boundaries & Security
 - Keep provider-specific protocol logic in `server/src/services/connectors/<provider>/` (`rules/module-boundaries.mdc`). Shared gateway, OAuth, and runtime code stays provider-agnostic.
 - Preserve company scoping, SSRF / private-IP protections, OAuth state/actor/issuer/redirect/company bindings, and prompt-injection screening for untrusted external content (emails, docs, comments, meeting notes).

@@ -113,7 +113,7 @@ export function OpenConnectorBrokerCard({ companyId }: { companyId: string }) {
       {enrollment ? stateBadge(enrollment, now) : null}
     </div>
     <p className="text-xs text-muted-foreground">
-      Company-scoped key provisioning for plugin services. Users get zero-input access once a service is provisioned here.
+      The operator credential is used only for broker enrollment. Each active user receives a separate server-side scope; users authorize provider services from the Apps page.
     </p>
     {status.isLoading ? <p className="text-xs text-muted-foreground">Loading enrollment status…</p> : null}
     {status.isError ? <p className="text-xs text-destructive">{describeError(status.error).body}</p> : null}

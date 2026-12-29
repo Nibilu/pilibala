@@ -43,7 +43,9 @@ export function aggregatorManagementUrl(provider: AppCatalogAggregator, configur
       if (url.protocol !== "https:" || url.username || url.password || [...url.searchParams.keys()].some(key => /token|secret|api.?key|authorization|code/i.test(key))) return null;
       if (provider === "composio" && url.hostname !== "dashboard.composio.dev") return null;
       if (provider === "arcade" && url.hostname !== "app.arcade.dev") return null;
-      return url.toString();
+      // OpenConnector's MCP URL and operator console share an origin; never
+      // send the user to the MCP transport path when opening the console.
+      return provider === "open-connector" ? url.origin : url.toString();
     } catch { return null; }
   }
   return provider === "composio" ? "https://dashboard.composio.dev/~/org/connect/apps"

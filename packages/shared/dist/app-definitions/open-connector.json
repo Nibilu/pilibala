@@ -19,11 +19,11 @@
     "docsUrl": "https://github.com/oomol-lab/open-connector",
     "setupPrerequisite": {
         "title": "Broker enrollment",
-        "description": "The broker holds your OAuth tokens, so access is granted with a company-scoped runtime token minted at enrollment (one token per company; dev and production brokers are separate tenants). Pilibala enrolls the company and refreshes the token automatically once the broker admin token is configured by an operator.",
+        "description": "The broker holds provider credentials. Pilibala enrolls the broker in the background and creates a personal scoped runtime token for each active user; ordinary users authorize services without handling broker tokens.",
         "steps": [
-            "An operator stores the broker admin token (Secrets → connector_broker_admin_token); enrollment then happens automatically.",
-            "If auto-enrollment is not active yet, ask the broker operator to enroll this company and paste the oct_… runtime token below.",
-            "The token is stored in the Pilibala vault, never in agent hands."
+            "An instance operator stores the broker admin token (Secrets → connector_broker_admin_token); it is used only by the server to enroll the broker.",
+            "If auto-enrollment is unavailable, only an instance operator may use the manual runtime-token recovery path; ordinary users should not be asked to find or paste this token.",
+            "Pilibala stores company and user runtime tokens in the server-only vault; neither token is shown to ordinary users or agents."
         ],
         "actionLabel": "Open broker enrollment guide",
         "actionUrl": "https://github.com/oomol-lab/open-connector#runtime-tokens"
@@ -42,7 +42,7 @@
             "ownershipModes": [
                 "customer"
             ],
-            "whenToUse": "Connect the company's self-hosted open-connector broker over MCP with its scoped runtime token.",
+            "whenToUse": "Connect to the self-hosted OpenConnector broker; Pilibala resolves the caller's company/user-scoped token server-side.",
             "defaults": {
                 "serverUrl": "https://connector.pilibala.in/mcp"
             },
@@ -55,7 +55,7 @@
                     "required": true,
                     "secret": true,
                     "placeholder": "oct_…",
-                    "helperMd": "The company-scoped runtime token minted at broker enrollment (`oct_…`). It authorizes this company's connections only — dev and production brokers issue separate tokens. Stored in the Pilibala vault; Pilibala rotates it automatically, or rotate it on the broker to revoke."
+                    "helperMd": "Operator recovery only. Ordinary users never need to find or paste a broker runtime token; Pilibala enrolls the broker and resolves the caller's scoped token server-side."
                 }
             ],
             "keyPlacement": {
@@ -63,7 +63,7 @@
                 "name": "Authorization",
                 "prefix": "Bearer "
             },
-            "guidanceMd": "Paste the company-scoped `oc_…` runtime token from broker enrollment. The endpoint is fixed to `https://connector.pilibala.in/mcp` (dev: `https://connector-clip.nibilu.in/mcp`). To reach a loopback/HTTP broker on this machine (e.g. `http://localhost:3124/mcp` during bring-up), use \"Connect your own MCP server\" with Bearer auth instead — curated broker endpoints are HTTPS-only.",
+            "guidanceMd": "Normal setup enrolls the broker automatically and uses a personal user-scoped token server-side. Do not ask ordinary users for a token. The operator-only recovery path accepts a company-scoped runtime token from broker enrollment. The endpoint is fixed to `https://connector.pilibala.in/mcp` (dev: `https://connector-clip.nibilu.in/mcp`).",
             "riskTier": "S3",
             "warnings": [
                 "The broker stores provider OAuth tokens encrypted at rest; the runtime token grants execution across every connection in this company's scope."
