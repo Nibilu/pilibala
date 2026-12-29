@@ -222,4 +222,45 @@ describe("AppsConnect Antigravity routing and branding", () => {
       expect(host.querySelector('input[placeholder="oct_…"]')).toBeNull();
     });
   });
+
+  it("opens the direct entry when background enrollment finishes after the first read", async () => {
+    vi.mocked(toolsApi.listGallery).mockResolvedValueOnce({ apps: [] } as never);
+    vi.mocked(toolsApi.listConnections)
+      .mockResolvedValueOnce({ connections: [] } as never)
+      .mockResolvedValue({ connections: [{
+        id: "broker-1", transport: "mcp_remote", status: "active", enabled: true,
+        transportConfig: { sourceTemplateKey: "open-connector" },
+      }] } as never);
+    mocks.searchParams = new URLSearchParams({ source: "open-connector" });
+    renderAppsConnect();
+
+    await vi.waitFor(() => {
+      expect(mocks.navigate).toHaveBeenCalledWith("/apps", { replace: true });
+    }, { timeout: 2500 });
+  });
+
+  it("offers a retry after enrollment keeps preparing", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(toolsApi.listGallery).mockResolvedValue({ apps: [] } as never);
+      vi.mocked(toolsApi.listConnections).mockResolvedValue({ connections: [] } as never);
+      mocks.searchParams = new URLSearchParams({ source: "open-connector" });
+      renderAppsConnect();
+
+      await vi.waitFor(() => expect(host.textContent).toContain("Preparing the OpenConnector connection"));
+      await vi.runOnlyPendingTimersAsync();
+      expect(host.textContent).toContain("OpenConnector is still preparing");
+      expect(host.textContent).toContain("Ask an administrator to complete the OpenConnector configuration");
+
+      const retry = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.trim() === "Try again");
+      expect(retry).toBeDefined();
+      const listConnectionsMock = vi.mocked(toolsApi.listConnections) as unknown as { mock: { calls: unknown[][] } };
+      const callsBeforeRetry = listConnectionsMock.mock.calls.length;
+      retry!.click();
+      await vi.waitFor(() => expect(host.textContent).toContain("Preparing the OpenConnector connection"));
+      expect(listConnectionsMock.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

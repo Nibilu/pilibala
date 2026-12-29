@@ -6,7 +6,7 @@ import { AiProviderSetup } from "@/components/ai-connections/AiProviderSetup";
 import { AiConnectionPoolConnector } from "@/components/ai-connections/AiConnectionPoolConnector";
 import { useEffect, useState } from "react";
 import { isPluginAppSlug, isRetiredComposioConnection } from "@pilibalaai/shared";
-import { findAggregatorApp, findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
+import { findComposioCatalogApp } from "@pilibalaai/shared/aggregator-app-catalog";
 import { toolsApi } from "@/api/tools";
 import { queryKeys } from "@/lib/queryKeys";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
@@ -56,7 +56,7 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
   const autoEnrollOpenConnector = source === "open-connector"
     && searchParams.get("new") !== "1" && !searchParams.get("resume") && !searchParams.get("reconnect")
     && !byoOnly && credentialSource === "pilibala_vault";
-  const reuseOpenConnector = autoEnrollOpenConnector && Boolean(toolkit && findAggregatorApp("open-connector", toolkit));
+  const [openConnectorEnrollmentExpired, setOpenConnectorEnrollmentExpired] = useState(false);
   const saved = useQuery({
     queryKey: queryKeys.tools.connections(selectedCompanyId ?? "__none__"),
     queryFn: () => toolsApi.listConnections(selectedCompanyId!),
@@ -64,7 +64,7 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
     // Reading connections starts idempotent broker enrollment server-side. Poll
     // briefly so the first-connect flow can use that result instead of sending
     // the user into the generic oct_… credential form.
-    refetchInterval: reuseOpenConnector ? 1_000 : false,
+    refetchInterval: autoEnrollOpenConnector && !openConnectorEnrollmentExpired ? 1_000 : false,
   });
   const savedView = useQueryView(saved);
   const hasSavedComposio = reuseComposio && saved.data?.connections.some(connection =>
@@ -73,7 +73,6 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
   const hasSavedOpenConnector = autoEnrollOpenConnector && saved.data?.connections.some(connection =>
     (connection.config?.sourceTemplateKey ?? connection.transportConfig?.sourceTemplateKey) === "open-connector" && connection.transport === "mcp_remote"
     && connection.status === "active" && connection.enabled);
-  const [openConnectorEnrollmentExpired, setOpenConnectorEnrollmentExpired] = useState(false);
   useEffect(() => {
     if (!autoEnrollOpenConnector || hasSavedOpenConnector) {
       setOpenConnectorEnrollmentExpired(false);
@@ -112,11 +111,14 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
   </div>;
   if (autoEnrollOpenConnector && !hasSavedOpenConnector && openConnectorEnrollmentExpired) return <div className="space-y-4" role="alert">
     <div className="space-y-2">
-      <p className="text-sm font-medium">OpenConnector is not ready for this company</p>
-      <p className="text-sm text-muted-foreground">An instance operator must configure the broker admin credential in Secrets. After that, return here and connect again; Pilibala will mint and store the company and personal user-scoped tokens automatically.</p>
+      <p className="text-sm font-medium">OpenConnector is still preparing</p>
+      <p className="text-sm text-muted-foreground">Ask an administrator to complete the OpenConnector configuration, then try again. You do not need to find or paste a runtime token.</p>
     </div>
     <div className="flex justify-end">
-      <Button variant="ghost" onClick={() => navigate("/apps")}>Back to Connectors</Button>
+      <Button variant="outline" onClick={() => {
+        setOpenConnectorEnrollmentExpired(false);
+        void saved.refetch();
+      }}>Try again</Button>
     </div>
   </div>;
   const returningToSkills = source === "github" && selectedCompanyId && skillSourceReturnPath(selectedCompanyId);
