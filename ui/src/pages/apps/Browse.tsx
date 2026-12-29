@@ -580,7 +580,12 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
   const aggregatorSyncQueries = useQueries({ queries: aggregatorGateways.map((connection, index) => ({
     queryKey: [...queryKeys.tools.aggregatorApps(connection.id, viewingUserId), "sync"],
     queryFn: async () => {
-      const result = await toolsApi.syncAggregatorApps(connection.id);
+      // The OpenConnector broker gateway self-syncs on its read path (read-only
+      // members cannot POST the manager-only sync refresh), so its poll goes
+      // through GET; every other gateway keeps the explicit sync POST.
+      const result = appConnectionSourceSlug(connection) === "open-connector"
+        ? await toolsApi.listAggregatorApps(connection.id)
+        : await toolsApi.syncAggregatorApps(connection.id);
       queryClient.setQueryData(queryKeys.tools.aggregatorApps(connection.id, viewingUserId), result);
       return result;
     },
@@ -1012,6 +1017,16 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
   const paginatedRows = [...installedRows, ...catalogRows.slice(pageStart, pageStart + CATALOG_PAGE_SIZE)];
   const accountLoadErrors = aggregatorGateways.flatMap((connection, index) => aggregatorAccountsKinds[index] === "error" || aggregatorSyncKinds[index] === "error" ? [AGGREGATOR_NAMES[appConnectionSourceSlug(connection) as keyof typeof AGGREGATOR_NAMES]] : []);
   const refreshAggregator = useMutation({ mutationFn: async (connectionId: string) => {
+    // The OpenConnector broker gateway refreshes through its read path (GET
+    // kicks the server-side sync lease), so read-only members can refresh it
+    // too; refreshCatalog + forced sync stay for the other gateways.
+    const gateway = aggregatorGateways.find(candidate => candidate.id === connectionId);
+    if (gateway && appConnectionSourceSlug(gateway) === "open-connector") {
+      const read = await toolsApi.listAggregatorApps(connectionId);
+      queryClient.setQueryData(queryKeys.tools.aggregatorApps(connectionId, viewingUserId), read);
+      queryClient.setQueryData([...queryKeys.tools.aggregatorApps(connectionId, viewingUserId), "sync"], read);
+      return;
+    }
     await toolsApi.refreshCatalog(connectionId);
     const result = await toolsApi.syncAggregatorApps(connectionId, true);
     queryClient.setQueryData(queryKeys.tools.aggregatorApps(connectionId, viewingUserId), result);
