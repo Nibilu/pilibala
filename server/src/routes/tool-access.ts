@@ -2343,8 +2343,17 @@ export function toolAccessRoutes(
   }
 
   router.get("/tool-connections/:connectionId/aggregator/apps", managementGuard("connections:read", "GET /tool-connections/:connectionId/aggregator/apps", { personal: true }), async (req, res) => {
-    const connection = await composioAppManager(req, res);
+    assertBoardOrAgent(req);
+    const connection = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
     if (!connection) return;
+    // AMB-556: the broker inventory read is caller-scoped — the service serves the
+    // member's own filtered view and the GET itself kicks the idempotent sync lease
+    // (read-only members cannot POST the manager-only sync refresh). The manager
+    // gate stays for the other aggregators, whose read serves gateway-wide state.
+    const brokerInventoryRead = (connection.config?.sourceTemplateKey ?? (connection.transportConfig as { sourceTemplateKey?: string } | null | undefined)?.sourceTemplateKey) === "open-connector";
+    if (!brokerInventoryRead && !await isToolConnectionManager(req, connection.companyId)) {
+      throw forbidden("Only a connection manager can configure apps and grant agent access");
+    }
     res.set("Cache-Control", "private, no-store");
     res.json(await svc.listAggregatorApps(connection.id, { ...connectionRequestActor(req), }));
   });

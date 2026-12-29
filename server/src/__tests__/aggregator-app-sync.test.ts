@@ -233,4 +233,22 @@ if (!support.supported) console.warn(`Managed-account database tests unavailable
     viewingUser = f.actor.actorId;
     await request(app).get(`/api/tool-connections/${f.connection.id}/aggregator/apps`).expect(200).expect("Cache-Control", "private, no-store");
   });
+
+  it("lets a read-only member read the open-connector broker inventory via the GET read path, but not sync it (AMB-556)", async () => {
+    const f = await fixture("open-connector");
+    const viewerId = randomUUID();
+    await db.insert(companyMemberships).values({ companyId: f.company.id, principalType: "user", principalId: viewerId, membershipRole: "viewer", status: "active" });
+    const app = express(); app.use(express.json());
+    app.use((req, _res, next) => { req.actor = { type: "board", userId: viewerId, source: "session", isInstanceAdmin: false, companyIds: [f.company.id] }; next(); });
+    app.use("/api", toolAccessRoutes(db)); app.use(errorHandler);
+    const base = `/api/tool-connections/${f.connection.id}`;
+    // The broker inventory read is caller-scoped, so the member's own view loads
+    // without the manager-only sync POST that read-only members cannot call.
+    const response = await request(app).get(`${base}/aggregator/apps`).expect(200).expect("Cache-Control", "private, no-store");
+    expect(response.body.provider).toBe("open-connector");
+    expect(response.body.discovery.availability).toBe("available");
+    await request(app).post(`${base}/aggregator/apps/sync`).send({}).expect(403);
+    await request(app).post(`${base}/aggregator/apps/refresh`).send({}).expect(403);
+    await request(app).put(`${base}/aggregator/discovery`).send({ apiKey: "no", userId: "no" }).expect(403);
+  });
 });
