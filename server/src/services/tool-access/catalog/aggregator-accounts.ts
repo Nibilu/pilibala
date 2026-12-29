@@ -526,7 +526,18 @@ export function createAggregatorAccounts(db: Db, { options, secrets, audit, cred
         details: { toolkit, action: input.action, status: result.status } });
       return result;
     },
-    listAggregatorApps: async (connectionId: string, actor: ActorInfo) => aggregatorAppsResponse(await getConnectionRow(connectionId), actor),
+    listAggregatorApps: async (connectionId: string, actor: ActorInfo) => {
+      const connection = await getConnectionRow(connectionId);
+      // Read-only members cannot POST the sync refresh (connections:configure),
+      // and without any successful sync they would never see broker accounts at
+      // all. The broker inventory read serves the caller's own filtered view,
+      // so the GET kicks the same idempotent, single-flight sync lease the POST
+      // uses; a manager's explicit Refresh keeps using POST for the forced pass.
+      if (aggregatorProvider(connection) === "open-connector") {
+        void syncAggregatorApps(connectionId, false, actor).catch(() => undefined);
+      }
+      return aggregatorAppsResponse(connection, actor);
+    },
     refreshAggregatorApps: async (connectionId: string, requested: string[], actor: ActorInfo) => {
     await actor?.managementContext?.reauthorize();
       const connection = await getConnectionRow(connectionId);

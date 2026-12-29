@@ -70,9 +70,20 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
   const hasSavedComposio = reuseComposio && saved.data?.connections.some(connection =>
     connection.config?.sourceTemplateKey === "composio" && connection.transport === "mcp_remote"
     && connection.status === "active" && connection.enabled && !isRetiredComposioConnection(connection));
-  const hasSavedOpenConnector = autoEnrollOpenConnector && saved.data?.connections.some(connection =>
+  const savedOpenConnectorGateway = autoEnrollOpenConnector && saved.data?.connections.some(connection =>
     (connection.config?.sourceTemplateKey ?? connection.transportConfig?.sourceTemplateKey) === "open-connector" && connection.transport === "mcp_remote"
     && connection.status === "active" && connection.enabled);
+  // The company gateway is only half of a first connect: every member also gets
+  // their own broker scope key (AMB-516 G1). Wait for it here so the user
+  // leaves this page with their personal key already active, not the admin's
+  // shared gateway credential.
+  const userToken = useQuery({
+    queryKey: ["connector-broker-user-token", selectedCompanyId],
+    queryFn: () => toolsApi.getConnectorBrokerUserToken(selectedCompanyId!),
+    enabled: autoEnrollOpenConnector && Boolean(selectedCompanyId),
+    refetchInterval: autoEnrollOpenConnector && !openConnectorEnrollmentExpired ? 1_000 : false,
+  });
+  const hasSavedOpenConnector = savedOpenConnectorGateway === true && userToken.data?.userToken.state === "enrolled";
   useEffect(() => {
     if (!autoEnrollOpenConnector || hasSavedOpenConnector) {
       setOpenConnectorEnrollmentExpired(false);
@@ -107,7 +118,7 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
   </div>;
   if (autoEnrollOpenConnector && !hasSavedOpenConnector && !openConnectorEnrollmentExpired) return <div className="space-y-3" role="status" aria-live="polite">
     <p className="text-sm font-medium">Preparing the OpenConnector connection…</p>
-    <p className="text-sm text-muted-foreground">Pilibala is enrolling this company automatically. You do not need to find or paste a runtime token.</p>
+    <p className="text-sm text-muted-foreground">Pilibala is enrolling this company automatically and generating your personal OpenConnector key. You do not need to find or paste a runtime token.</p>
   </div>;
   if (autoEnrollOpenConnector && !hasSavedOpenConnector && openConnectorEnrollmentExpired) return <div className="space-y-4" role="alert">
     <div className="space-y-2">
@@ -118,6 +129,7 @@ export function AppsConnect({ byoOnly = false, credentialSource = "pilibala_vaul
       <Button variant="outline" onClick={() => {
         setOpenConnectorEnrollmentExpired(false);
         void saved.refetch();
+        void userToken.refetch();
       }}>Try again</Button>
     </div>
   </div>;

@@ -150,6 +150,15 @@ export function OpenConnectorAccountsPanel({ gateway, service, appName, onConnec
     queryFn: () => toolsApi.openConnectorConnections(gateway.id),
     enabled: gatewayUsable && settled,
   });
+  // The signed-in member's own broker scope key (AMB-516 G1) — shown so the
+  // personal enrollment state is visible next to the shared gateway accounts.
+  const userTokenQuery = useQuery({
+    queryKey: ["connector-broker-user-token", selectedCompanyId],
+    queryFn: () => toolsApi.getConnectorBrokerUserToken(selectedCompanyId!),
+    enabled: Boolean(selectedCompanyId) && settled,
+    staleTime: 30_000,
+  });
+  const userToken = userTokenQuery.data?.userToken;
   const accounts = (accountsQuery.data ?? []).filter(account => account.service === service);
   const connectNew = selectedAccountId === "__new__";
   const selectedAccount = !connectNew
@@ -209,6 +218,13 @@ export function OpenConnectorAccountsPanel({ gateway, service, appName, onConnec
           : typeof gateway.config?.url === "string" ? gateway.config.url : null) ?? undefined}
         target="_blank" rel="noopener noreferrer">Native Extended Service ↗</a>
     </div> : null}
+    {userToken && userToken.state !== "not_a_member" ? <p className="text-xs text-muted-foreground">
+      {userToken.state === "enrolled"
+        ? "Your OpenConnector key is active — broker actions here run under your personal scope."
+        : userToken.state === "waiting_credentials"
+        ? "Your OpenConnector key is waiting for the broker administrator to finish configuration."
+        : `Your OpenConnector key needs attention: ${userToken.lastError ?? "the last enrollment attempt failed"}. It retries automatically.`}
+    </p> : null}
     {accounts.length > 0 ? <div className="space-y-2">
       <Label htmlFor="open-connector-service-account">{appName} account</Label>
       <select id="open-connector-service-account" value={selectedAccount?.id ?? "__new__"}

@@ -1932,6 +1932,23 @@ export function toolAccessRoutes(
     res.json({ connections: visible, hiddenCount: Math.max(0, total - visible.length) });
   });
 
+  // AMB-516 G1 — the signed-in member's own per-user broker scope status. A
+  // read trigger here also lazily mints that personal scope, so the first
+  // OpenConnector connect can show (and wait for) the caller's own key state.
+  // The token value itself is server-only and is never part of the response;
+  // agents act on a user's behalf only through agent_user_authorizations, not
+  // through this personal status view.
+  router.get("/companies/:companyId/connector-broker/user-token", managementGuard("connections:read", "GET /companies/:companyId/connector-broker/user-token", { personal: true }), async (req, res) => {
+    assertBoardOrAgent(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board" || typeof req.actor.userId !== "string" || !req.actor.userId) {
+      throw forbidden("A signed-in company member is required");
+    }
+    const userToken = await svc.connectorBrokerUserTokens.ensureUserEnrollment(companyId, req.actor.userId, { trigger: "read" });
+    res.json({ userToken });
+  });
+
   router.post("/companies/:companyId/tools/connections", managementGuard("connections:configure", "POST /companies/:companyId/tools/connections", { personal: true }), validate(createToolConnectionSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertToolAppMutationAccess(req, companyId);

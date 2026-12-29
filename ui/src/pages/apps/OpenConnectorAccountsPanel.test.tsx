@@ -12,12 +12,14 @@ const {
   providerSetup,
   boardAccess,
   toast,
+  userToken,
 } = vi.hoisted(() => ({
   connections: vi.fn(),
   disconnectConnection: vi.fn(),
   providerSetup: vi.fn(),
   boardAccess: vi.fn(),
   toast: vi.fn(),
+  userToken: vi.fn(),
 }));
 
 vi.mock("@/api/tools", () => ({
@@ -31,6 +33,7 @@ vi.mock("@/api/tools", () => ({
     connectOpenConnectorCustomCredential: vi.fn(),
     startOpenConnectorWeixinPairing: vi.fn(),
     openConnectorWeixinPairingStatus: vi.fn(),
+    getConnectorBrokerUserToken: userToken,
   },
 }));
 vi.mock("@/api/access", () => ({ accessApi: { getCurrentBoardAccess: boardAccess } }));
@@ -122,6 +125,37 @@ describe("OpenConnectorAccountsPanel — requirements §4.1 binding-page checkli
       expect([...container.querySelectorAll("button")].some((button) => button.textContent === "Cancel")).toBe(true);
     } finally {
       cleanup();
+    }
+  });
+
+  it("shows the member's personal OpenConnector key state next to the shared gateway accounts", async () => {
+    connections.mockResolvedValue([
+      { id: "app-mine", service: "gmail", status: "connected", displayName: "very@gmail.com", boundByUserId: "user" },
+    ]);
+    boardAccess.mockResolvedValue({ isInstanceAdmin: false, memberships: [] });
+    userToken.mockResolvedValue({ userToken: {
+      companyId: "co-1", userId: "user", state: "enrolled", scope: "pilibala-co-1-u-user",
+      tokenId: "t-1", secretId: "s-1", lastError: null, failureCount: 0,
+      nextAttemptAt: null, lastEnrolledAt: "2026-12-29T00:00:00.000Z", lastRotationAt: null,
+    } });
+    const { container, cleanup } = await render();
+    try {
+      expect(container.textContent).toContain("Your OpenConnector key is active");
+    } finally {
+      cleanup();
+    }
+    // A member whose personal key has not minted yet sees the waiting state,
+    // not the admin's shared gateway credential presented as their own.
+    userToken.mockResolvedValue({ userToken: {
+      companyId: "co-1", userId: "user", state: "waiting_credentials", scope: null,
+      tokenId: null, secretId: null, lastError: null, failureCount: 0,
+      nextAttemptAt: null, lastEnrolledAt: null, lastRotationAt: null,
+    } });
+    const waiting = await render();
+    try {
+      expect(waiting.container.textContent).toContain("Your OpenConnector key is waiting for the broker administrator");
+    } finally {
+      waiting.cleanup();
     }
   });
 

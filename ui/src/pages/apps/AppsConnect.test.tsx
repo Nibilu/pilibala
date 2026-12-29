@@ -85,6 +85,21 @@ vi.mock("@/api/tools", () => ({
   toolsApi: {
     listGallery: vi.fn().mockResolvedValue({ apps: [] }),
     listConnections: vi.fn().mockResolvedValue({ connections: [] }),
+    getConnectorBrokerUserToken: vi.fn().mockResolvedValue({
+      userToken: {
+        companyId: "company-1",
+        userId: "user-1",
+        state: "enrolled",
+        scope: "pilibala-company-u-user-1",
+        tokenId: "token-1",
+        secretId: "secret-1",
+        lastError: null,
+        failureCount: 0,
+        nextAttemptAt: null,
+        lastEnrolledAt: "2026-12-29T00:00:00.000Z",
+        lastRotationAt: null,
+      },
+    }),
   },
 }));
 
@@ -221,6 +236,38 @@ describe("AppsConnect Antigravity routing and branding", () => {
       expect(host.textContent).toContain("Preparing the OpenConnector connection");
       expect(host.querySelector('input[placeholder="oct_…"]')).toBeNull();
     });
+  });
+
+  it("waits for the member's personal OpenConnector key before leaving the connect page", async () => {
+    vi.mocked(toolsApi.listGallery).mockResolvedValueOnce({ apps: [] } as never);
+    vi.mocked(toolsApi.listConnections).mockResolvedValue({ connections: [{
+      id: "broker-1", transport: "mcp_remote", status: "active", enabled: true,
+      transportConfig: { sourceTemplateKey: "open-connector" },
+    }] } as never);
+    vi.mocked(toolsApi.getConnectorBrokerUserToken)
+      .mockResolvedValueOnce({ userToken: {
+        companyId: "company-1", userId: "user-1", state: "waiting_credentials", scope: null,
+        tokenId: null, secretId: null, lastError: null, failureCount: 0,
+        nextAttemptAt: null, lastEnrolledAt: null, lastRotationAt: null,
+      } } as never)
+      .mockResolvedValue({ userToken: {
+        companyId: "company-1", userId: "user-1", state: "enrolled", scope: "pilibala-company-u-user-1",
+        tokenId: "token-1", secretId: "secret-1", lastError: null, failureCount: 0,
+        nextAttemptAt: null, lastEnrolledAt: "2026-12-29T00:00:00.000Z", lastRotationAt: null,
+      } } as never);
+    mocks.searchParams = new URLSearchParams({ source: "open-connector", targetToolkit: "gmail" });
+    renderAppsConnect();
+
+    // The company gateway is already saved, but the member's own key is still
+    // minting: the page says so instead of showing the admin's shared gateway
+    // credential as if it were the member's, and navigates only once enrolled.
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("generating your personal OpenConnector key");
+    });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(mocks.navigate).toHaveBeenCalledWith("/apps?source=open-connector&targetToolkit=gmail", { replace: true });
+    }, { timeout: 2500 });
   });
 
   it("opens the direct entry when background enrollment finishes after the first read", async () => {

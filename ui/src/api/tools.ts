@@ -1,5 +1,5 @@
 import type { AggregatorAppsResponse, ArcadeDiscoverySetupInput } from "@pilibalaai/shared/aggregator-apps";
-import type { ProviderToolIconsResponse } from "@pilibalaai/shared";
+import type { ConnectorBrokerUserTokenResponse, ProviderToolIconsResponse } from "@pilibalaai/shared";
 import { setPluginAppDefinitions } from "@pilibalaai/shared";
 import type { ComposioAppAccountInput, ComposioAppSetupInput, ComposioAppSetupResult, ComposioAppSnapshot, ComposioAppsResponse } from "@pilibalaai/shared";
 import type {
@@ -677,6 +677,12 @@ export const toolsApi = {
   // --- OpenConnector broker per-service authorization (S5b). The Pilibala server
   // proxies the broker REST surface with the gateway's vault credential, so these
   // calls never touch the broker token directly. ---
+  /** The signed-in member's own per-user broker scope status (AMB-516 G1); the value is server-only. */
+  getConnectorBrokerUserToken: (companyId: string) =>
+    api.get<ConnectorBrokerUserTokenResponse>(
+      `/companies/${companyId}/connector-broker/user-token`,
+      { fresh: true },
+    ),
   openConnectorProviderSetup: (connectionId: string, service: string) =>
     api.get<OpenConnectorProviderSetup>(
       `/tool-connections/${connectionId}/open-connector/providers/${encodeURIComponent(service)}/setup`,

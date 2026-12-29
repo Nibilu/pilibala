@@ -97,7 +97,13 @@ broker token. The personal token is a server-only system-purpose vault secret;
 if it is unavailable, broker setup, account listing, authorization, polling, and
 disconnect fail closed rather than falling back to the company token. Existing
 non-user management actors may use the company gateway credential for operator
-maintenance paths.
+maintenance paths. The signed-in member's own enrollment state is readable via
+`GET /api/companies/:companyId/connector-broker/user-token` (any active member,
+including viewers; the response carries the state and scope, never the token
+value), and the first-connect UI waits on it so a member leaves the connect page
+with their personal key active — not with the admin's shared gateway credential.
+Read-only members refresh the broker account inventory through the aggregator
+read path; only connection managers POST the forced sync.
 
 ### 4. Module Boundaries & Security
 - Keep provider-specific protocol logic in `server/src/services/connectors/<provider>/` (`rules/module-boundaries.mdc`). Shared gateway, OAuth, and runtime code stays provider-agnostic.

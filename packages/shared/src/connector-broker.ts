@@ -34,6 +34,32 @@ export type ConnectorBrokerEnrollmentStatusResponse = {
 };
 
 /**
+ * AMB-516 G1 — the signed-in member's own per-user broker scope status,
+ * surfaced by `GET /companies/:id/connector-broker/user-token`. Mirrors the
+ * snapshot built by `server/.../connector-broker/user-tokens.ts`. The token
+ * value itself is server-only (vault) and is never part of this response.
+ */
+export type ConnectorBrokerUserTokenState = "not_a_member" | "waiting_credentials" | "enrolled" | "error";
+
+export type ConnectorBrokerUserTokenSnapshot = {
+  companyId: string;
+  userId: string;
+  state: ConnectorBrokerUserTokenState;
+  scope: string | null;
+  tokenId: string | null;
+  secretId: string | null;
+  lastError: string | null;
+  failureCount: number;
+  nextAttemptAt: string | null;
+  lastEnrolledAt: string | null;
+  lastRotationAt: string | null;
+};
+
+export type ConnectorBrokerUserTokenResponse = {
+  userToken: ConnectorBrokerUserTokenSnapshot;
+};
+
+/**
  * Manual restore (G6 paste fallback): the operator pastes a runtime `oc_…`
  * token from the broker console and, when the default endpoint is wrong, the
  * broker MCP URL. The server builds or repairs the managed gateway connection
