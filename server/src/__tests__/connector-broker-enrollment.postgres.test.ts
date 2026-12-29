@@ -222,6 +222,38 @@ describePostgres("connector broker enrollment", () => {
     expect(stored.brokerTokenId).not.toBe(staleTokenId);
   });
 
+  it("recreates the managed connection after it was archived instead of failing forever", async () => {
+    env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
+    const companyId = await seedCompany();
+    const connectionId = await seedVerifiedConnection(companyId);
+    await db.update(toolConnections).set({ status: "archived", enabled: false }).where(eq(toolConnections.id, connectionId));
+    const staleTokenId = randomUUID();
+    const broker = fakeBroker();
+    broker.listTokens.mockResolvedValue([tokenSummary({ id: staleTokenId, name: `pilibala-${companyId.slice(0, 8)}`, scope: `pilibala-${companyId.slice(0, 8)}` })]);
+    const { service, toolAccess } = build(companyId, broker);
+    // The tool-access guard refuses to reconnect an archived row, so a naive
+    // reconnect keeps the enrollment stuck in error with backoff (AMB-556).
+    toolAccess.reconnectGalleryApp.mockRejectedValue(new Error("Archived app connections cannot be reconnected"));
+    await db.insert(connectorBrokerEnrollments).values({
+      companyId,
+      status: "error",
+      lastError: "Archived app connections cannot be reconnected",
+      connectionId,
+      brokerTokenId: staleTokenId,
+      brokerScope: `pilibala-${companyId.slice(0, 8)}`,
+    });
+    const snapshot = await service.ensureEnrollment(companyId, { trigger: "manual" });
+    expect(snapshot.state).toBe("enrolled");
+    expect(toolAccess.reconnectGalleryApp).not.toHaveBeenCalled();
+    expect(toolAccess.connectGalleryApp).toHaveBeenCalledTimes(1);
+    expect(broker.revokeToken).toHaveBeenCalledWith(staleTokenId);
+    expect(broker.createToken).toHaveBeenCalledTimes(1);
+    const stored = await row(companyId);
+    expect(stored.status).toBe("enrolled");
+    expect(stored.connectionId).toBeTruthy();
+    expect(stored.connectionId).not.toBe(connectionId);
+  });
+
   it("retries transient failures at most 3 attempts with 1s/2s backoff and throttles read triggers", async () => {
     env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
     const companyId = await seedCompany();
@@ -306,7 +338,8 @@ describePostgres("connector broker enrollment", () => {
     expect(toolAccess.connectGalleryApp).toHaveBeenCalledTimes(1);
     const [, input] = toolAccess.connectGalleryApp.mock.calls[0]!;
     expect(input.credentialValues).toEqual({ "credentials.authorization": "oc_pasted" });
-    expect(input.configValues).toBeUndefined();
+    // 2ffdb1ecf3 derives the non-secret operator-console origin from the MCP URL.
+    expect(input.configValues).toEqual({ managementUrl: "https://connector.pilibala.in" });
     expect(toolAccess.finishGalleryAppConnection).toHaveBeenCalledTimes(1);
     expect(toolAccess.checkConnectionHealth).toHaveBeenCalled();
     // The broker admin API was never touched: the fallback works while the

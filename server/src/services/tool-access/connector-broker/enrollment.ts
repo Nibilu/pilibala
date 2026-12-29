@@ -419,6 +419,22 @@ export function createConnectorBrokerEnrollment(
       && connection.healthStatus === "ok";
   }
 
+  /**
+   * True when the recorded managed connection row is archived or gone.
+   * tool-access forbids reconnecting an archived connection, so enrollment
+   * must recreate the managed connection instead of retrying a reconnect
+   * that can never succeed (AMB-556).
+   */
+  async function connectionArchived(row: EnrollmentRow): Promise<boolean> {
+    if (!row.connectionId) return false;
+    const [connection] = await db
+      .select({ status: toolConnections.status })
+      .from(toolConnections)
+      .where(and(eq(toolConnections.id, row.connectionId), eq(toolConnections.companyId, row.companyId)))
+      .limit(1);
+    return !connection || connection.status === "archived";
+  }
+
   /** Create the managed connection and enable the full five-tool catalog. */
   async function connectBrokerConnection(companyId: string, token: string, mcpUrlOverride?: string): Promise<string> {
     const mcpUrl = mcpUrlOverride ?? resolveBrokerMcpUrl();
@@ -555,7 +571,10 @@ export function createConnectorBrokerEnrollment(
         brokerMcpUrl: mcpUrl,
         metadata: setManualRestore(row.metadata, false),
       };
-      if (!row.connectionId) {
+      // An archived recorded connection always arrives here with a fresh
+      // token value: the reuse branch requires an active, verified
+      // connection, so rotation has already produced a mintable credential.
+      if (!row.connectionId || (await connectionArchived(row))) {
         const connectionId = await connectBrokerConnection(companyId, tokenValue);
         row = await saveRow(companyId, { connectionId, ...ownership });
       } else if (tokenValue) {
