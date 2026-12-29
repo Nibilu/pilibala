@@ -338,8 +338,10 @@ describePostgres("connector broker enrollment", () => {
     expect(toolAccess.connectGalleryApp).toHaveBeenCalledTimes(1);
     const [, input] = toolAccess.connectGalleryApp.mock.calls[0]!;
     expect(input.credentialValues).toEqual({ "credentials.authorization": "oc_pasted" });
-    // 2ffdb1ecf3 derives the non-secret operator-console origin from the MCP URL.
-    expect(input.configValues).toEqual({ managementUrl: "https://connector.pilibala.in" });
+    // The broker console origin is derived client-side from the MCP URL
+    // (aggregatorManagementUrl), and connect validation rejects undeclared
+    // connection settings — so enrollment sends no managementUrl here.
+    expect(input.configValues).toEqual({});
     expect(toolAccess.finishGalleryAppConnection).toHaveBeenCalledTimes(1);
     expect(toolAccess.checkConnectionHealth).toHaveBeenCalled();
     // The broker admin API was never touched: the fallback works while the
@@ -353,6 +355,25 @@ describePostgres("connector broker enrollment", () => {
     const operations = stored.metadata.operations as Array<{ operation: string }>;
     expect(operations.at(-1)?.operation).toBe("manual_restore");
     expect(stored.metadata.manualRestore).toBe(true);
+  });
+
+  it("points a dev-instance connection at the configured broker via serverUrl only", async () => {
+    env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
+    env.PILIBALA_CONNECTOR_BROKER_MCP_URL = "https://connector-clip.nibilu.in/mcp";
+    try {
+      const companyId = await seedCompany();
+      const broker = fakeBroker();
+      const { service, toolAccess } = build(companyId, broker);
+      const snapshot = await service.ensureEnrollment(companyId, { trigger: "manual" });
+      expect(snapshot.state).toBe("enrolled");
+      expect(toolAccess.connectGalleryApp).toHaveBeenCalledTimes(1);
+      const [, input] = toolAccess.connectGalleryApp.mock.calls[0]!;
+      // serverUrl is the special-cased allowlisted override; managementUrl is
+      // not a declared connection setting and connect validation rejects it.
+      expect(input.configValues).toEqual({ serverUrl: "https://connector-clip.nibilu.in/mcp" });
+    } finally {
+      delete env.PILIBALA_CONNECTOR_BROKER_MCP_URL;
+    }
   });
 
   it("manual restore repairs an existing gateway connection by rewriting its credential (G6)", async () => {
