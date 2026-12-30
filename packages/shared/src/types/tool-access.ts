@@ -314,6 +314,12 @@ export interface ToolConnectionCapabilities {
   management?: { allowed: boolean; reason: string; operation: string };
   usage?: { allowed: boolean; reason: string; operation: string; requiresApproval?: boolean; allowedCount?: number; askFirstCount?: number };
   canConfigure: boolean;
+  /**
+   * Whether the caller may remove (disconnect) this connection. Narrower than
+   * `canConfigure` for company-wide gateways such as the OpenConnector broker,
+   * which only an owner or admin may remove. Absent means `canConfigure`.
+   */
+  canRemove?: boolean;
   canCreateOrganizationGrant: boolean;
   canSetCompanyInstall: boolean;
   canConnectAsCurrentUser: boolean;

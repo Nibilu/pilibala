@@ -2230,8 +2230,16 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
       }
       if (isConnectionManagementAction(input.action) && input.resource.type === "connection_management") {
         const membership = await getActiveMembership(companyId, "user", input.actor.userId);
-        if (!membership || (!input.resource.readOnly && input.action !== "connections:read" && membership.membershipRole === "viewer")) {
+        // A member binding their own private account through a self-service route
+        // (e.g. an OpenConnector per-user service) acts only on their own identity,
+        // so it is open to every active member, viewers included (AMB-561). The
+        // owning route still decides which services count as private.
+        const memberSelfService = input.resource.memberSelfServiceUserId === input.actor.userId && input.action === "connections:configure";
+        if (!membership || (!input.resource.readOnly && input.action !== "connections:read" && membership.membershipRole === "viewer" && !memberSelfService)) {
           return deny({ action: input.action, reason: "deny_missing_membership", explanation: "Connection management requires an active, eligible company membership." });
+        }
+        if (memberSelfService) {
+          return allow({ action: input.action, reason: "allow_self", explanation: "Allowed: a member binding their own private account." });
         }
         if (input.resource.readOnly || input.action === "connections:read") {
           return allow({ action: input.action, reason: "allow_company_member", explanation: "Management metadata is visible to active company members, subject to resource visibility." });

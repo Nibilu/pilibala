@@ -280,6 +280,9 @@ function StandardAppDetail({ renderActions, renderAgentSettings, renderConnectio
     )
     : grantsQuery.data?.capabilities.canConfigure === true;
   const grantsPending = grantsQuery.isLoading || grantsView.kind === "reconnecting";
+  // Company-wide gateways (OpenConnector broker) are removable by owner/admin only.
+  const canRemoveConnection = grantsQuery.data?.capabilities.canRemove
+    ?? grantsQuery.data?.capabilities.canConfigure === true;
   const reconnectUnavailableMessage = grantsPending
     ? "Checking who can reconnect this identity…"
     : grantsView.kind === "error"
@@ -881,7 +884,7 @@ function StandardAppDetail({ renderActions, renderAgentSettings, renderConnectio
         <p className="text-sm text-muted-foreground">Remove each obsolete connection separately. Removing this one does not remove other connections.</p>
         <Button variant="outline" onClick={() => navigate("/apps/connect?source=composio")}>Add Composio MCP connection</Button>
       </section>
-      {grantsQuery.data?.capabilities.canConfigure === true && <DangerZone
+      {canRemoveConnection && <DangerZone
         appName={appName}
         removing={disconnectRemote.isPending}
         onRemove={() => disconnectRemote.mutate()}
@@ -1112,7 +1115,7 @@ function StandardAppDetail({ renderActions, renderAgentSettings, renderConnectio
                 oauthHost={oauthAuthorizationHost(connection)}
                 permissionsLoading={grantsPending}
                 canSignIn={canSignInDraft}
-                canRemove={grantsQuery.data?.capabilities.canConfigure === true}
+                canRemove={canRemoveConnection}
                 signInUnavailableMessage={reconnectUnavailableMessage}
                 signInPending={startOAuth.isPending || startPersonalAuth.isPending}
                 awaitingCompletion={pendingOAuthAttempt !== null}
@@ -1235,7 +1238,7 @@ function StandardAppDetail({ renderActions, renderAgentSettings, renderConnectio
                 }}
               />
               {managesRemoteMcpAccess && isRemoteMcpConnectorId(connection.config?.sourceTemplateKey) && <RemoteMcpManagement
-                providerName={baseAppName} canReconnect={canReconnect} canDisconnect={grantsQuery.data?.capabilities.canConfigure === true}
+                providerName={baseAppName} canReconnect={canReconnect} canDisconnect={canRemoveConnection}
                 busy={disconnectRemote.isPending}
                 onReconnect={() => navigate(`/apps/connect?source=${connection.config?.sourceTemplateKey}&reconnect=${connection.id}`)}
                 onManage={() => window.open(remoteMcpProviders[connection.config?.sourceTemplateKey as keyof typeof remoteMcpProviders].dashboardUrl, "_blank", "noopener,noreferrer")}

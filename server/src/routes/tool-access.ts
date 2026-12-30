@@ -70,7 +70,7 @@ import {
 import { filterConnectionManagementRows, filterConnectionManagementPolicies, connectionManagementGuard, requiredConnectionUserAction, connectionRequestActor, connectionRequestContext, connectionRequestUserId } from "./connection-management-authz.js";
 import { assertAgentConnectionInstallAccess, connectionManagementService } from "../services/connection-management.js";
 import { validate } from "../middleware/validate.js";
-import { getActorInfo, assertBoard, assertBoardOrAgent, assertCompanyAccess, assertInstanceAdmin, getAccessibleResource, hasCompanyAccess } from "./authz.js";
+import { getActorInfo, assertBoard, assertBoardOrAgent, assertCompanyAccess, assertInstanceAdmin, allowViewerSelfService, getAccessibleResource, hasCompanyAccess } from "./authz.js";
 import { badRequest, forbidden, gone, HttpError, notFound, unprocessable } from "../errors.js";
 import { accessService, logActivity, toolAccessPolicyService, toolAccessService, vercelConnectIntegrationStatus } from "../services/index.js";
 import { ToolGatewayHttpError, type ToolGatewayService } from "../services/tool-gateway.js";
@@ -80,6 +80,7 @@ import { createConnectionContentDeletion } from "../services/tool-access/connect
 import { logger } from "../middleware/logger.js";
 import { getRunLogStore } from "../services/run-log-store.js";
 import { listCompanyProviderToolIcons } from "../services/tool-access/catalog/icons.js";
+import { brokerServiceIsPersonal } from "../services/tool-access/catalog/open-connector-accounts.js";
 import { mcpAppToolCallSchema } from "@pilibalaai/shared";
 import { RailwayError } from "../services/railway.js";
 import type { VercelConnectClient } from "../services/vercel-connect.js";
@@ -630,6 +631,20 @@ export function toolAccessRoutes(
     ));
   }
 
+  function isOpenConnectorBrokerGateway(connection: { transport?: string | null; config?: Record<string, unknown> | null }) {
+    return connection.transport === "mcp_remote" && connection.config?.sourceTemplateKey === "open-connector";
+  }
+
+  /**
+   * AMB-561: the OpenConnector broker gateway is one company-wide connection that
+   * every member's accounts run through, so only an owner or admin may remove it.
+   */
+  function canRemoveToolConnection(req: Request, connection: { companyId: string; transport?: string | null; config?: Record<string, unknown> | null }) {
+    if (!isOpenConnectorBrokerGateway(connection)) return true;
+    const membership = toolMembershipRole(req, connection.companyId);
+    return membership.unrestricted || (membership.isActive && (membership.role === "owner" || membership.role === "admin"));
+  }
+
   async function assertToolConnectionConfigureAccess(
     req: Request,
     connection: { companyId: string; createdByUserId?: string | null },
@@ -733,7 +748,7 @@ export function toolAccessRoutes(
    */
   async function describeConnectionCapabilities(
     req: Request,
-    connection: { id: string; companyId: string; createdByUserId?: string | null },
+    connection: { id: string; companyId: string; createdByUserId?: string | null; transport?: string | null; config?: Record<string, unknown> | null },
   ) {
     const membership = toolMembershipRole(req, connection.companyId);
     const isManager = await isToolConnectionManagerQuiet(req, connection.companyId);
@@ -763,6 +778,7 @@ export function toolAccessRoutes(
     }
     return {
       canConfigure,
+      canRemove: canConfigure && canRemoveToolConnection(req, connection),
       management: manage,
       usage,
       canCreateOrganizationGrant: canConfigure,
@@ -2416,14 +2432,30 @@ export function toolAccessRoutes(
     res.json(await svc.resolveOpenConnectorBroker(companyId, actor));
   });
 
+  /**
+   * AMB-561: the broker's account routes serve every active company member,
+   * viewers included — each member reads and binds under their own broker
+   * subject token, and the broker itself isolates private accounts. Shared
+   * services stay manager-only (assertMayBindOpenConnectorService).
+   */
   async function openConnectorGateway(req: Request, res: Response) {
-    const connection = await composioAppManager(req, res);
+    assertBoardOrAgent(req);
+    const connection = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
     if (!connection) return null;
-    if (connection.transport !== "mcp_remote" || connection.config?.sourceTemplateKey !== "open-connector") {
+    if (!isOpenConnectorBrokerGateway(connection)) {
       res.status(404).json({ error: "Tool connection not found" });
       return null;
     }
+    const membership = toolMembershipRole(req, connection.companyId);
+    if (!membership.unrestricted && !membership.isActive) throw forbidden("User does not have active company access");
     return connection;
+  }
+
+  /** Non-managers bind only private accounts, on per_user services (AMB-561). */
+  async function assertMayBindOpenConnectorService(req: Request, connection: { companyId: string; config?: Record<string, unknown> | null }, service: string) {
+    if (brokerServiceIsPersonal(connection.config, service)) return;
+    if (await isToolConnectionManager(req, connection.companyId)) return;
+    throw forbidden("Only a connection manager can connect a shared app. You can connect your own private accounts to personal apps.");
   }
 
   router.get("/tool-connections/:connectionId/open-connector/providers/:service/setup", managementGuard("connections:read", "GET /tool-connections/:connectionId/open-connector/providers/:service/setup", { personal: true }), async (req, res) => {
@@ -2441,7 +2473,7 @@ export function toolAccessRoutes(
   });
 
   /** Per-account disconnect (G9): the member who bound the account through Pilibala, or an admin. */
-  router.delete("/tool-connections/:connectionId/open-connector/connections/:appId", managementGuard("connections:configure", "DELETE /tool-connections/:connectionId/open-connector/connections/:appId", { personal: true }), async (req, res) => {
+  router.delete("/tool-connections/:connectionId/open-connector/connections/:appId", allowViewerSelfService(), managementGuard("connections:configure", "DELETE /tool-connections/:connectionId/open-connector/connections/:appId", { personal: true, memberSelfService: true }), async (req, res) => {
     const connection = await openConnectorGateway(req, res);
     if (!connection) return;
     const membership = req.actor.memberships?.find(item => item.companyId === connection.companyId && item.status === "active");
@@ -2449,24 +2481,27 @@ export function toolAccessRoutes(
     res.json(await svc.disconnectOpenConnector(connection.id, String(req.params.appId), { ...connectionRequestActor(req) }, { isAdmin }));
   });
 
-  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect", { personal: true }), validate(openConnectorOAuthStartSchema), async (req, res) => {
+  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect", allowViewerSelfService(), managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect", { personal: true, memberSelfService: true }), validate(openConnectorOAuthStartSchema), async (req, res) => {
     const connection = await openConnectorGateway(req, res);
     if (!connection) return;
     const service = openConnectorServiceParam.parse(req.params.service);
+    await assertMayBindOpenConnectorService(req, connection, service);
     res.json(await svc.startOpenConnectorOAuth(connection.id, service, req.body, { ...connectionRequestActor(req) }));
   });
 
-  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect/api-key", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect/api-key", { personal: true }), validate(openConnectorApiKeySchema), async (req, res) => {
+  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect/api-key", allowViewerSelfService(), managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect/api-key", { personal: true, memberSelfService: true }), validate(openConnectorApiKeySchema), async (req, res) => {
     const connection = await openConnectorGateway(req, res);
     if (!connection) return;
     const service = openConnectorServiceParam.parse(req.params.service);
+    await assertMayBindOpenConnectorService(req, connection, service);
     res.json(await svc.connectOpenConnectorApiKey(connection.id, service, req.body, { ...connectionRequestActor(req) }));
   });
 
-  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect/custom-credential", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect/custom-credential", { personal: true }), validate(openConnectorCustomCredentialSchema), async (req, res) => {
+  router.post("/tool-connections/:connectionId/open-connector/providers/:service/connect/custom-credential", allowViewerSelfService(), managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/providers/:service/connect/custom-credential", { personal: true, memberSelfService: true }), validate(openConnectorCustomCredentialSchema), async (req, res) => {
     const connection = await openConnectorGateway(req, res);
     if (!connection) return;
     const service = openConnectorServiceParam.parse(req.params.service);
+    await assertMayBindOpenConnectorService(req, connection, service);
     res.json(await svc.connectOpenConnectorCustomCredential(connection.id, service, req.body, { ...connectionRequestActor(req) }));
   });
 
@@ -2477,9 +2512,10 @@ export function toolAccessRoutes(
     res.json(await svc.openConnectorConnectionRequest(connection.id, String(req.params.requestId), { ...connectionRequestActor(req) }));
   });
 
-  router.post("/tool-connections/:connectionId/open-connector/weixin-bot/pairing/start", managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/weixin-bot/pairing/start", { personal: true }), async (req, res) => {
+  router.post("/tool-connections/:connectionId/open-connector/weixin-bot/pairing/start", allowViewerSelfService(), managementGuard("connections:configure", "POST /tool-connections/:connectionId/open-connector/weixin-bot/pairing/start", { personal: true, memberSelfService: true }), async (req, res) => {
     const connection = await openConnectorGateway(req, res);
     if (!connection) return;
+    await assertMayBindOpenConnectorService(req, connection, "weixin_bot");
     res.json(await svc.startWeixinBotPairing(connection.id, { ...connectionRequestActor(req) }));
   });
 
@@ -2665,6 +2701,9 @@ export function toolAccessRoutes(
     const existing = await getAccessibleResource(req, res, svc.getConnection(req.params.connectionId as string), "Tool connection not found");
     if (!existing) return;
     await assertToolConnectionConfigureAccess(req, existing);
+    if (!canRemoveToolConnection(req, existing)) {
+      throw forbidden("Only a company owner or admin can disconnect the OpenConnector broker, because every member's accounts use it.");
+    }
     if (aiConnectionRouterPluginKey(existing)) throw badRequest("Remove this connection pool through its revision-checked pool settings.");
     const applicationBefore = await svc.getApplication(existing.applicationId);
     const deleteStoredContent = req.query.deleteStoredContent === "true";
