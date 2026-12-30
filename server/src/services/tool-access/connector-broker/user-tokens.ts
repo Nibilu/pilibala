@@ -667,6 +667,39 @@ export function createConnectorBrokerUserTokens(
     );
   }
 
+  /**
+   * Self-heal (AMB-561): the broker rejected the user's stored token (401) —
+   * it was revoked or deleted outside this service. Drop the enrollment so
+   * the next value read mints a fresh token. Compares the rejected value with
+   * the stored one first, so a token a concurrent request already replaced is
+   * not thrown away again. Returns whether the enrollment was dropped.
+   */
+  async function invalidateRejectedUserToken(companyId: string, userId: string, rejectedValue: string): Promise<boolean> {
+    // Own flight key: joining an ensure flight would hand back its snapshot.
+    return singleFlight(flights, `${flightKey(companyId, userId)}:rejected`, async () => {
+      const row = await findUserTokenRow(companyId, userId);
+      const meta = metaOf(row);
+      if (!row || row.status !== "active" || meta?.state !== "enrolled") return false;
+      const current = await secrets.resolveSystemSecretValue(
+        companyId,
+        row.id,
+        "latest",
+        CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE,
+        `connector_broker_user_token:${userId}`,
+      ).catch(() => null);
+      if (current !== rejectedValue) return false;
+      await saveMeta(row, {
+        ...meta,
+        state: "error",
+        lastError: "The broker rejected the stored token; a fresh one is minted on next use.",
+        nextAttemptAt: null,
+        operations: recordOperation(meta, { operation: "rejected", tokenId: meta.tokenId }),
+      });
+      logger.warn({ companyId, userId, tokenId: meta.tokenId }, "Connector broker rejected a stored user token; re-enrolling");
+      return true;
+    });
+  }
+
   /** The user's pre-AMB-561 personal-scope token value, or null when there is none. Server-only. */
   async function legacyUserTokenValue(companyId: string, userId: string): Promise<string | null> {
     const meta = metaOf(await findUserTokenRow(companyId, userId));
@@ -711,6 +744,7 @@ export function createConnectorBrokerUserTokens(
   return {
     ensureUserEnrollment,
     ensureUserTokenValue,
+    invalidateRejectedUserToken,
     legacyUserTokenValue,
     retireLegacyUserToken,
     revokeUserToken,

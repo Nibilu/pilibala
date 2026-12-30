@@ -254,6 +254,39 @@ describePostgres("connector broker enrollment", () => {
     expect(stored.connectionId).not.toBe(connectionId);
   });
 
+  it("re-enrolling never revokes a member's subject token that shares the company scope (AMB-561)", async () => {
+    env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
+    const companyId = await seedCompany();
+    const connectionId = await seedVerifiedConnection(companyId);
+    await db.update(toolConnections).set({ status: "archived", enabled: false }).where(eq(toolConnections.id, connectionId));
+    const scope = `pilibala-${companyId.slice(0, 8)}`;
+    const memberTokenId = randomUUID();
+    const orphanGatewayTokenId = randomUUID();
+    const staleTokenId = randomUUID();
+    const broker = fakeBroker();
+    // Members' tokens live in the company scope since AMB-561 and may be listed first.
+    broker.listTokens.mockResolvedValue([
+      { ...tokenSummary({ id: memberTokenId, name: `${scope}-u-member01`, scope }), subjectId: "user:member-1" },
+      tokenSummary({ id: orphanGatewayTokenId, name: scope, scope }),
+      tokenSummary({ id: staleTokenId, name: scope, scope }),
+    ]);
+    const { service } = build(companyId, broker);
+    await db.insert(connectorBrokerEnrollments).values({
+      companyId,
+      status: "enrolled",
+      connectionId,
+      brokerTokenId: staleTokenId,
+      brokerScope: scope,
+    });
+    const snapshot = await service.ensureEnrollment(companyId, { trigger: "manual" });
+    expect(snapshot.state).toBe("enrolled");
+    expect(broker.revokeToken).not.toHaveBeenCalledWith(memberTokenId);
+    // Every subject-less gateway token in the scope is ours and its value is lost: all retire.
+    expect(broker.revokeToken).toHaveBeenCalledWith(staleTokenId);
+    expect(broker.revokeToken).toHaveBeenCalledWith(orphanGatewayTokenId);
+    expect(broker.createToken).toHaveBeenCalledTimes(1);
+  });
+
   it("retries transient failures at most 3 attempts with 1s/2s backoff and throttles read triggers", async () => {
     env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
     const companyId = await seedCompany();

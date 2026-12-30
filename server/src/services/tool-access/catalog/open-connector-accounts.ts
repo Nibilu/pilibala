@@ -130,6 +130,7 @@ export function createOpenConnectorAccounts(
     getConnectionRow,
     fetchImpl = fetch,
     brokerUserTokenValue,
+    brokerUserTokenRejected,
     brokerLegacyUserToken,
   }: {
     audit: ToolAccessAudit;
@@ -138,6 +139,11 @@ export function createOpenConnectorAccounts(
     fetchImpl?: OpenConnectorFetcher;
     /** G4: resolve the acting user's per-user broker token (server-only value). */
     brokerUserTokenValue?: (companyId: string, userId: string) => Promise<string | null>;
+    /**
+     * AMB-561 self-heal: the broker answered 401 to this value. Returns true when it was the
+     * user's stored member token and that enrollment was dropped, so the next value read re-mints.
+     */
+    brokerUserTokenRejected?: (companyId: string, userId: string, rejectedValue: string) => Promise<boolean>;
     /**
      * AMB-561: the user's pre-subject personal-scope token, kept only so accounts
      * bound there stay listed and disconnectable; retired once that scope is empty.
@@ -268,19 +274,35 @@ export function createOpenConnectorAccounts(
     const body = routed.personal && init.privateWhenPersonal && init.body && typeof init.body === "object"
       ? { ...(init.body as Record<string, unknown>), visibility: "private" }
       : init.body;
-    let response: Response;
-    try {
-      response = await fetchImpl(new URL(path, base), {
-        method: init.method ?? "GET",
-        headers: { authorization, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(BROKER_TIMEOUT_MS),
-      });
-    } catch (error) {
-      if (error instanceof HttpError) throw error;
-      throw unprocessable("The broker gateway is unreachable. Check its health and try again.", {
-        code: "open_connector_broker_unreachable",
-      });
+    const send = async (auth: string): Promise<Response> => {
+      try {
+        return await fetchImpl(new URL(path, base), {
+          method: init.method ?? "GET",
+          headers: { authorization: auth, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          signal: AbortSignal.timeout(BROKER_TIMEOUT_MS),
+        });
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw unprocessable("The broker gateway is unreachable. Check its health and try again.", {
+          code: "open_connector_broker_unreachable",
+        });
+      }
+    };
+    let response = await send(authorization);
+    // Self-heal (AMB-561): a member token revoked on the broker answers 401 forever.
+    // When the rejected value is the user's stored member token, drop that enrollment,
+    // mint a fresh token, and retry once with it.
+    const memberUserId = connectionActorUserId(actor);
+    if (response.status === 401 && memberUserId && brokerUserTokenRejected && brokerUserTokenValue) {
+      const rejected = authorization.replace(/^Bearer\s+/i, "");
+      if (await brokerUserTokenRejected(connection.companyId, memberUserId, rejected).catch(() => false)) {
+        const fresh = await brokerUserTokenValue(connection.companyId, memberUserId).catch(() => null);
+        if (fresh && fresh !== rejected) {
+          await response.body?.cancel().catch(() => undefined);
+          response = await send(`Bearer ${fresh}`);
+        }
+      }
     }
     const payload = (await response.json().catch(() => null)) as { success?: boolean; data?: T; errorCode?: string; message?: string; status?: number } | null;
     if (!response.ok || !payload || payload.success === false) {
