@@ -221,4 +221,29 @@ console.log("Fixture completed\\nsession_id: ${SESSION_ID}");
     expect(resumed.systemPrompt).toContain("Pilibala API guidance:");
     expect(query(resumed)).toContain("Fresh human direction.");
   });
+
+  it("maps adapterConfig.effort onto the hermes --reasoning flag (CLI engine)", async () => {
+    const ctx = context();
+    await execute({ ...ctx, config: { ...ctx.config, effort: "high" } });
+    const [invocation] = await invocations();
+    const effortIndex = invocation.args.indexOf("--reasoning");
+    expect(effortIndex).toBeGreaterThan(-1);
+    expect(invocation.args[effortIndex + 1]).toBe("high");
+  });
+
+  it("sends no --reasoning flag when no effort is configured", async () => {
+    const ctx = context();
+    await execute(ctx);
+    const [invocation] = await invocations();
+    expect(invocation.args).not.toContain("--reasoning");
+  });
+
+  it("lets the structured effort override a hand-typed --reasoning in extraArgs (argparse last-wins)", async () => {
+    const ctx = context();
+    await execute({ ...ctx, config: { ...ctx.config, effort: "high", extraArgs: ["--reasoning", "low"] } });
+    const [invocation] = await invocations();
+    const lastReasoning = invocation.args.lastIndexOf("--reasoning");
+    expect(lastReasoning).toBeGreaterThan(-1);
+    expect(invocation.args[lastReasoning + 1]).toBe("high");
+  });
 });

@@ -342,6 +342,22 @@ const claudeThinkingEffortOptions = [
   { id: "high", label: "High" },
 ] as const;
 
+// Hermes reasoning ladder (`hermes chat --reasoning LEVEL`). Auto sends no
+// flag and defers to the host config's agent.reasoning_effort. Persisted as
+// adapterConfig.effort — the same key the shared ACPX lane normalizes for
+// hermes-acp session config and the CLI lane maps to --reasoning.
+const hermesThinkingEffortOptions = [
+  { id: "", label: "Auto" },
+  { id: "none", label: "None" },
+  { id: "minimal", label: "Minimal" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+  { id: "xhigh", label: "X-High" },
+  { id: "max", label: "Max" },
+  { id: "ultra", label: "Ultra" },
+] as const;
+
 // Kimi exposes low/high/max (no "medium") via each model's support_efforts;
 // the kimi_local adapter maps a legacy "medium" onto "high" at runtime.
 const kimiThinkingEffortOptions = [
@@ -1744,9 +1760,11 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
         : adapterType === "opencode_local"
           ? openCodeThinkingEffortOptions
           : adapterType === "kimi_local"
-            ? kimiThinkingEffortOptions
-            : adapterType === "pi_local"
-              ? [{ id: "", label: "Auto" }, ...["off", "minimal", "low", "medium", "high", "xhigh"].map(id => ({ id, label: id }))]
+          ? kimiThinkingEffortOptions
+          : adapterType === "pi_local"
+            ? [{ id: "", label: "Auto" }, ...["off", "minimal", "low", "medium", "high", "xhigh"].map(id => ({ id, label: id }))]
+            : adapterType === "hermes_local"
+              ? hermesThinkingEffortOptions
               : harnessType === "claude_local" || harnessType === "grok_local"
                 ? [{ id: "", label: "Auto" }, ...setupEfforts(harnessType, currentModelId).map((id) => ({
                     id,
@@ -2479,6 +2497,19 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                       },
                 }}
               />
+              {showThinkingEffort && (
+                <ThinkingEffortDropdown
+                  value={currentThinkingEffort}
+                  options={thinkingEffortOptions}
+                  onChange={(v) =>
+                    isCreate
+                      ? set!({ thinkingEffort: v })
+                      : mark("adapterConfig", thinkingEffortKey, v || undefined)
+                  }
+                  open={thinkingEffortOpen}
+                  onOpenChange={setThinkingEffortOpen}
+                />
+              )}
           </>)}
           {isLocal && cloudHarnessAllowed && adapterType !== "hermes_local" && (<>
               <ModelDropdown

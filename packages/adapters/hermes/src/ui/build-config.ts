@@ -69,11 +69,15 @@ export function buildHermesConfig(
     ac.extraArgs = v.extraArgs.split(/\s+/).filter(Boolean);
   }
 
-  // Thinking/reasoning effort
+  // Thinking/reasoning effort. Persisted as `effort` (the key the edit-form
+  // Thinking effort select and issue-level assignee overrides already write):
+  //   - ACP lane: the shared acpx engine normalizes adapterConfig.effort into
+  //     a session config option for hermes-acp.
+  //   - CLI lane: server/execute.ts maps it to `hermes chat --reasoning LEVEL`.
+  // Do NOT route this through extraArgs — they only reach the CLI engine, and
+  // hermes has no `--reasoning-effort` flag (the real flag is `--reasoning`).
   if (v.thinkingEffort) {
-    const existing = (ac.extraArgs as string[]) || [];
-    existing.push("--reasoning-effort", String(v.thinkingEffort));
-    ac.extraArgs = existing;
+    ac.effort = v.thinkingEffort;
   }
 
   // Prompt template

@@ -788,6 +788,59 @@ describe("AgentConfigForm session replay masking", () => {
     ));
   });
 
+  it("AMB-559: hermes runtime renders the Thinking effort select and persists the choice to adapterConfig.effort", async () => {
+    mockAdapterProviders.adapterProviders.mockResolvedValue([
+      { name: "nvidia", label: "NVIDIA", baseUrl: null, envVars: [], fallbackModels: [] },
+    ]);
+    mockAgentsApi.detectModel.mockResolvedValue({ provider: "nvidia", model: "nvidia/glm-5.3-flash" });
+    mockAgentsApi.adapterModels.mockResolvedValue([{ id: "nvidia/glm-5.3-flash", label: "GLM" }]);
+    const onSave = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.push(root);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <TooltipProvider>
+              <AgentConfigForm
+                mode="edit"
+                agent={makeAgent({ adapterType: "hermes_local", adapterConfig: {} })}
+                onSave={onSave}
+                hidePromptTemplate
+              />
+            </TooltipProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushReact();
+
+    const effortTrigger = await vi.waitFor(() => {
+      const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Thinking effort"]');
+      expect(trigger).not.toBeNull();
+      return trigger!;
+    });
+    // Auto (send no flag) is the initial value; the ladder mirrors hermes --reasoning LEVEL.
+    expect(effortTrigger.textContent).toContain("Auto");
+    await act(async () => { effortTrigger.click(); });
+    await flushReact();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="option"][data-value="xhigh"]')).not.toBeNull());
+    const highOption = document.body.querySelector<HTMLElement>('[role="option"][data-value="high"]');
+    expect(highOption).not.toBeNull();
+    await act(async () => { highOption!.click(); });
+    await flushReact();
+    expect(effortTrigger.textContent).toContain("High");
+
+    await clickByText(container, "Save");
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      adapterConfig: expect.objectContaining({ effort: "high" }),
+    }));
+  });
+
   it("T2: the edit form wires onClear so a bound agent's connection select offers 'Default connection'", async () => {
     mockAiConnectionsApi.list.mockResolvedValue({
       currentUserId: "board", connections: [], pools: [], canManageConnections: true,

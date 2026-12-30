@@ -12,6 +12,63 @@ import {
 import { createServerAdapter as createGatewayServerAdapterFromSubpath } from "./gateway/index.js";
 import { agentConfigurationDoc } from "./index.js";
 import { DEFAULT_TIMEOUT_SEC } from "./shared/constants.js";
+import { buildHermesConfig } from "./ui/build-config.js";
+import type { CreateConfigValues } from "@pilibalaai/adapter-utils";
+
+function makeCreateValues(overrides: Partial<CreateConfigValues> = {}): CreateConfigValues {
+  return {
+    adapterType: "hermes_local",
+    cwd: "",
+    promptTemplate: "",
+    model: "",
+    thinkingEffort: "",
+    chrome: false,
+    dangerouslySkipPermissions: true,
+    search: false,
+    fastMode: false,
+    dangerouslyBypassSandbox: true,
+    command: "",
+    args: "",
+    extraArgs: "",
+    envVars: "",
+    envBindings: {},
+    url: "",
+    bootstrapPrompt: "",
+    payloadTemplateJson: "",
+    workspaceStrategyType: "project_primary",
+    workspaceBaseRef: "",
+    workspaceBranchTemplate: "",
+    worktreeParentDir: "",
+    runtimeServicesJson: "",
+    maxTurnsPerRun: 0,
+    heartbeatEnabled: false,
+    intervalSec: 300,
+    ...overrides,
+  };
+}
+
+test("buildHermesConfig persists thinkingEffort as adapterConfig.effort for both engines", () => {
+  const ac = buildHermesConfig(makeCreateValues({ thinkingEffort: "high" }));
+  expect(ac.effort).toBe("high");
+});
+
+test("buildHermesConfig never routes thinkingEffort through extraArgs (hermes has no --reasoning-effort flag)", () => {
+  const ac = buildHermesConfig(makeCreateValues({ thinkingEffort: "xhigh" }));
+  expect(ac.extraArgs).toBeUndefined();
+});
+
+test("buildHermesConfig leaves effort unset when the select is on Auto (empty)", () => {
+  const ac = buildHermesConfig(makeCreateValues({ thinkingEffort: "" }));
+  expect(ac.effort).toBeUndefined();
+});
+
+test("buildHermesConfig keeps explicit extraArgs passthrough separate from effort", () => {
+  const ac = buildHermesConfig(
+    makeCreateValues({ thinkingEffort: "medium", extraArgs: "--checkpoints" }),
+  );
+  expect(ac.effort).toBe("medium");
+  expect(ac.extraArgs).toEqual(["--checkpoints"]);
+});
 
 test("agent configuration doc states the enforced timeoutSec default", () => {
   // The doc table once stated 300 while the code enforced an 1800 floor, and

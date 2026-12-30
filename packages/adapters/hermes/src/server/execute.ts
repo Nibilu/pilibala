@@ -626,6 +626,13 @@ export async function execute(
   const maxTurns = cfgNumber(config.maxTurnsPerRun);
   const toolsets = cfgString(config.toolsets) || cfgStringArray(config.enabledToolsets)?.join(",");
   const extraArgs = cfgStringArray(config.extraArgs);
+  // Thinking effort ladder (hermes chat --reasoning LEVEL). The UI and create
+  // builder persist it as adapterConfig.effort — the same key the shared ACPX
+  // lane normalizes into a hermes-acp session config option.
+  const reasoningEffort =
+    cfgString(config.effort)
+    ?? cfgString(config.thinkingEffort)
+    ?? cfgString(config.reasoningEffort);
   const persistSession = cfgBoolean(config.persistSession) !== false;
   const worktreeMode = cfgBoolean(config.worktreeMode) === true;
   const checkpoints = cfgBoolean(config.checkpoints) === true;
@@ -763,6 +770,11 @@ export async function execute(
   // Failed resumes remain failures. Do not infer a safe restart from CLI text.
   if (sessionId) args.push("--resume", sessionId);
   if (extraArgs?.length) args.push(...extraArgs);
+
+  // Structured thinking effort (adapterConfig.effort). Appended after
+  // extraArgs so the UI-managed field wins over a hand-typed --reasoning
+  // escape hatch (argparse is last-wins).
+  if (reasoningEffort) args.push("--reasoning", reasoningEffort);
 
   // ── Build environment ──────────────────────────────────────────────────
   const userEnv = config.env as Record<string, string> | undefined;
