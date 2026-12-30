@@ -904,6 +904,7 @@ export function toolAccessService(
   const catalogReader = createToolCatalogReader(db, options, now, getConnectionRow, refreshCatalog, toCatalogEntryForConnection);
   const listAppsNeedingAttention = createToolAppAttention(db, now);
   const openConnectorAccounts = createOpenConnectorAccounts(db, { audit, resolveCredentialHeaders, getConnectionRow, brokerUserTokenValue: (companyId, userId) => connectorBrokerUserTokensService.ensureUserTokenValue(companyId, userId),
+    brokerUserTokenRejected: (companyId, userId, rejectedValue) => connectorBrokerUserTokensService.invalidateRejectedUserToken(companyId, userId, rejectedValue),
     brokerLegacyUserToken: {
       value: (companyId, userId) => connectorBrokerUserTokensService.legacyUserTokenValue(companyId, userId),
       retire: (companyId, userId) => connectorBrokerUserTokensService.retireLegacyUserToken(companyId, userId),

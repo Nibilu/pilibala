@@ -552,16 +552,21 @@ export function createConnectorBrokerEnrollment(
       // credential is rotated. The list call doubles as the broker liveness
       // probe (admin-scoped; /v1/health needs the runtime token).
       const tokens = await admin.withRetries(() => client.listTokens(), "list runtime tokens");
-      const existing = tokens.find((token) => token.scope === scope);
+      // AMB-561: members' subject tokens share the company scope. Only the
+      // subject-less tokens there are the company gateway's own; a member's
+      // token must never be reused or revoked here.
+      const gatewayTokens = tokens.filter((token) => token.scope === scope && !token.subjectId);
+      const existing = gatewayTokens.find((token) => token.id === row.brokerTokenId) ?? null;
       let token: ConnectorBrokerTokenSummary;
       let tokenValue: string;
-      if (existing && row.brokerTokenId === existing.id && row.connectionId && (await storedCredentialVerified(row))) {
+      if (existing && row.connectionId && (await storedCredentialVerified(row))) {
         token = existing;
         tokenValue = ""; // the working credential stays in the vault; no rewrite needed
       } else {
-        if (existing) {
-          // A stale record with a lost secret value: revoke and mint fresh.
-          await admin.withRetries(() => client.revokeToken(existing.id), "revoke stale runtime token").catch((error) => {
+        // Every gateway token in the scope is a stale record whose secret value
+        // is lost (values only come back from creation): revoke, then mint fresh.
+        for (const stale of gatewayTokens) {
+          await admin.withRetries(() => client.revokeToken(stale.id), "revoke stale runtime token").catch((error) => {
             // A 404 here means the token is already gone — safe to proceed.
             if (!(error instanceof ConnectorBrokerClientError) || error.code !== "broker_token_not_found") throw error;
           });

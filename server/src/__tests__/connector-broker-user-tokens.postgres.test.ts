@@ -239,6 +239,29 @@ describePostgres("connector broker user tokens (AMB-516 G1)", () => {
     expect(meta.operations.at(-1)?.operation).toBe("rotate");
   });
 
+  it("re-mints after the broker rejects the stored token, but ignores a stale rejected value", async () => {
+    env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
+    const companyId = await seedCompany();
+    const userId = await seedMember(companyId);
+    const broker = fakeBroker();
+    const service = build(broker);
+    const first = await service.ensureUserTokenValue(companyId, userId);
+    expect(first).toBeTruthy();
+    // A value that is not the stored one (already replaced) changes nothing.
+    expect(await service.invalidateRejectedUserToken(companyId, userId, "some-other-value")).toBe(false);
+    expect(await service.ensureUserTokenValue(companyId, userId)).toBe(first);
+    expect(broker.createToken).toHaveBeenCalledTimes(1);
+    // The stored value rejected by the broker: the enrollment drops and the next read mints fresh.
+    expect(await service.invalidateRejectedUserToken(companyId, userId, first!)).toBe(true);
+    const second = await service.ensureUserTokenValue(companyId, userId);
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect(broker.createToken).toHaveBeenCalledTimes(2);
+    const meta = ((await tokenRow(companyId, userId))!.providerMetadata as Record<string, any>).connectorBrokerUserToken;
+    expect(meta.state).toBe("enrolled");
+    expect(meta.operations.map((op: { operation: string }) => op.operation)).toContain("rejected");
+  });
+
   it("revokes through the membership access ended listener (O1 wiring)", async () => {
     env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
     const companyId = await seedCompany();

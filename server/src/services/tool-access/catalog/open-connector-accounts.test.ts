@@ -56,6 +56,8 @@ function buildService(overrides: {
   authzRows?: { status: string; services: string[] | null }[];
   /** G4: when set, wires the per-user broker token routing capability. */
   brokerUserTokenValue?: (companyId: string, userId: string) => Promise<string | null>;
+  /** AMB-561: wires the rejected-member-token self-heal. */
+  brokerUserTokenRejected?: (companyId: string, userId: string, rejectedValue: string) => Promise<boolean>;
   /** AMB-561: wires the legacy personal-scope token capability. */
   brokerLegacyUserToken?: {
     value: (companyId: string, userId: string) => Promise<string | null>;
@@ -110,6 +112,7 @@ function buildService(overrides: {
     },
     fetchImpl: overrides.fetchImpl,
     brokerUserTokenValue: overrides.brokerUserTokenValue,
+    brokerUserTokenRejected: overrides.brokerUserTokenRejected,
     brokerLegacyUserToken: overrides.brokerLegacyUserToken,
   });
   return { service, audits, bindWrites, bindRows, updates };
@@ -367,6 +370,43 @@ describe("AMB-561 one company scope, many members", () => {
     const list = await service.openConnectorConnections("gw-1", userActor);
     expect(seen).toEqual(["Bearer user-runtime-token"]);
     expect(list.map((row) => row.id)).toEqual(["shared-1", "mine-1", "mine-2"]);
+  });
+
+  it("re-mints a member token the broker rejects (revoked elsewhere) and retries once", async () => {
+    const seen: string[] = [];
+    let stored = "revoked-member-token";
+    const rejected: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(authOf(init));
+      return authOf(init) === "Bearer revoked-member-token"
+        ? jsonResponse({ success: false, errorCode: "unauthorized", message: "Invalid token" }, 401)
+        : jsonResponse({ success: true, data: [{ id: "shared-1", service: "tavily", visibility: "scope" }] });
+    });
+    const { service } = buildService({
+      fetchImpl,
+      brokerUserTokenValue: async () => stored,
+      brokerUserTokenRejected: async (_companyId, _userId, value) => {
+        rejected.push(value);
+        if (value !== stored) return false;
+        stored = "fresh-member-token";
+        return true;
+      },
+    });
+    const list = await service.openConnectorConnections("gw-1", userActor);
+    expect(seen).toEqual(["Bearer revoked-member-token", "Bearer fresh-member-token"]);
+    expect(rejected).toEqual(["revoked-member-token"]);
+    expect(list.map((row) => row.id)).toEqual(["shared-1"]);
+  });
+
+  it("does not retry a 401 for a token that is not the member's stored token", async () => {
+    const seen: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(authOf(init));
+      return jsonResponse({ success: false, errorCode: "unauthorized", message: "Invalid token" }, 401);
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: async () => null, brokerUserTokenRejected: async () => false });
+    await expect(service.openConnectorConnections("gw-1", userActor)).rejects.toMatchObject({ status: 401 });
+    expect(seen).toEqual(["Bearer broker-token"]);
   });
 
   it("lists with the company token (shared accounts only) for agents and before enrollment", async () => {

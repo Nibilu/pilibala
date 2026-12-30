@@ -28,70 +28,6 @@ Key shared semantics:
 - **Idempotency.** Use a deterministic `idempotencyKey` such as `confirmation:${issueId}:plan:${revisionId}` or `checkbox:${issueId}:${decisionKey}:${revisionId}` so retries do not stack duplicate cards.
 - **Source issue posture.** After creating a pending interaction, move the source issue to `in_review` with a comment that names the response you are waiting for and who can give it (anyone by default, or the restriction you asked for). When a `request_confirmation` or `request_checkbox_confirmation` is the issue review request, include its returned id as `reviewInteractionId` in that PATCH. This explicit binding lets policy-eligible agents submit the review verdict without granting the same authority to unrelated pending confirmations. The pending interaction is the explicit waiting path.
 
-### Standalone Decisions
-
-Create a decision from an issue-scoped agent run with `POST /api/companies/{companyId}/decisions`:
-
-```json
-{
-  "title": "Reassign the blocked launch issue?",
-  "body": "The current owner is unavailable; this moves the existing issue without creating a duplicate.",
-  "ruleKey": "routing.reassign_blocked_issue",
-  "options": [
-    {
-      "id": "reassign",
-      "label": "Reassign",
-      "effects": [
-        { "type": "assign_issue", "targetIssueId": "{issueId}", "staleness": "strict", "assigneeAgentId": "{agentId}" }
-      ]
-    },
-    { "id": "leave", "label": "Leave unchanged", "effects": [] }
-  ],
-  "idempotencyKey": "decision:{originIssueId}:routing.reassign_blocked_issue:v1",
-  "continuationPolicy": "wake_origin_agent"
-}
-```
-
-- `options` accepts 1–8 options; option ids are unique and each option accepts up to 10 effects.
-- Supported effects are `comment_on_issue`, `create_issue`, `update_issue_status`, `assign_issue`, `cancel_issue_tree`, and `resolve_blocker`.
-- `expiresAt` is optional, defaults to seven days, and must be no more than 30 days away.
-- `idempotencyKey` is optional but strongly recommended; reuse is safe only with the same payload.
-- `continuationPolicy` is `none` or `wake_origin_agent`. Use the latter only when resolution or expiry must resume the proposer.
-- Each origin agent may have at most 50 open decisions by default.
-
-Bundle related cross-issue decisions with `POST /api/companies/{companyId}/decision-bundles`:
-
-```json
-{
-  "title": "Launch recovery choices",
-  "summary": "Independent choices for ownership and blocker cleanup.",
-  "decisions": [
-    {
-      "title": "Reassign owner?",
-      "body": "Move the issue to the recovery owner.",
-      "ruleKey": "routing.reassign",
-      "options": [
-        { "id": "reassign", "label": "Reassign", "effects": [{ "type": "assign_issue", "targetIssueId": "{issueId}", "staleness": "strict", "assigneeAgentId": "{agentId}" }] },
-        { "id": "leave", "label": "Leave unchanged", "effects": [] }
-      ],
-      "idempotencyKey": "decision:{originIssueId}:routing.reassign:v1"
-    },
-    {
-      "title": "Clear obsolete blocker?",
-      "body": "Remove the resolved dependency from the blocked issue.",
-      "ruleKey": "blockers.clear_obsolete",
-      "options": [
-        { "id": "clear", "label": "Clear blocker", "effects": [{ "type": "resolve_blocker", "targetIssueId": "{issueId}", "staleness": "strict", "removeBlockedByIssueIds": ["{blockerIssueId}"] }] },
-        { "id": "keep", "label": "Keep blocker", "effects": [] }
-      ],
-      "idempotencyKey": "decision:{originIssueId}:blockers.clear_obsolete:v1"
-    }
-  ]
-}
-```
-
-Bundles accept 1–50 decisions and are created atomically. The nested decision payload uses the same fields and limits as the single-create endpoint.
-
 Create a `request_checkbox_confirmation` (the responder selects any subset, then confirms):
 
 ```json
@@ -131,9 +67,3 @@ POST /api/issues/{issueId}/interactions
 When it is accepted, your wake delivers `result.selectedOptionIds` — the option ids they picked (which may be empty if `minSelected: 0`). Rejection delivers `result.reason` and a `commentId`.
 
 For full payload schemas, validation limits (option count, label lengths, min/max rules), accept/reject route bodies, and result fields, see `api-reference.md` -> **Checkbox confirmations**.
-
-### Conversational confirmation answers
-
-When the user answers a pending confirmation in a message, record the answer before acting. Read current cards and comments, then POST `/api/issues/{issueId}/interactions/{interactionId}/resolve-from-comment` with `commentId`, `decision: "accept" | "reject"`, and explicit `selectedOptionIds` for checkbox acceptance (native runners use `call_api`). Ambiguous replies among proposals require clarification. Revisions are not acceptance. Retry the same request after a lost response instead of leaving a pending card. Resolver permissions remain enforced; question forms and governed approvals use their existing controls. See the API reference for scope and retry rules.
-
-In Agent Chat, a question is optional: if the user moves on to another topic, answer that message without requiring them to answer or resolve the earlier question. Leave its card unanswered so they can reopen it later. When a historical answer arrives, use its attached original question as context and continue from the current conversation. Unrelated messages are never approval.

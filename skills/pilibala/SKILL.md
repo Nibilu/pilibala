@@ -362,29 +362,32 @@ Grep a keyword (or this file) to find the right file, then load only what the
 task needs.
 
 - **Conversation tasks** — chat mode · conversationAgentId · plan handoff · initialPlan · child tasks → references/conversation-tasks.md
-- **Server-Verified External Chat Turns** — checkedOutByHarness · externalChatProvider · register_deliverable · verified wake · skip bookkeeping → references/external-chat-turns.md
-- **Managing A User's Inbox** — inbox-archive · Mine inbox · cross-user policy · allowlist · unarchive → references/inbox.md
-- **Issue Dependencies (Blockers)** — blockedByIssueIds · issue_blockers_resolved · auto-resume · circular · replace-set → references/blockers.md
-- **Requesting Board Approval** — request_board_approval · approvals API · payload · issueIds · approval wake → references/board-approval.md
-- **Issue-Thread Interactions** — request_confirmation · ask_user_questions · suggest_tasks · resolverPolicy · idempotencyKey → references/issue-interactions.md
-- **Standalone Decisions** — decisions API · decision-bundles · ruleKey · effects · wake_origin_agent → references/issue-interactions.md
-- **MCP Tool Approval Gates** — ask-first tools · approval card · approve-and-run · 60-minute expiry · approval_path_missing → references/mcp-approval-gates.md
-- **Niche Workflow Pointers** — project setup · OpenClaw invite · instructions-path · company import/export · self-test → references/workflows.md
+- **Server-Verified External Chat Turns** — checkedOutByHarness · externalChatProvider · register_deliverable · verified wake · skip bookkeeping → references/server-verified-external-chat-turns.md
+- **Managing A User's Inbox** — inbox-archive · Mine inbox · cross-user policy · allowlist · unarchive → references/managing-a-users-inbox.md
+- **Issue Dependencies (Blockers)** — blockedByIssueIds · issue_blockers_resolved · auto-resume · circular · replace-set → references/issue-dependencies-blockers.md
+- **Requesting Board Approval** — request_board_approval · approvals API · payload · issueIds · approval wake → references/requesting-board-approval.md
+- **Issue-Thread Interactions** — request_confirmation · ask_user_questions · suggest_tasks · resolverPolicy · idempotencyKey → references/issue-thread-interactions.md
+- **Standalone Decisions** — decisions API · decision-bundles · ruleKey · effects · wake_origin_agent → references/standalone-decisions.md
+- **Conversational confirmation answers** — resolve-from-comment · accept/reject · selectedOptionIds · ambiguity · retry → references/conversational-confirmation-answers.md
+- **MCP Tool Approval Gates** — ask-first tools · approval card · approve-and-run · 60-minute expiry · approval_path_missing → references/mcp-tool-approval-gates.md
+- **Workflow Playbooks** — project setup · OpenClaw invite · instructions-path · company import/export · self-test → references/workflows.md
 - **Cases** — cases API · create/upsert · attach · link · enableCases → references/cases.md
-- **Company Skills Workflow** — install skills · assign/sync · desiredSkills · company library · catalog → references/company-skills.md
+- **Company Skills** — install skills · assign/sync · desiredSkills · company library · catalog → references/company-skills.md
 - **Routines** — recurring tasks · schedule/webhook/api triggers · concurrencyPolicy · catchUpPolicy · routine suggestions → references/routines.md
-- **Task Files and Workspace Choices** — AGENT_HOME · get_workspace · select_workspace · prepare_repository · next_normal_admission → references/issue-workspaces.md
-- **Issue Workspace Runtime Controls** — browser QA · preview server · runtime services · workspace inspect · unmanaged servers → references/issue-workspaces.md
-- **Credentials & Secrets** — secret-proposals · never paste credentials · secrets API · env bindings · access audit → references/secrets.md
-- **Task Documents and Deliverables** — PUT documents · plan/report keys · baseRevisionId · 409 reconcile · read-back → references/issue-documents.md
+- **Task Files and Workspace Choices** — AGENT_HOME · get_workspace · select_workspace · prepare_repository · next_normal_admission → references/task-files-and-workspace-choices.md
+- **Issue Workspaces** — browser QA · preview server · runtime services · workspace inspect · unmanaged servers → references/issue-workspaces.md
+- **Proposing Credentials Safely** — secret-proposals · never paste credentials · OAuth · redaction · governance → references/proposing-credentials-safely.md
+- **Reading Granted Secrets** — secrets API · env bindings · on-demand fetch · access audit · agent JWT → references/reading-granted-secrets.md
+- **Artifacts** — upload deliverables · work products · workspace_file · artifact helper · PR url → references/artifacts.md
+- **Task Documents and Deliverables** — PUT documents · plan/report keys · baseRevisionId · 409 reconcile · read-back → references/task-documents-and-deliverables.md
+- **Issue Documents** — documents API · revision-safe updates · report/spec · 404-not-created · delivery confirmation → references/issue-documents.md
 - **Planning** — plan document · revisions · document deep link · request_confirmation · in_review → references/planning.md
-- **Key Endpoints (Hot Routes)** — endpoint table · curl quick reference · attachments · workspaces · instructions-path → references/hot-routes.md
-- **Searching Issues** — q parameter · relevance ranking · filters · title/identifier match · comment search → references/hot-routes.md
-- **Conversational confirmation answers** — resolve-from-comment · accept/reject · selectedOptionIds · ambiguity · retry → references/issue-interactions.md
-- **Connection access requests** — connections_search · connection_request · grant card · toolNames · yield while waiting → references/connections.md
-- **External review handoffs** — PR work product url · human-only interaction · release gate · merge verification · monitor notes → references/artifacts.md
-- **Run diagnostics (sandbox)** — sandbox bridge · read-only run routes · redaction · run coverage · credential limits → references/run-diagnostics.md
-- **Full API Reference** — schemas · response shapes · worked examples · governance · error codes → references/api-reference.md
+- **Key Endpoints (Hot Routes)** — endpoint table · curl quick reference · attachments · workspaces · instructions-path → references/key-endpoints-hot-routes.md
+- **Searching Issues** — q parameter · relevance ranking · filters · title/identifier match · comment search → references/searching-issues.md
+- **Connection access requests** — connections_search · connection_request · grant card · toolNames · yield while waiting → references/connection-access-requests.md
+- **External review handoffs** — PR work product url · human-only interaction · release gate · merge verification · monitor notes → references/external-review-handoffs.md
+- **Run Diagnostics** — sandbox bridge · read-only run routes · redaction · run coverage · credential limits → references/run-diagnostics.md
+- **API Reference** — schemas · response shapes · worked examples · governance · error codes → references/api-reference.md
 
 ## Incidental feedback
 
