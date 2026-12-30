@@ -35,6 +35,12 @@ export interface ConnectionManagementResource {
   routineId?: string | null;
   /** Personal self-service/creator authority, only for operations that permit it. */
   selfServiceUserId?: string | null;
+  /**
+   * Set only by a route registered as member self-service (the caller binds a
+   * private account under their own identity). Unlike `selfServiceUserId` it is
+   * never replaced by the saved connection's creator.
+   */
+  memberSelfServiceUserId?: string | null;
   /** Resolved installation diff changes only agent targets, preserving company sharing. */
   selfServiceAgentInstalls?: boolean;
   requestedInstallCompanyIds?: string[];

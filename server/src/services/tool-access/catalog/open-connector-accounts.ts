@@ -88,6 +88,15 @@ function isOwnershipValue(value: unknown): value is OpenConnectorServiceOwnershi
 }
 
 /**
+ * AMB-561: whether a service's broker accounts are private to the member who
+ * binds them (`per_user`, the default). Any active member may bind those;
+ * shared/everyone services stay with connection managers.
+ */
+export function brokerServiceIsPersonal(config: Record<string, unknown> | null | undefined, service: string): boolean {
+  return (brokerServiceOwnershipMap(config)[service] ?? OPEN_CONNECTOR_SERVICE_OWNERSHIP_DEFAULT) === "per_user";
+}
+
+/**
  * G2 visibility rule shared by the connect-dialog listing and the aggregator
  * catalog: under `per_user` (the default) an account is visible only to its
  * binder; unattributed pre-migration rows stay visible so existing company-

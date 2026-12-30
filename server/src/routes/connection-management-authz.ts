@@ -77,7 +77,7 @@ function assertBoundedManagementSelectors(body: Record<string, unknown>) {
 /** Each REST registration declares its operation; this adapter only resolves resources. */
 export function connectionManagementGuard(db: Db, purpose: "tool" | "chat" | "ai") {
   const management = connectionManagementService(db);
-  return (action: ConnectionManagementAction, operation: string, options: { personal?: boolean; slackManagerGrant?: boolean } = {}): RequestHandler => async (req, _res, next) => {
+  return (action: ConnectionManagementAction, operation: string, options: { personal?: boolean; slackManagerGrant?: boolean; memberSelfService?: boolean } = {}): RequestHandler => async (req, _res, next) => {
     const rawBody = req.body ?? {};
     const authorizeRequest = async (afterHumanAction?: boolean): Promise<ConnectionManagementContext> => withFreshAuthorizationReads(async () => {
       const authorize: typeof management.authorize = (actor, requestedAction, resolved, checkOptions) =>
@@ -388,6 +388,9 @@ export function connectionManagementGuard(db: Db, purpose: "tool" | "chat" | "ai
         if (text(selected.projectId)) extraResources.push({ ...resource, projectId: String(selected.projectId) });
       }
       if (!connectionId && options.personal && (body.ownership === "personal" || body.grantKind === "user" || req.method === "GET")) resource.selfServiceUserId = userId;
+      // Member self-service routes (AMB-561): a signed-in member acting on their own
+      // identity only; the route enforces which resources qualify. Board users only.
+      if (options.memberSelfService && req.actor.type === "board" && userId) resource.memberSelfServiceUserId = userId;
       for (const targetId of targets) uuid(targetId);
       const context = await authorize(req.actor, action, resource, { targetAgentIds: [...targets], mutation: req.method !== "GET" });
       if (action === "connections:profiles" && resource.connectionId && req.method !== "GET" && (req.actor.type === "agent" || !resource.selfServiceAgentInstalls)) {

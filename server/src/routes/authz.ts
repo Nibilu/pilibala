@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import type { SecretBindingTargetType } from "@pilibalaai/shared";
 import { forbidden, HttpError, unauthorized } from "../errors.js";
 import { logger } from "../middleware/logger.js";
@@ -209,6 +209,22 @@ export function assertInstanceAdmin(req: Request) {
   throw forbidden("Instance admin access required");
 }
 
+const memberSelfServiceRequests = new WeakSet<Request>();
+
+/**
+ * Route middleware for member self-service writes: the caller acts only on their
+ * own identity (AMB-561: binding or removing their own private OpenConnector
+ * account), so a viewer may make the request. Every other write stays read-only
+ * for viewers; the route itself must still limit the request to the caller's own
+ * resources.
+ */
+export function allowViewerSelfService(): RequestHandler {
+  return (req, _res, next) => {
+    memberSelfServiceRequests.add(req);
+    next();
+  };
+}
+
 export function assertCompanyAccess(req: Request, companyId: string) {
   assertAuthenticated(req);
   if (req.actor.type === "agent" && req.actor.companyId !== companyId) {
@@ -269,7 +285,7 @@ export function assertCompanyAccess(req: Request, companyId: string) {
       if (!membership || membership.status !== "active") {
         throw forbidden("User does not have active company access");
       }
-      if (membership.membershipRole === "viewer") {
+      if (membership.membershipRole === "viewer" && !memberSelfServiceRequests.has(req)) {
         throw forbidden("Viewer access is read-only");
       }
     }
