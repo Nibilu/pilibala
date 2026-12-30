@@ -130,13 +130,22 @@ export function createOpenConnectorAccounts(
     getConnectionRow,
     fetchImpl = fetch,
     brokerUserTokenValue,
+    brokerLegacyUserToken,
   }: {
     audit: ToolAccessAudit;
     resolveCredentialHeaders: (connection: typeof toolConnections.$inferSelect, actor?: ActorInfo, options?: { forceRefresh?: boolean }) => Promise<Record<string, string>>;
     getConnectionRow: (idOrUid: string, companyId?: string) => Promise<typeof toolConnections.$inferSelect>;
     fetchImpl?: OpenConnectorFetcher;
-    /** G4: resolve the acting user's per-user broker scope token (server-only value). */
+    /** G4: resolve the acting user's per-user broker token (server-only value). */
     brokerUserTokenValue?: (companyId: string, userId: string) => Promise<string | null>;
+    /**
+     * AMB-561: the user's pre-subject personal-scope token, kept only so accounts
+     * bound there stay listed and disconnectable; retired once that scope is empty.
+     */
+    brokerLegacyUserToken?: {
+      value: (companyId: string, userId: string) => Promise<string | null>;
+      retire: (companyId: string, userId: string) => Promise<void>;
+    };
   },
 ): OpenConnectorAccountsService {
   const pairings = new Map<string, PendingPairing>();
@@ -166,9 +175,13 @@ export function createOpenConnectorAccounts(
    * the stored company credential. Never falls back from a missing user token
    * to the company token: that would leak personal scope across users.
    */
-  async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo, service?: string | null): Promise<string> {
+  async function brokerHeaders(connection: typeof toolConnections.$inferSelect, actor: ActorInfo, service?: string | null): Promise<{ authorization: string; personal: boolean }> {
     const routed = service ? await routeBrokerAuthorization(connection, actor, service) : null;
-    if (routed) return routed;
+    if (routed) return { authorization: routed, personal: true };
+    return { authorization: await companyAuthorization(connection, actor), personal: false };
+  }
+
+  async function companyAuthorization(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string> {
     const headers = await resolveCredentialHeaders(connection, actor);
     const authorization = headers["authorization"] ?? headers["Authorization"];
     if (!authorization) {
@@ -217,22 +230,50 @@ export function createOpenConnectorAccounts(
     return `Bearer ${token}`;
   }
 
-  /** Call the broker REST API and unwrap `{ success, data }`. Failures surface status + code + message. */
+  /**
+   * The acting user's own broker token for reads (AMB-561): the broker returns
+   * the company's shared accounts plus this user's private ones. Null for
+   * non-user actors or before enrollment — callers then read with the company
+   * token, which never sees any member's private accounts.
+   */
+  async function viewerAuthorization(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string | null> {
+    if (actor.actorType !== "user" || !actor.actorId || !brokerUserTokenValue) return null;
+    const token = await brokerUserTokenValue(connection.companyId, actor.actorId).catch(() => null);
+    return token ? `Bearer ${token}` : null;
+  }
+
+  async function legacyAuthorization(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<string | null> {
+    if (actor.actorType !== "user" || !actor.actorId || !brokerLegacyUserToken) return null;
+    const token = await brokerLegacyUserToken.value(connection.companyId, actor.actorId).catch(() => null);
+    return token ? `Bearer ${token}` : null;
+  }
+
+  /**
+   * Call the broker REST API and unwrap `{ success, data }`. Failures surface status + code + message.
+   * `authorization` overrides routing (an explicit token for reads). `privateWhenPersonal` marks a
+   * connect made with the member's own token `visibility: "private"`, so the broker keeps it to them.
+   */
   async function brokerRequest<T>(
     connection: typeof toolConnections.$inferSelect,
     actor: ActorInfo,
     path: string,
-    init: { method?: string; body?: unknown } = {},
+    init: { method?: string; body?: unknown; authorization?: string; privateWhenPersonal?: boolean } = {},
     service?: string,
   ): Promise<T> {
     const base = brokerRestBase(connection.config ?? {});
-    const authorization = await brokerHeaders(connection, actor, service);
+    const routed = init.authorization
+      ? { authorization: init.authorization, personal: false }
+      : await brokerHeaders(connection, actor, service);
+    const authorization = routed.authorization;
+    const body = routed.personal && init.privateWhenPersonal && init.body && typeof init.body === "object"
+      ? { ...(init.body as Record<string, unknown>), visibility: "private" }
+      : init.body;
     let response: Response;
     try {
       response = await fetchImpl(new URL(path, base), {
         method: init.method ?? "GET",
-        headers: { authorization, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
-        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        headers: { authorization, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(BROKER_TIMEOUT_MS),
       });
     } catch (error) {
@@ -249,6 +290,23 @@ export function createOpenConnectorAccounts(
       throw new HttpError(status, message, { code });
     }
     return (payload.data ?? null) as T;
+  }
+
+  /**
+   * Try member tokens before the company token. A 404 means another token's scope or subject owns the row;
+   * a 401/403 means this broker keeps the route administrator-only for member tokens. Either way the next
+   * attempt runs; the last attempt's failure is final.
+   */
+  async function firstFound<T>(attempts: Array<() => Promise<T>>): Promise<T> {
+    for (const [index, attempt] of attempts.entries()) {
+      try {
+        return await attempt();
+      } catch (error) {
+        const last = index === attempts.length - 1;
+        if (last || !(error instanceof HttpError) || ![401, 403, 404].includes(error.status)) throw error;
+      }
+    }
+    throw notFound("Unknown broker account");
   }
 
   function assertService(service: string) {
@@ -299,12 +357,29 @@ export function createOpenConnectorAccounts(
       connection,
       actor,
       `/v1/connections/${service}/connect/custom-credential`,
-      { method: "POST", body: { values: input.values, ...(input.comment ? { comment: input.comment } : {}) } },
+      { method: "POST", body: { values: input.values, ...(input.comment ? { comment: input.comment } : {}) }, privateWhenPersonal: true },
       service,
     );
     await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
     await audit({ companyId: connection.companyId, connectionId: connection.id, action: "tool_connection.broker_custom_credential_connect", outcome: "success", actor, details: { service } });
     return connected;
+  }
+
+  /**
+   * Accounts a member bound in their pre-AMB-561 personal scope, read with the
+   * legacy token. An empty scope retires that token for good.
+   */
+  async function legacyConnections(connection: typeof toolConnections.$inferSelect, actor: ActorInfo): Promise<OpenConnectorManagedConnection[]> {
+    const legacy = await legacyAuthorization(connection, actor);
+    if (!legacy) return [];
+    try {
+      const rows = await brokerRequest<OpenConnectorManagedConnection[]>(connection, actor, "/v1/connections", { authorization: legacy });
+      if (Array.isArray(rows) && rows.length) return rows;
+      await brokerLegacyUserToken?.retire(connection.companyId, actor.actorId!);
+    } catch {
+      // The legacy scope is a best-effort read; never fail the member's listing on it.
+    }
+    return [];
   }
 
   return {
@@ -338,8 +413,12 @@ export function createOpenConnectorAccounts(
 
     async openConnectorConnections(connectionId, actor) {
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
-      const list = await brokerRequest<OpenConnectorManagedConnection[]>(connection, actor, "/v1/connections");
-      if (!Array.isArray(list)) return [];
+      // AMB-561: a member reads with their own token (shared + their private accounts);
+      // anyone else reads with the company token (shared accounts only).
+      const viewer = await viewerAuthorization(connection, actor);
+      const current = await brokerRequest<OpenConnectorManagedConnection[]>(connection, actor, "/v1/connections", viewer ? { authorization: viewer } : {});
+      const list = [...(Array.isArray(current) ? current : []), ...await legacyConnections(connection, actor)];
+      if (!list.length) return [];
       // Enrich each account with the Pilibala-side binder (G3/G9); accounts bound outside
       // Pilibala or before attribution existed stay null (company connections).
       const binds = await db
@@ -366,7 +445,7 @@ export function createOpenConnectorAccounts(
         connection,
         actor,
         `/v1/connections/${service}/connect`,
-        { method: "POST", body: { ...(input.authorizationOptionIds?.length ? { authorizationOptionIds: input.authorizationOptionIds } : {}) } },
+        { method: "POST", body: { ...(input.authorizationOptionIds?.length ? { authorizationOptionIds: input.authorizationOptionIds } : {}) }, privateWhenPersonal: true },
         service,
       );
       if (typeof started?.authorizationUrl !== "string" || typeof started?.connectionRequestId !== "string") {
@@ -379,7 +458,13 @@ export function createOpenConnectorAccounts(
     async openConnectorConnectionRequest(connectionId, requestId, actor) {
       if (!/^[A-Za-z0-9-]{8,128}$/.test(requestId)) throw badRequest("Invalid connection request id");
       const connection = brokerConnectionRow(await getConnectionRow(connectionId));
-      const request = await brokerRequest<OpenConnectorConnectionRequest>(connection, actor, `/v1/connection-requests/${requestId}`);
+      // A member's request is owned by their subject (AMB-561); a shared-service
+      // request was started with the company token.
+      const viewer = await viewerAuthorization(connection, actor);
+      const request = await firstFound<OpenConnectorConnectionRequest>([
+        ...(viewer ? [() => brokerRequest<OpenConnectorConnectionRequest>(connection, actor, `/v1/connection-requests/${requestId}`, { authorization: viewer })] : []),
+        () => brokerRequest<OpenConnectorConnectionRequest>(connection, actor, `/v1/connection-requests/${requestId}`),
+      ]);
       if (!request || typeof request.status !== "string") throw unprocessable("The broker returned no connection request.");
       // The polling user closes the OAuth bind (G3); the appId is the new managed connection's id.
       if (request.status === "connected") await recordBrokerAccountBind(connection, request.service, request.appId, actor);
@@ -393,7 +478,7 @@ export function createOpenConnectorAccounts(
         connection,
         actor,
         `/v1/connections/${service}/connect/api-key`,
-        { method: "POST", body: { apiKey: input.apiKey, ...(input.extra ? { extra: input.extra } : {}), ...(input.comment ? { comment: input.comment } : {}) } },
+        { method: "POST", body: { apiKey: input.apiKey, ...(input.extra ? { extra: input.extra } : {}), ...(input.comment ? { comment: input.comment } : {}) }, privateWhenPersonal: true },
         service,
       );
       await recordBrokerAccountBind(connection, service, brokerAccountKey(connected, service), actor);
@@ -445,12 +530,15 @@ export function createOpenConnectorAccounts(
       if (binder !== actorUser && !isAdmin) {
         throw forbidden("Only the member who connected this account or an admin can disconnect it");
       }
-      const result = await brokerRequest<OpenConnectorManagedConnection>(
-        connection,
-        actor,
-        `/v1/connections/by-id/${encodeURIComponent(appId)}`,
-        { method: "DELETE" },
-      );
+      // A private account is reachable only through its member's token, an account
+      // bound before AMB-561 only through the legacy personal-scope token.
+      const path = `/v1/connections/by-id/${encodeURIComponent(appId)}`;
+      const [viewer, legacy] = await Promise.all([viewerAuthorization(connection, actor), legacyAuthorization(connection, actor)]);
+      const result = await firstFound<OpenConnectorManagedConnection>([
+        ...[viewer, legacy].filter((authorization): authorization is string => Boolean(authorization))
+          .map((authorization) => () => brokerRequest<OpenConnectorManagedConnection>(connection, actor, path, { method: "DELETE", authorization })),
+        () => brokerRequest<OpenConnectorManagedConnection>(connection, actor, path, { method: "DELETE" }),
+      ]);
       await db.delete(toolConnectionAccountBinds).where(and(
         eq(toolConnectionAccountBinds.companyId, connection.companyId),
         eq(toolConnectionAccountBinds.connectionId, connection.id),

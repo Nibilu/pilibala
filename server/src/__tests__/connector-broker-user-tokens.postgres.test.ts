@@ -3,7 +3,13 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { companies, companyMemberships, companySecrets, companySecretVersions, createDb } from "@pilibalaai/db";
 import { createConnectorBrokerUserTokens } from "../services/tool-access/connector-broker/user-tokens.js";
-import { connectorBrokerUserTokenSecretKey, scopeForUser } from "../services/tool-access/connector-broker/enrollment.js";
+import {
+  brokerSubjectForUser,
+  connectorBrokerLegacyUserTokenSecretKey,
+  connectorBrokerUserTokenSecretKey,
+  scopeForCompany,
+  scopeForUser,
+} from "../services/tool-access/connector-broker/enrollment.js";
 import { ConnectorBrokerClientError, type ConnectorBrokerClient, type ConnectorBrokerTokenSummary } from "../services/tool-access/connector-broker/broker-client.js";
 import { accessService, setMembershipAccessEndedListener } from "../services/access.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -11,8 +17,15 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 const support = await getEmbeddedPostgresTestSupport();
 const describePostgres = support.supported ? describe : describe.skip;
 
-function tokenSummary(input: { id: string; name: string; scope: string }): ConnectorBrokerTokenSummary {
-  return { id: input.id, name: input.name, scope: input.scope, allowConnect: true, createdAt: new Date().toISOString() };
+function tokenSummary(input: { id: string; name: string; scope: string; subjectId?: string }): ConnectorBrokerTokenSummary {
+  return {
+    id: input.id,
+    name: input.name,
+    scope: input.scope,
+    ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+    allowConnect: true,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 function fakeBroker() {
@@ -20,9 +33,9 @@ function fakeBroker() {
     baseUrl: "https://broker.example.test",
     health: vi.fn(async () => ({ ok: true as const })),
     listTokens: vi.fn(async (): Promise<ConnectorBrokerTokenSummary[]> => []),
-    createToken: vi.fn(async (input: { name: string; scope?: string; allowConnect?: boolean }) => ({
+    createToken: vi.fn(async (input: { name: string; scope?: string; subjectId?: string; allowConnect?: boolean }) => ({
       token: `oct_${randomUUID()}`,
-      record: tokenSummary({ id: randomUUID(), name: input.name, scope: input.scope ?? "" }),
+      record: tokenSummary({ id: randomUUID(), name: input.name, scope: input.scope ?? "", subjectId: input.subjectId }),
     })),
     revokeToken: vi.fn(async (id: string) => ({ id, revoked: true as const })),
   };
@@ -101,7 +114,7 @@ describePostgres("connector broker user tokens (AMB-516 G1)", () => {
     expect(await tokenRow(companyId, snapshot.userId)).toBeNull();
   });
 
-  it("mints one scoped allowConnect token into a server-only vault secret, idempotently across concurrent triggers", async () => {
+  it("mints one company-scope allowConnect token carrying the user's subject into a server-only vault secret, idempotently across concurrent triggers", async () => {
     env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
     const companyId = await seedCompany();
     const userId = await seedMember(companyId);
@@ -112,9 +125,10 @@ describePostgres("connector broker user tokens (AMB-516 G1)", () => {
       service.ensureUserEnrollment(companyId, userId, { trigger: "read" }),
       service.ensureUserEnrollment(companyId, userId, { trigger: "manual" }),
     ]);
-    const scope = scopeForUser(companyId, userId);
+    const scope = scopeForCompany(companyId);
+    const subjectId = brokerSubjectForUser(userId);
     expect(broker.createToken).toHaveBeenCalledTimes(1);
-    expect(broker.createToken).toHaveBeenCalledWith({ name: scope, scope, allowConnect: true });
+    expect(broker.createToken).toHaveBeenCalledWith({ name: scopeForUser(companyId, userId), scope, subjectId, allowConnect: true });
     expect(first.state).toBe("enrolled");
     expect(second.state).toBe("enrolled");
     expect(third.state).toBe("enrolled");
@@ -127,6 +141,8 @@ describePostgres("connector broker user tokens (AMB-516 G1)", () => {
     expect(meta.state).toBe("enrolled");
     expect(meta.tokenId).toBeTruthy();
     expect(meta.scope).toBe(scope);
+    expect(meta.subjectId).toBe(subjectId);
+    expect(first.subjectId).toBe(subjectId);
     // The token value never lands in the metadata; the value stays in the
     // encrypted version row and resolves only through the vault API.
     expect(JSON.stringify(stored!.providerMetadata)).not.toContain("oct_");
@@ -256,5 +272,62 @@ describePostgres("connector broker user tokens (AMB-516 G1)", () => {
     } finally {
       setMembershipAccessEndedListener(null);
     }
+  });
+  it("never revokes the company gateway token or another member's token while reconciling", async () => {
+    env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
+    const companyId = await seedCompany();
+    const userId = await seedMember(companyId);
+    const broker = fakeBroker();
+    const scope = scopeForCompany(companyId);
+    broker.listTokens.mockResolvedValue([
+      tokenSummary({ id: "company-token", name: scope, scope }),
+      tokenSummary({ id: "other-member", name: "other", scope, subjectId: brokerSubjectForUser(randomUUID()) }),
+      tokenSummary({ id: "stale-own", name: "own", scope, subjectId: brokerSubjectForUser(userId) }),
+    ]);
+    await build(broker).ensureUserEnrollment(companyId, userId, { trigger: "manual" });
+    expect(broker.revokeToken.mock.calls.map(([id]) => id)).toEqual(["stale-own"]);
+  });
+
+  it("upgrades a pre-subject personal-scope token once, keeping it as a read-only legacy token until retired", async () => {
+    env.PILIBALA_CONNECTOR_BROKER_ADMIN_TOKEN = "admin-secret";
+    const companyId = await seedCompany();
+    const userId = await seedMember(companyId);
+    const broker = fakeBroker();
+    const service = build(broker);
+    // Seed the AMB-516 state: an enrolled token in the personal scope.
+    const legacyScope = scopeForUser(companyId, userId);
+    broker.createToken.mockImplementationOnce(async (input) => ({
+      token: "oct_legacy_value",
+      record: tokenSummary({ id: "legacy-token", name: input.name, scope: legacyScope }),
+    }));
+    await service.ensureUserEnrollment(companyId, userId, { trigger: "manual" });
+    const seeded = await tokenRow(companyId, userId);
+    const seededMeta = (seeded!.providerMetadata as Record<string, any>).connectorBrokerUserToken;
+    seededMeta.scope = legacyScope;
+    delete seededMeta.subjectId;
+    await db.update(companySecrets).set({ providerMetadata: { connectorBrokerUserToken: seededMeta } }).where(eq(companySecrets.id, seeded!.id));
+    broker.listTokens.mockResolvedValue([tokenSummary({ id: "legacy-token", name: legacyScope, scope: legacyScope })]);
+    broker.revokeToken.mockClear();
+
+    const upgraded = await service.ensureUserEnrollment(companyId, userId, { trigger: "read" });
+    expect(upgraded).toMatchObject({ state: "enrolled", scope: scopeForCompany(companyId), subjectId: brokerSubjectForUser(userId) });
+    // The legacy token is not revoked: its scope's accounts are only reachable through it.
+    expect(broker.revokeToken).not.toHaveBeenCalled();
+    expect(await service.legacyUserTokenValue(companyId, userId)).toBe("oct_legacy_value");
+    expect(await service.ensureUserTokenValue(companyId, userId)).not.toBe("oct_legacy_value");
+    const [legacySecret] = await db.select().from(companySecrets).where(and(
+      eq(companySecrets.companyId, companyId),
+      eq(companySecrets.key, connectorBrokerLegacyUserTokenSecretKey(userId)),
+    ));
+    expect(legacySecret?.systemPurpose).toBe("connector_broker_user_token");
+
+    // Upgrading is one-shot: the next touch is a fast path.
+    broker.createToken.mockClear();
+    await service.ensureUserEnrollment(companyId, userId, { trigger: "read" });
+    expect(broker.createToken).not.toHaveBeenCalled();
+
+    await service.retireLegacyUserToken(companyId, userId);
+    expect(broker.revokeToken).toHaveBeenCalledWith("legacy-token");
+    expect(await service.legacyUserTokenValue(companyId, userId)).toBeNull();
   });
 });

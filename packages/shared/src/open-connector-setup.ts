@@ -90,6 +90,10 @@ export interface OpenConnectorManagedConnection {
    *  Absent/null for accounts bound outside Pilibala or before attribution existed
    *  (treated as company connections: only admins may disconnect them). */
   boundByUserId?: string | null;
+  /** AMB-561: broker-side visibility inside the company scope. `private` accounts are
+   *  visible only to `ownerSubjectId` (`user:<userId>`); `scope` accounts to every member. */
+  visibility?: "scope" | "private";
+  ownerSubjectId?: string;
   [key: string]: unknown;
 }
 
