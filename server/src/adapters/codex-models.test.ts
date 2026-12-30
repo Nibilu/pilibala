@@ -10,7 +10,7 @@ vi.mock("../config-file.js", () => ({
   readConfigFile: () => null,
 }));
 
-import { listCodexModels, refreshCodexModels, resetCodexModelsCacheForTests } from "./codex-models.js";
+import { listCodexCliModels, listCodexModels, refreshCodexCliModels, refreshCodexModels, resetCodexModelsCacheForTests } from "./codex-models.js";
 
 function writeCache(dir: string, payload: unknown): void {
   fs.writeFileSync(
@@ -127,5 +127,16 @@ describe("codex model discovery via the CLI models cache", () => {
 
     const refreshed = await refreshCodexModels();
     expect(refreshed.map((m) => m.id)).toContain("gpt-6-new");
+  });
+
+  it("refreshes the Codex CLI catalog without mixing in OpenAI API-only models", async () => {
+    writeCache(tempHome, { models: [cacheEntry({ slug: "gpt-5.5" })] });
+    expect((await listCodexCliModels()).map((model) => model.id)).toContain("gpt-5.5");
+
+    writeCache(tempHome, { models: [cacheEntry({ slug: "gpt-6-new" })] });
+    const refreshed = await refreshCodexCliModels();
+
+    expect(refreshed.map((model) => model.id)).toContain("gpt-6-new");
+    expect(refreshed.map((model) => model.id)).not.toContain("text-embedding-3-large");
   });
 });
