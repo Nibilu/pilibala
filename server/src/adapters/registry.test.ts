@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertValidAdapterLoginCapability } from "@pilibalaai/adapter-utils";
-import { listAdapterModels, listServerAdapters, requireServerAdapter } from "./registry.js";
+import { canRefreshAdapterModels, listAdapterModels, listServerAdapters, refreshAdapterModels, requireServerAdapter } from "./registry.js";
 import * as executionTarget from "@pilibalaai/adapter-utils/execution-target";
 import { BUILTIN_ADAPTER_TYPES } from "./builtin-adapter-types.js";
 import { QUALIFIED_ACPX_PROFILES, KIMI_DISTRIBUTION_CLOSURE_SHA256 } from "../vendor/pilibala-runner/index.js";
@@ -414,6 +414,24 @@ describe("provider-scoped adapter model catalogs", () => {
       expect(models.map(model => model.id)).toContain("plain/model");
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe("Codex model catalog refresh", () => {
+  it("uses the dynamic Codex catalog and its refresh hook", async () => {
+    const adapter = requireServerAdapter("codex_local");
+    const listModels = vi.spyOn(adapter, "listModels").mockResolvedValue([{ id: "cached-model", label: "Cached model" }]);
+    const refreshModels = vi.spyOn(adapter, "refreshModels"!).mockResolvedValue([{ id: "fresh-model", label: "Fresh model" }]);
+    try {
+      expect(canRefreshAdapterModels("codex_local")).toBe(true);
+      await expect(listAdapterModels("codex_local")).resolves.toEqual([{ id: "cached-model", label: "Cached model" }]);
+      await expect(refreshAdapterModels("codex_local")).resolves.toEqual([{ id: "fresh-model", label: "Fresh model" }]);
+      expect(listModels).toHaveBeenCalledOnce();
+      expect(refreshModels).toHaveBeenCalledOnce();
+    } finally {
+      listModels.mockRestore();
+      refreshModels.mockRestore();
     }
   });
 });

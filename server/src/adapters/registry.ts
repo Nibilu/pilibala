@@ -129,7 +129,7 @@ import {
   agentConfigurationDoc as openclawGatewayAgentConfigurationDoc,
   models as openclawGatewayModels,
 } from "@pilibalaai/adapter-openclaw-gateway";
-import { listCodexModels, refreshCodexModels } from "./codex-models.js";
+import { listCodexCliModels, listCodexModels, refreshCodexCliModels, refreshCodexModels } from "./codex-models.js";
 import { listCursorModels } from "./cursor-models.js";
 import {
   execute as piExecute,
@@ -388,8 +388,8 @@ const codexLocalAdapter: ServerAdapterModule = {
   sessionManagement: getAdapterSessionManagement("codex_local") ?? undefined,
   supportsToolRefreshOnResume: true,
   models: codexModels,
-  listModels: listCodexModels,
-  refreshModels: refreshCodexModels,
+  listModels: listCodexCliModels,
+  refreshModels: refreshCodexCliModels,
   supportsLocalAgentJwt: true,
   supportsInstructionsBundle: true,
   instructionsPathKey: "instructionsFilePath",
@@ -1256,7 +1256,6 @@ export function canRefreshAdapterModels(type: string): boolean {
   if (getDeclaredAdapterModels()?.[type]?.length) return false;
   const adapter = findActiveServerAdapter(type);
   if (adapter === claudeLocalAdapter) return canDiscoverClaudeModels();
-  if (adapter === codexLocalAdapter) return false;
   return Boolean(adapter?.refreshModels || adapter?.listModels);
 }
 
@@ -1265,10 +1264,6 @@ export async function listAdapterModels(type: string, provider?: string): Promis
   if (declaredModels) return declaredModels;
   const adapter = findActiveServerAdapter(type);
   if (!adapter) return [];
-  // The built-in Codex adapter's OpenAI discovery includes image, audio, and
-  // embedding models that Codex cannot run. Use its curated list; declared
-  // models above and custom adapter discovery remain authoritative.
-  if (adapter === codexLocalAdapter) return adapter.models ?? [];
   if (adapter.listModels) {
     // Fork (pre-2026-12-sync) semantics: the models route threads the user's
     // chosen provider through to adapter.listModels(provider) so per-provider
@@ -1285,7 +1280,6 @@ export async function listAdapterModels(type: string, provider?: string): Promis
 export async function refreshAdapterModels(type: string, provider?: string): Promise<{ id: string; label: string }[]> {
   const declaredModels = declaredModelsForAdapter(type);
   if (declaredModels) return declaredModels;
-  if (findActiveServerAdapter(type) === codexLocalAdapter) return listAdapterModels(type);
   const adapter = findActiveServerAdapter(type);
   if (!adapter) return [];
   if (adapter.refreshModels) {

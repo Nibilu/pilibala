@@ -104,6 +104,26 @@ function resolveOpenAiApiKey(): string | null {
   return configKey && configKey.length > 0 ? configKey : null;
 }
 
+/**
+ * Models that the Codex CLI itself advertises. Keep this separate from the
+ * OpenAI API catalog: `/v1/models` also contains non-text models that Codex
+ * cannot select in its model picker.
+ */
+function loadCodexCliModels(options?: { forceRefresh?: boolean }): AdapterModel[] {
+  return dedupeModels([
+    ...readCodexModelsCache({ forceRefresh: options?.forceRefresh === true }),
+    ...codexFallbackModels,
+  ]);
+}
+
+export function listCodexCliModels(): Promise<AdapterModel[]> {
+  return Promise.resolve(loadCodexCliModels());
+}
+
+export function refreshCodexCliModels(): Promise<AdapterModel[]> {
+  return Promise.resolve(loadCodexCliModels({ forceRefresh: true }));
+}
+
 async function fetchOpenAiModels(apiKey: string): Promise<AdapterModel[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), OPENAI_MODELS_TIMEOUT_MS);
