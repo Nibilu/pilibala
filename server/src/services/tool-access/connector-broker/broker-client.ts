@@ -25,6 +25,8 @@ export type ConnectorBrokerTokenSummary = {
   id: string;
   name: string;
   scope?: string;
+  /** AMB-561: member identity inside `scope`; absent on company and legacy tokens. */
+  subjectId?: string;
   allowConnect?: boolean;
   createdAt: string;
   lastUsedAt?: string;
@@ -68,6 +70,7 @@ export interface ConnectorBrokerClient {
   createToken(input: {
     name: string;
     scope?: string;
+    subjectId?: string;
     allowConnect?: boolean;
   }): Promise<ConnectorBrokerTokenCreation>;
   revokeToken(id: string): Promise<{ id: string; revoked: boolean }>;
@@ -121,6 +124,7 @@ function summarizeFromRecord(value: unknown): ConnectorBrokerTokenSummary {
     id,
     name,
     ...(typeof value.scope === "string" ? { scope: value.scope } : {}),
+    ...(typeof value.subjectId === "string" ? { subjectId: value.subjectId } : {}),
     ...(value.allowConnect === true ? { allowConnect: true } : {}),
     createdAt,
     ...(typeof value.lastUsedAt === "string" ? { lastUsedAt: value.lastUsedAt } : {}),
@@ -218,6 +222,7 @@ export function createConnectorBrokerClient(options: ConnectorBrokerClientOption
         body: JSON.stringify({
           name: input.name,
           ...(input.scope !== undefined ? { scope: input.scope } : {}),
+          ...(input.subjectId !== undefined ? { subjectId: input.subjectId } : {}),
           ...(input.allowConnect !== undefined ? { allowConnect: input.allowConnect } : {}),
         }),
       });

@@ -94,16 +94,26 @@ type EnrollmentRow = typeof connectorBrokerEnrollments.$inferSelect;
 
 type OperatorRef = { userId?: string | null; agentId?: string | null } | undefined;
 
-function scopeForCompany(companyId: string): string {
+/** The company's broker scope. Members share it; each member's private accounts are told apart by subject. */
+export function scopeForCompany(companyId: string): string {
   return `pilibala-${companyId.slice(0, 8)}`;
+}
+
+/**
+ * AMB-561 — the member identity (OpenConnector `subjectId`) a per-user token
+ * carries inside the company scope. The broker keeps a subject's private
+ * connections visible to that subject only.
+ */
+export function brokerSubjectForUser(userId: string): string {
+  return `user:${userId}`;
 }
 
 function tokenNameForCompany(companyId: string): string {
   return scopeForCompany(companyId);
 }
 
-// AMB-516 G1 — per-user broker scope. Each company user gets an independent
-// scope so broker-side attribution and authorization can be per person.
+// AMB-516 G1 — legacy per-user broker scope. Tokens minted before AMB-561
+// lived in their own scope; their connections stay readable until empty.
 export function scopeForUser(companyId: string, userId: string): string {
   return `pilibala-${companyId.slice(0, 8)}-u-${userId.slice(0, 8)}`;
 }
@@ -120,6 +130,11 @@ export function tokenNameForUser(companyId: string, userId: string): string {
  */
 export function connectorBrokerUserTokenSecretKey(userId: string): string {
   return normalizeSecretKey(`connector_broker_user_token_${userId}`);
+}
+
+/** Vault key of a user's pre-AMB-561 personal-scope token, kept read-only until that scope is empty. */
+export function connectorBrokerLegacyUserTokenSecretKey(userId: string): string {
+  return normalizeSecretKey(`connector_broker_legacy_user_token_${userId}`);
 }
 
 export function errorMessage(error: unknown): string {

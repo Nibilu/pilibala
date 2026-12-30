@@ -56,6 +56,11 @@ function buildService(overrides: {
   authzRows?: { status: string; services: string[] | null }[];
   /** G4: when set, wires the per-user broker token routing capability. */
   brokerUserTokenValue?: (companyId: string, userId: string) => Promise<string | null>;
+  /** AMB-561: wires the legacy personal-scope token capability. */
+  brokerLegacyUserToken?: {
+    value: (companyId: string, userId: string) => Promise<string | null>;
+    retire: (companyId: string, userId: string) => Promise<void>;
+  };
 } = {}) {
   const row = overrides.row === null ? null : overrides.row ?? brokerRow();
   const headers = overrides.headers === null ? {} : overrides.headers ?? { authorization: "Bearer broker-token" };
@@ -105,6 +110,7 @@ function buildService(overrides: {
     },
     fetchImpl: overrides.fetchImpl,
     brokerUserTokenValue: overrides.brokerUserTokenValue,
+    brokerLegacyUserToken: overrides.brokerLegacyUserToken,
   });
   return { service, audits, bindWrites, bindRows, updates };
 }
@@ -305,6 +311,126 @@ describe("G4 ownership-aware broker token routing", () => {
     const { service } = buildService({ fetchImpl });
     await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, userActor);
     expect(seen).toEqual(["Bearer broker-token"]);
+  });
+});
+
+describe("AMB-561 one company scope, many members", () => {
+  const userActor = { actorType: "user" as const, actorId: "user-1" };
+  const agentActor = { actorType: "agent" as const, actorId: "agent-1", managementContext: { responsibleUserId: "user-1" } as never };
+  const tokenDep = async () => "user-runtime-token";
+  const authOf = (init?: RequestInit) => String((init?.headers as Record<string, string>)?.authorization ?? "");
+  const bodyOf = (init?: RequestInit) => (init?.body ? JSON.parse(String(init.body)) : undefined);
+
+  it("marks a member's personal connect private and a shared-service connect scope-wide", async () => {
+    const seen: { auth: string; body: unknown }[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push({ auth: authOf(init), body: bodyOf(init) });
+      return jsonResponse({ success: true, data: { id: "app-1", service: "qq_mail" } });
+    });
+    const row = brokerRow({ config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp", brokerServiceOwnership: { tavily: "shared" } } });
+    const { service } = buildService({ row, fetchImpl, brokerUserTokenValue: tokenDep });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, userActor);
+    await service.connectOpenConnectorApiKey("gw-1", "tavily", { apiKey: "k" }, userActor);
+    await service.connectOpenConnectorCustomCredential("gw-1", "weixin_bot", { values: { botToken: "t" } }, userActor);
+    await service.startOpenConnectorOAuth("gw-1", "gmail", {}, userActor).catch(() => undefined);
+    expect(seen[0]).toEqual({ auth: "Bearer user-runtime-token", body: { apiKey: "k", visibility: "private" } });
+    expect(seen[1]).toEqual({ auth: "Bearer broker-token", body: { apiKey: "k" } });
+    expect(seen[2]!.body).toMatchObject({ visibility: "private" });
+    expect(seen[3]).toEqual({ auth: "Bearer user-runtime-token", body: { visibility: "private" } });
+  });
+
+  it("marks an authorized agent's connect private to the responsible user", async () => {
+    const seen: unknown[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(bodyOf(init));
+      return jsonResponse({ success: true, data: { id: "app-1", service: "qq_mail" } });
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, authzRows: [{ status: "active", services: null }] });
+    await service.connectOpenConnectorApiKey("gw-1", "qq_mail", { apiKey: "k" }, agentActor);
+    expect(seen).toEqual([{ apiKey: "k", visibility: "private" }]);
+  });
+
+  it("lists with the member's own token, so their private accounts appear next to the shared ones", async () => {
+    const seen: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(authOf(init));
+      return jsonResponse({ success: true, data: [
+        { id: "shared-1", service: "tavily", visibility: "scope" },
+        { id: "mine-1", service: "gmail", visibility: "private", ownerSubjectId: "user:user-1" },
+        { id: "mine-2", service: "gmail", visibility: "private", ownerSubjectId: "user:user-1" },
+      ] });
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, bindRows: [
+      { accountKey: "mine-1", boundByUserId: "user-1" },
+      { accountKey: "mine-2", boundByUserId: "user-1" },
+    ] });
+    const list = await service.openConnectorConnections("gw-1", userActor);
+    expect(seen).toEqual(["Bearer user-runtime-token"]);
+    expect(list.map((row) => row.id)).toEqual(["shared-1", "mine-1", "mine-2"]);
+  });
+
+  it("lists with the company token (shared accounts only) for agents and before enrollment", async () => {
+    const seen: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(authOf(init));
+      return jsonResponse({ success: true, data: [] });
+    });
+    const enrolled = buildService({ fetchImpl, brokerUserTokenValue: tokenDep });
+    await enrolled.service.openConnectorConnections("gw-1", agentActor);
+    const pending = buildService({ fetchImpl, brokerUserTokenValue: async () => null });
+    await pending.service.openConnectorConnections("gw-1", userActor);
+    expect(seen).toEqual(["Bearer broker-token", "Bearer broker-token"]);
+  });
+
+  it("keeps legacy personal-scope accounts listed, and retires the legacy token once that scope is empty", async () => {
+    let legacyRows = [{ id: "old-1", service: "gmail" }];
+    const fetchImpl = stubFetch((_url, init) => jsonResponse({ success: true, data:
+      authOf(init) === "Bearer legacy-token" ? legacyRows : [{ id: "mine-1", service: "gmail" }] }));
+    const retire = vi.fn(async () => undefined);
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, brokerLegacyUserToken: { value: async () => "legacy-token", retire } });
+    expect((await service.openConnectorConnections("gw-1", userActor)).map((row) => row.id)).toEqual(["mine-1", "old-1"]);
+    expect(retire).not.toHaveBeenCalled();
+    legacyRows = [];
+    expect((await service.openConnectorConnections("gw-1", userActor)).map((row) => row.id)).toEqual(["mine-1"]);
+    expect(retire).toHaveBeenCalledWith("co-1", "user-1");
+  });
+
+  it("polls a member's OAuth request with their token and falls back to the company token", async () => {
+    const seen: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(authOf(init));
+      return authOf(init) === "Bearer user-runtime-token"
+        ? jsonResponse({ success: false, errorCode: "connection_request_not_found", message: "Connection request not found." }, 404)
+        : jsonResponse({ success: true, data: { status: "initiated", service: "tavily" } });
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep });
+    const request = await service.openConnectorConnectionRequest("gw-1", "req-12345678", userActor);
+    expect(request.status).toBe("initiated");
+    expect(seen).toEqual(["Bearer user-runtime-token", "Bearer broker-token"]);
+  });
+
+  it("disconnects a private account with the member's token before trying the company token", async () => {
+    const seen: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(`${init?.method} ${authOf(init)}`);
+      return jsonResponse({ success: true, data: { id: "mine-1", service: "gmail" } });
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, bindRows: [{ accountKey: "mine-1", boundByUserId: "user-1" }] });
+    await service.disconnectOpenConnector("gw-1", "mine-1", userActor, {});
+    expect(seen).toEqual(["DELETE Bearer user-runtime-token"]);
+  });
+
+  it("falls back to the company token when the broker keeps disconnect administrator-only for member tokens", async () => {
+    const seen: string[] = [];
+    const fetchImpl = stubFetch((_url, init) => {
+      seen.push(authOf(init));
+      return authOf(init) === "Bearer user-runtime-token"
+        ? jsonResponse({ success: false, errorCode: "unauthorized", message: "no" }, 401)
+        : jsonResponse({ success: true, data: { id: "shared-1", service: "tavily" } });
+    });
+    const { service } = buildService({ fetchImpl, brokerUserTokenValue: tokenDep, bindRows: [{ accountKey: "shared-1", boundByUserId: "user-1" }] });
+    await service.disconnectOpenConnector("gw-1", "shared-1", userActor, {});
+    expect(seen).toEqual(["Bearer user-runtime-token", "Bearer broker-token"]);
   });
 });
 
@@ -722,12 +848,13 @@ describe("G10 §7 binding acceptance scenario baselines", () => {
     expect(fetchImpl.calls.map((call) => call.url.hostname)).toEqual(["broker.example", "broker.example"]);
   });
 
-  it("§7.2 pre-provisioned (2.3): a member sees the company-provisioned bot with zero input, served by the company credential", async () => {
+  it("§7.2 pre-provisioned (2.3): a member sees the company-provisioned bot with zero input, through the company scope", async () => {
     const shared = brokerRow({ config: { sourceTemplateKey: "open-connector", url: "https://broker.example/mcp", brokerServiceOwnership: { wecom_bot: "shared" } } });
     const fetchImpl = stubFetch((url, init) => {
       if (url.pathname === "/v1/connections") {
-        // The listing rides the company credential: the member provided nothing.
-        expect(String((init?.headers as Record<string, string>)?.authorization)).toBe("Bearer broker-token");
+        // AMB-561: the listing rides the member's own company-scope token, which the broker
+        // answers with every shared connection: the member provided nothing.
+        expect(String((init?.headers as Record<string, string>)?.authorization)).toBe("Bearer user-runtime-token");
         return jsonResponse({ success: true, data: [{ id: "app-company", service: "wecom_bot", status: "active" }] });
       }
       throw new Error(`unexpected broker call: ${url.pathname}`);
