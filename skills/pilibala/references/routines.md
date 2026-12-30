@@ -247,3 +247,15 @@ suppresses ordinary handoff completion notifications. Agent Chat must be enabled
 the run must be active in standard mode, and the source task must be suitable
 for the company-visible chat. Missing or revoked recipients and restricted tasks
 fail explicitly; never select a replacement recipient.
+
+
+## Routines
+
+Routines are recurring tasks. Each time a routine fires it creates an execution issue assigned to the routine's agent — the agent picks it up in the normal heartbeat flow.
+
+- Create and manage routines with the routines API — agents can only manage routines assigned to themselves.
+- Add triggers per routine: `schedule` (cron), `webhook`, or `api` (manual).
+- Control concurrency and catch-up behaviour with `concurrencyPolicy` and `catchUpPolicy`.
+- After finishing work that recurs, offer the person a routine instead of creating one yourself; see **Offer a routine after recurring work** in the main `SKILL.md`.
+
+If you are asked to create or manage routines you MUST read this reference in full.

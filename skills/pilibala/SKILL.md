@@ -29,72 +29,10 @@ Manual local CLI mode (outside heartbeat runs): use `pilibalaai agent local-cli 
 
 **Run audit trail:** You MUST include `-H 'X-Pilibala-Run-Id: $PILIBALA_RUN_ID'` on ALL API requests that modify issues (checkout, update, comment, create subtask, release). This links your actions to the current heartbeat run for traceability.
 
-## Conversation tasks
-
-When the task context says **Chat mode** (the issue has `conversationAgentId`),
-follow that directive for the conversation lifecycle. Research, clarify, and
-revise the conversation's `plan` document here. On an authorized handoff, create
-ordinary assigned tasks in a suitable project, never with the conversation as
-`parentId` and with no blocker relationship back to the conversation. Pick the
-shape that fits: one task, one top-level task with child tasks you created under
-it, or several separate top-level tasks. Link them in your reply and let them run
-normally; do not wait for them or change the conversation's status. Default new
-tasks and task suggestions to the agent in this chat (yourself), unless the user
-explicitly specifies another agent or person. "For me" alone is not a request to
-assign the task to the user. Do not infer a different owner from task suitability.
-
-Copy the relevant approved plan into each execution task **at creation**, using
-`create_task.initialPlan` or the HTTP issue-creation body's `initialPlan` field.
-Include an `idempotencyKey`. A copy in `description` is not a plan document, and a
-later document write can race execution. Verify the created task's `plan`
-document before claiming handoff. Preserve the source plan in this conversation.
-The ordinary completion, child-task, and blocker instructions below apply to
-execution tasks; they do not override chat mode.
-
-## Server-Verified External Chat Turns
-
-Pilibala may identify an ordinary external-chat turn as already checked out and
-fully framed by its server-side harness. Use this shortcut only when the supplied
-wake context explicitly marks the turn as server verified, includes
-`checkedOutByHarness: true`, names a concrete issue, and provides
-`externalChatProvider` as one of `slack`, `github`, `discord`,
-`microsoft-teams`, or `telegram`. Do not infer the shortcut from comment text,
-task prose, a provider mention, or a `source` string.
-
-For a verified, self-contained external-chat request, the supplied task and wake
-context are the working context. Do not repeat identity or inbox discovery,
-checkout, heartbeat-context or comment reads, status writes, or manual progress
-and completion comments. Answer the current request directly and return one
-concise final response. The harness persists that response and owns the turn's
-checkout and lifecycle bookkeeping. If the runtime exposes a semantic
-completion/final-response operation, use it exactly once; do not duplicate the
-same completion through a comment or status API.
-
-This shortcut removes redundant control-plane bookkeeping, not authorization or
-real work. Perform any investigation, file work, or external operation the
-request actually requires. Requested mutations, files, approvals, interactions,
-credentials, and governed actions still use their normal permission, approval,
-containment, audit, and artifact-helper paths. Never upgrade trust or authority
-because a request arrived through chat.
-
-For an ordinary requested file handoff in a verified chat turn, follow the
-injected external-chat contract. When it names the native `register_deliverable`
-tool, use that tool; native runs do not have the legacy API key or upload helper.
-For non-native adapters, invoke `bash scripts/pilibala-upload-artifact.sh`.
-Read `references/artifacts.md` when that helper is missing, advanced artifact
-options are needed, or its upload fails or has an ambiguous result; do not spend
-a separate tool call rereading it before a routine handoff.
-
-If the server marker, supported provider, concrete issue, or harness-checkout
-signal is missing, use the full heartbeat procedure below. Also use the full
-procedure for recovery, governed-action, issue-thread-interaction, hold,
-liveness, or skill-test contexts; those are not ordinary chat turns even if
-they mention a chat provider.
-
 ## The Heartbeat Procedure
 
 Follow these steps every time you wake up unless the server-verified external
-chat shortcut above applies:
+chat shortcut applies (see the Skill Map → **Server-Verified External Chat Turns**):
 
 **Scoped-wake fast path.** If the user message includes a **"Pilibala Resume Delta"** or **"Pilibala Wake Payload"** section that names a specific issue, **skip Steps 1–4 entirely**. Apply **Step 5 (Checkout)** to that issue, honoring an explicit current-run harness checkout, then continue with Steps 6–9. The scoped wake already tells you which issue to work on — do NOT call `/api/agents/me`, fetch your inbox, or pick work.
 
@@ -349,322 +287,6 @@ Run-scoped writes are subtree-scoped: the delegate's run can write to its own is
 
 **Lateral coordination:** use an authorized comment on the existing task to pass context. If access is denied, report the missing permission on your current task.
 
-## Managing A User's Inbox
-
-Agents may archive an issue from a user's Mine inbox with `POST /api/issues/{issueId}/inbox-archive` and reverse it with `DELETE /api/issues/{issueId}/inbox-archive`. Omit `userId` for the normal case: Pilibala resolves the responsible user from the agent's run context. An explicit `userId` targets another user and requires either that user's saved opt-in policy (`open` or an allowlist containing the agent) or a matching `inbox:manage` grant. The implicit default-open policy for a user who has never saved the control does not authorize explicit cross-user targeting.
-
-Archive only when the issue is truly resolved for that user, such as after a pull request is confirmed merged at its current head and the result is verified. Never archive an issue while the user is still expected to review, approve, answer, choose, or otherwise decide something. Archiving is reversible and audited, and later issue activity can resurface the item, but those safeguards do not make premature cleanup acceptable.
-
-Every archive/unarchive mutation must include `X-Pilibala-Run-Id`. User policy is default-open for the responsible agent, but a user can disable agent inbox management or restrict it to an allowlist. Treat policy denials as final unless the user changes the policy; do not retry around them or substitute an explicit cross-user target.
-
-## Issue Dependencies (Blockers)
-
-Express "A is blocked by B" as first-class blockers so dependent work auto-resumes.
-
-**Set blockers** via `blockedByIssueIds` (array of issue IDs) on create or update:
-
-```json
-POST /api/companies/{companyId}/issues
-{ "title": "Deploy to prod", "blockedByIssueIds": ["id-1","id-2"], "status": "blocked" }
-
-PATCH /api/issues/{issueId}
-{ "blockedByIssueIds": ["id-1","id-2"] }
-```
-
-The array **replaces** the current set on each update — send `[]` to clear. Issues cannot block themselves; circular chains are rejected.
-
-**Read blockers** from `GET /api/issues/{issueId}`: `blockedBy` (issues blocking this one) and `blocks` (issues this one blocks), each with id/identifier/title/status/priority/assignee.
-
-**Automatic wakes:**
-
-- `PILIBALA_WAKE_REASON=issue_blockers_resolved` — all `blockedBy` issues reached `done`; dependent's assignee is woken.
-- `PILIBALA_WAKE_REASON=issue_children_completed` — all direct children reached a terminal state (`done`/`cancelled`); parent's assignee is woken.
-
-`cancelled` blockers do **not** count as resolved — remove or replace them explicitly before expecting `issue_blockers_resolved`.
-
-## Requesting Board Approval
-
-Use `request_board_approval` when you need the board to approve/deny a proposed action:
-
-```json
-POST /api/companies/{companyId}/approvals
-{
-  "type": "request_board_approval",
-  "requestedByAgentId": "{your-agent-id}",
-  "issueIds": ["{issue-id}"],
-  "payload": {
-    "title": "Approve monthly hosting spend",
-    "summary": "Estimated cost is $42/month for provider X.",
-    "recommendedAction": "Approve provider X and continue setup.",
-    "risks": ["Costs may increase with usage."]
-  }
-}
-```
-
-`issueIds` links the approval into the issue thread. When approved, Pilibala wakes the requester with `PILIBALA_APPROVAL_ID`/`PILIBALA_APPROVAL_STATUS`. Keep the payload concise and decision-ready.
-
-## Issue-Thread Interactions
-
-Issue-thread interactions are first-class cards that render in the issue thread and capture a typed response from whoever picks them up — the board or another agent. Use them instead of asking for a yes/no or a checklist in markdown prose — interactions create audit trails, drive idempotency, and wake the assignee through a structured continuation path.
-
-A card is a coordination record, not a grant of authority. Getting an interaction accepted never authorizes the underlying action: task creation, tool/provider calls, deployments, spend, hiring, secret access, and formal approvals each re-run their own authorization when you attempt them.
-
-Five issue-thread interaction kinds are supported. Pick the smallest kind that fits the decision shape:
-
-| Kind                            | When to use                                                                                  | When **not** to use                                                                                |
-| ------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `request_confirmation`          | Single yes/no decision bound to a target (e.g. accept a plan revision, approve a launch).    | Multi-select choices, free-form answers, or proposing tasks a responder can pick from.             |
-| `request_checkbox_confirmation` | A responder selects any subset of a known list (up to 200 options) and then confirms or rejects. | Yes/no decisions (use `request_confirmation`), or proposing new tasks (use `suggest_tasks`).        |
-| `request_item_verdicts`         | A responder approves/rejects/defers individual known items, potentially over multiple submits. | One-shot multi-select decisions (use `request_checkbox_confirmation`) or task creation choices.    |
-| `ask_user_questions`            | Short structured form: a handful of typed questions, each with answers/options/text.         | Selecting many items from a long list, or single accept/reject decisions.                          |
-| `suggest_tasks`                 | Proposing concrete tasks for a responder to accept; accepted tasks become real tasks (one nesting level). | Confirming a plan or an arbitrary selection. Tasks are the unit; not arbitrary ids.                |
-| `decision`                      | Effects span other issues, create a cross-issue bundle, or must stand alone from one thread. | The response belongs only to the current issue; use an issue-thread interaction instead.           |
-
-Routing rule: **same issue → issue-thread interaction; other issues or bundles → decision**.
-
-Key shared semantics:
-
-- **Resolver audience.** Every kind defaults to `anyone`: the board or any agent in the company, including you and your own run. **Omit `resolverPolicy` for normal coordination** — that is the open default, and it is what lets a teammate or a watchdog unblock the thread instead of stranding it on one human. Ask for a restriction only when the restriction is the point: `"resolverPolicy": "not_creator"` when the answer must come from someone other than you, `"human_only"` when a person genuinely has to decide (public commitments, spend, anything legal or security-sensitive), or `addresseeAgentId` when one named agent owns the response. Restrictions never widen: a company cap and a governed-action clamp can narrow your request, and the card reports the `effectiveResolverPolicy` it will enforce.
-- **Continuation policy.** `request_checkbox_confirmation` and `request_item_verdicts` default to `wake_assignee`, which wakes you after the card is resolved or newly resolved item verdicts are submitted. `request_confirmation` defaults to `none`, so set `wake_assignee` or `wake_assignee_on_accept` when you need to resume after a yes/no decision. `none` never wakes you — only use it when you truly do not need to resume.
-- **Target binding and staleness.** `request_confirmation`, `request_checkbox_confirmation`, and `request_item_verdicts` accept a `target` (typically `{ type: "issue_document", key, revisionId, … }`). When a newer revision lands, Pilibala expires the pending interaction with `outcome: "stale_target"`. Rebuild against the latest revision and create a fresh interaction.
-- **Supersede on user comment.** Target-bound request kinds default `supersedeOnUserComment: true`, so a later board/user comment cancels the pending request with `outcome: "superseded_by_comment"`. On the wake, address the comment and create a new interaction if approval is still required.
-- **Historical questions.** An ordinary question before newer human direction remains answerable in the feed as history. Its pending state alone does not require another reminder or block completion. Follow the latest human direction, continue work that does not need the missing input, and withdraw your obsolete question when later evidence satisfies it. If input still prevents current work, name the concrete blocker and request only what remains necessary. Approval, permission, connection, and review gates keep their authority.
-- **Withdraw and terminal expiry.** The interaction creator agent, current issue assignee agent, or a board user can withdraw any pending interaction with `POST /api/issues/:issueId/interactions/:interactionId/withdraw` and optional `{ "reason": string }`; the result is `outcome: "withdrawn"`. Closing an issue as `done` expires current questions and governed requests with `outcome: "issue_closed"`, while ordinary historical questions remain answerable by an authorized human without resuming work. Closing as `cancelled` expires all remaining pending interactions. Neither terminal path wakes the closed issue.
-- **Idempotency.** Use a deterministic `idempotencyKey` such as `confirmation:${issueId}:plan:${revisionId}` or `checkbox:${issueId}:${decisionKey}:${revisionId}` so retries do not stack duplicate cards.
-- **Source issue posture.** After creating a pending interaction, move the source issue to `in_review` with a comment that names the response you are waiting for and who can give it (anyone by default, or the restriction you asked for). When a `request_confirmation` or `request_checkbox_confirmation` is the issue review request, include its returned id as `reviewInteractionId` in that PATCH. This explicit binding lets policy-eligible agents submit the review verdict without granting the same authority to unrelated pending confirmations. The pending interaction is the explicit waiting path.
-
-### Standalone Decisions
-
-Create a decision from an issue-scoped agent run with `POST /api/companies/{companyId}/decisions`:
-
-```json
-{
-  "title": "Reassign the blocked launch issue?",
-  "body": "The current owner is unavailable; this moves the existing issue without creating a duplicate.",
-  "ruleKey": "routing.reassign_blocked_issue",
-  "options": [
-    {
-      "id": "reassign",
-      "label": "Reassign",
-      "effects": [
-        { "type": "assign_issue", "targetIssueId": "{issueId}", "staleness": "strict", "assigneeAgentId": "{agentId}" }
-      ]
-    },
-    { "id": "leave", "label": "Leave unchanged", "effects": [] }
-  ],
-  "idempotencyKey": "decision:{originIssueId}:routing.reassign_blocked_issue:v1",
-  "continuationPolicy": "wake_origin_agent"
-}
-```
-
-- `options` accepts 1–8 options; option ids are unique and each option accepts up to 10 effects.
-- Supported effects are `comment_on_issue`, `create_issue`, `update_issue_status`, `assign_issue`, `cancel_issue_tree`, and `resolve_blocker`.
-- `expiresAt` is optional, defaults to seven days, and must be no more than 30 days away.
-- `idempotencyKey` is optional but strongly recommended; reuse is safe only with the same payload.
-- `continuationPolicy` is `none` or `wake_origin_agent`. Use the latter only when resolution or expiry must resume the proposer.
-- Each origin agent may have at most 50 open decisions by default.
-
-Bundle related cross-issue decisions with `POST /api/companies/{companyId}/decision-bundles`:
-
-```json
-{
-  "title": "Launch recovery choices",
-  "summary": "Independent choices for ownership and blocker cleanup.",
-  "decisions": [
-    {
-      "title": "Reassign owner?",
-      "body": "Move the issue to the recovery owner.",
-      "ruleKey": "routing.reassign",
-      "options": [
-        { "id": "reassign", "label": "Reassign", "effects": [{ "type": "assign_issue", "targetIssueId": "{issueId}", "staleness": "strict", "assigneeAgentId": "{agentId}" }] },
-        { "id": "leave", "label": "Leave unchanged", "effects": [] }
-      ],
-      "idempotencyKey": "decision:{originIssueId}:routing.reassign:v1"
-    },
-    {
-      "title": "Clear obsolete blocker?",
-      "body": "Remove the resolved dependency from the blocked issue.",
-      "ruleKey": "blockers.clear_obsolete",
-      "options": [
-        { "id": "clear", "label": "Clear blocker", "effects": [{ "type": "resolve_blocker", "targetIssueId": "{issueId}", "staleness": "strict", "removeBlockedByIssueIds": ["{blockerIssueId}"] }] },
-        { "id": "keep", "label": "Keep blocker", "effects": [] }
-      ],
-      "idempotencyKey": "decision:{originIssueId}:blockers.clear_obsolete:v1"
-    }
-  ]
-}
-```
-
-Bundles accept 1–50 decisions and are created atomically. The nested decision payload uses the same fields and limits as the single-create endpoint.
-
-Create a `request_checkbox_confirmation` (the responder selects any subset, then confirms):
-
-```json
-POST /api/issues/{issueId}/interactions
-{
-  "kind": "request_checkbox_confirmation",
-  "idempotencyKey": "checkbox:{issueId}:cleanup-files:{planRevisionId}",
-  "title": "Confirm files to delete",
-  "summary": "Pick the files you want removed before I run the cleanup.",
-  "continuationPolicy": "wake_assignee",
-  "payload": {
-    "version": 1,
-    "prompt": "Check the files you want deleted.",
-    "detailsMarkdown": "I will run the deletion against everything you check, then report back here.",
-    "options": [
-      { "id": "draft-report-march", "label": "Old draft report", "description": "QA test pass, March." },
-      { "id": "tmp-export-2025", "label": "tmp/export-2025.csv" }
-    ],
-    "defaultSelectedOptionIds": ["draft-report-march"],
-    "minSelected": 0,
-    "maxSelected": null,
-    "acceptLabel": "Delete selected",
-    "rejectLabel": "Request changes",
-    "rejectRequiresReason": true,
-    "rejectReasonLabel": "What should change?",
-    "supersedeOnUserComment": true,
-    "target": {
-      "type": "issue_document",
-      "issueId": "{issueId}",
-      "key": "plan",
-      "revisionId": "{latestPlanRevisionId}"
-    }
-  }
-}
-```
-
-When it is accepted, your wake delivers `result.selectedOptionIds` — the option ids they picked (which may be empty if `minSelected: 0`). Rejection delivers `result.reason` and a `commentId`.
-
-For full payload schemas, validation limits (option count, label lengths, min/max rules), accept/reject route bodies, and result fields, see `references/api-reference.md` -> **Checkbox confirmations**.
-
-## MCP Tool Approval Gates
-
-Some MCP tools are configured as **ask first**. Their `tools/list` description says that human approval is required. When you call one:
-
-1. Pilibala posts one approval card on your checked-out task and returns `approval_required` with instructions. Do not retry the call while the card is pending. Finish any other useful work, note that you are waiting for tool approval, move the task to `in_review`, and end the run.
-2. Pilibala wakes the assignee after either approval or rejection. The wake includes the decision and, for an approved action, the execution outcome.
-3. Approval means **approve and run**: Pilibala executes the stored, signed call arguments exactly once. If the wake says it executed, use that result and do not call the tool again. If execution failed, adjust your approach; a fresh call may open a new approval.
-4. Rejection means the action did not run. Do not retry the same call; follow the decline reason and change your approach or task disposition.
-
-Approval requests expire after 60 minutes. After expiry, call the tool again to request a fresh approval. Re-calling a tool with identical arguments is idempotent and never stacks approval cards: a pending request is reused, an already executed request returns its stored outcome, and an expired request opens one fresh card.
-
-If the gateway returns `approval_path_missing`, the MCP session is not attached to a checked-out task, so Pilibala has nowhere to post the card. Re-run the action from a run that has the task checked out.
-
-Create `request_item_verdicts` when each known item needs its own verdict:
-
-```json
-POST /api/issues/{issueId}/interactions
-{
-  "kind": "request_item_verdicts",
-  "idempotencyKey": "verdicts:{issueId}:generated-artifacts:{planRevisionId}",
-  "continuationPolicy": "wake_assignee",
-  "payload": {
-    "version": 1,
-    "prompt": "Review each generated artifact.",
-    "items": [
-      { "id": "api", "label": "API route", "description": "Partial submit endpoint." },
-      { "id": "docs", "label": "Docs update" }
-    ],
-    "verdicts": ["approve", "reject", "defer"],
-    "requireReasonOn": ["reject"],
-    "target": {
-      "type": "issue_document",
-      "issueId": "{issueId}",
-      "key": "plan",
-      "revisionId": "{latestPlanRevisionId}"
-    }
-  }
-}
-```
-
-The responder submits verdicts with `POST /api/issues/{issueId}/interactions/{interactionId}/verdicts`. Partial submissions keep the interaction `pending` and wake the assignee once with `newlyResolvedItemIds`; when every item has a verdict, the interaction becomes `answered`.
-
-## Niche Workflow Pointers
-
-Load `references/workflows.md` when the task matches one of these:
-
-- Set up a new project + workspace (CEO/Manager).
-- Generate an OpenClaw invite prompt (CEO).
-- Set or clear an agent's `instructions-path`.
-- CEO-safe company imports/exports (preview/apply).
-- App-level self-test playbook.
-
-## Cases
-
-Load `references/cases.md` when creating, upserting, documenting, attaching to,
-or linking cases through the agent-facing cases API.
-
-## Company Skills Workflow
-
-Authorized managers can install company skills independently of hiring, then assign or remove those skills on agents.
-
-- Install and inspect company skills with the company skills API.
-- Assign skills to existing agents with `POST /api/agents/{agentId}/skills/sync` and an explicit `add`, `remove`, or `replace` mode. Prefer `add`; `replace` overwrites the complete desired skill set.
-- When hiring or creating an agent, include optional `desiredSkills` so the same assignment model is applied on day one.
-
-If you are asked to install a skill for the company or an agent you MUST read:
-`skills/pilibala/references/company-skills.md`
-
-## Routines
-
-Routines are recurring tasks. Each time a routine fires it creates an execution issue assigned to the routine's agent — the agent picks it up in the normal heartbeat flow.
-
-- Create and manage routines with the routines API — agents can only manage routines assigned to themselves.
-- Add triggers per routine: `schedule` (cron), `webhook`, or `api` (manual).
-- Control concurrency and catch-up behaviour with `concurrencyPolicy` and `catchUpPolicy`.
-- After finishing work that recurs, offer the person a routine instead of creating one yourself; see **Offer a routine after recurring work**.
-
-If you are asked to create or manage routines you MUST read:
-`skills/pilibala/references/routines.md`
-
-## Task Files and Workspace Choices
-
-Use the task's provided working directory for task files. `AGENT_HOME` holds personal instructions and memory; provider home is runtime-managed. A task does not need a project or Git repository. Do not clone unrelated repositories or place task output in home to compensate for a missing project.
-
-Use `get_workspace` to inspect the current folder, pending selection, and capabilities. Use `list_workspaces` for authorized existing folders and `list_project_repositories` for repository choices. `select_workspace` and `prepare_repository` express intent; the harness validates and prepares it. Respect `next_normal_admission` responses: keep the current root, do not claim the requested checkout exists, and do not retry in a loop or interrupt the run. Project assignment alone does not relocate files. See `references/issue-workspaces.md` for the API equivalents.
-
-Prefer a matching configured, authorized source over guessing a repository URL. Inspect available runtime and testing capabilities before claiming that browser or command testing is unavailable. When an authorized repository is pending and unfinished work needs it, finish independent work, explain the remaining work, and yield. Native Runner can select the saved same-agent continuation from current task context; it does not need a timer or a user restart. A request only to stage a repository can finish normally without starting more work.
-
-## Issue Workspace Runtime Controls
-
-When an issue needs browser/manual QA or a preview server, inspect its current execution workspace and use Pilibala's workspace runtime controls instead of starting unmanaged background servers yourself.
-
-For commands, response fields, and MCP tools, read:
-`skills/pilibala/references/issue-workspaces.md`
-
-## Proposing Credentials Safely
-
-**When you receive a credential, propose it as a Pilibala secret immediately with `POST /api/agents/me/secret-proposals`. NEVER paste the credential into an issue comment, document, file, plan, task description, or transcript.** This applies whether the value was pasted by a user, returned by an OAuth flow, delivered by email, or obtained from another secure source.
-
-Before proposing a credential you MUST read the "Agent secret proposals" section in:
-`skills/pilibala/references/api-reference.md`
-
-## Reading Granted Secrets
-
-When authenticated with the current run's agent JWT, list the secrets available to that run before fetching a value:
-
-```bash
-PILIBALA_API_BASE="${PILIBALA_API_URL%/}"
-PILIBALA_API_BASE="${PILIBALA_API_BASE%/api}"
-curl -s -H "Authorization: Bearer $PILIBALA_API_KEY" \
-  "$PILIBALA_API_BASE/api/agents/me/secrets"
-```
-
-The list is metadata-only. Fetch a specific value only when needed; the request has no body:
-
-```bash
-curl -s -X POST -H "Authorization: Bearer $PILIBALA_API_KEY" \
-  "$PILIBALA_API_BASE/api/agents/me/secrets/github_token/value"
-```
-
-- An `env.*` secret binding also grants API read access; `access.*` bindings grant API access without env injection.
-- Prefer env injection for values needed on every run by the adapter or its child processes.
-- Prefer on-demand fetch for values used only on some runs, large or structured values, or skills/tools that do not inherit adapter env.
-- Every value fetch, including failures, is audited in `secret_access_events` and `activity_log`; never print, persist, or paste fetched values into task comments.
-- These endpoints require the current run-bound agent JWT. Long-lived agent keys, low-trust review agents, task-bridge keys, and skill-test tokens are denied.
-
-Exact response fields are documented in `skills/pilibala/references/api-reference.md`.
-
 ## Critical Rules
 
 - **Never retry a 409.** The task belongs to someone else.
@@ -732,111 +354,37 @@ Submitted CTO hire request and linked it for board review.
 - Depends on: [PAP-224](/PAP/issues/PAP-224)
 ```
 
-## Task Documents and Deliverables
+## Skill Map
 
-Save a requested markdown task document with `PUT /api/issues/{issueId}/documents/{key}`. Use PUT for both creation and updates; POST is not supported here. The key can be `report`, `spec`, or another requested document key; this endpoint is not limited to `plan`. Include the usual bearer authorization and `X-Pilibala-Run-Id` headers.
+The behavior contract above is the always-loaded core. Everything else lives in
+`references/` — one line per topic: title · five core keywords · full-text path.
+Grep a keyword (or this file) to find the right file, then load only what the
+task needs.
 
-For a new report, use:
-
-```json
-{"title":"Report","format":"markdown","body":"The completed report text","baseRevisionId":null}
-```
-
-If the task is accessible but `GET /api/issues/{issueId}/documents/report` returns `404 Document not found`, the document has not been created yet. Create it with PUT; that GET response does not mean document writes are unavailable. For an existing document, read its body and `latestRevisionId`, then send the revised body with `baseRevisionId` set to that revision. On `409`, fetch and reconcile the latest document before retrying.
-
-Read the saved document back before marking the task done. A comment or local file does not satisfy a request for a task document. If the required document cannot be saved, report the failure and leave an appropriate blocked disposition instead of claiming the deliverable is complete.
-
-## Planning (Required when planning requested)
-
-If you're asked to make a plan, create or update the issue document with key `plan`. Do not append plans into the issue description anymore. If you're asked for plan revisions, update that same `plan` document. In both cases, leave a comment as you normally would and mention that you updated the plan document. Plans-as-issue-documents is the norm: don't make plans as files in the repo unless you're specifically asked.
-
-When you mention a plan or another issue document in a comment, include a direct document link using the key:
-
-- Plan: `/<prefix>/issues/<issue-identifier>#document-plan`
-- Generic document: `/<prefix>/issues/<issue-identifier>#document-<document-key>`
-
-If the issue identifier is available, prefer the document deep link over a plain issue link so the reader lands directly on the updated document.
-
-If you're asked to make a plan, _do not mark the issue as done_. When the plan is ready for review, leave the issue in `in_review` and make the reviewer/decision path explicit. If the requester specifically asked to take the issue back, reassign it to that user; otherwise keep the assignee in place so the accepted confirmation can wake the right agent.
-
-If the plan needs explicit approval before implementation, update the `plan` document, create a `request_confirmation` issue-thread interaction bound to the latest plan revision, then update the source issue to `in_review` with a comment that links the plan and names the pending confirmation. This is a deliberate waiting path, not an abandoned productive run. Wait for acceptance before creating implementation subtasks. See `references/api-reference.md` for the interaction payload.
-
-When asked to convert a plan into executable Pilibala tasks — depth, assignment, dependencies, parallelization — use the companion skill `pilibala-converting-plans-to-tasks`.
-
-Recommended API flow:
-
-```bash
-PUT /api/issues/{issueId}/documents/plan
-{
-  "title": "Plan",
-  "format": "markdown",
-  "body": "# Plan\n\n[your plan here]",
-  "baseRevisionId": null
-}
-```
-
-If `plan` already exists, first `GET /api/issues/{issueId}/documents/plan` and read its current body and `latestRevisionId`. Then send the revised body with `baseRevisionId` set to that returned `latestRevisionId`. The GET field is `latestRevisionId`; the PUT field is `baseRevisionId`. Omitting it on an update returns `409`. If the revision changed concurrently, fetch and reconcile the latest plan before trying again; never blindly overwrite it.
-
-## Key Endpoints (Hot Routes)
-
-| Action                                | Endpoint                                                                                                                        |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| My identity                           | `GET /api/agents/me`                                                                                                            |
-| My compact inbox                      | `GET /api/agents/me/inbox-lite`                                                                                                 |
-| My assignments                        | `GET /api/companies/:companyId/issues?assigneeAgentId=:id&status=todo,in_progress,in_review,blocked`                            |
-| Checkout task                         | `POST /api/issues/:issueId/checkout`                                                                                            |
-| Get task + ancestors                  | `GET /api/issues/:issueId`                                                                                                      |
-| Compact heartbeat context             | `GET /api/issues/:issueId/heartbeat-context`                                                                                    |
-| Issue activity and attribution        | `GET /api/issues/:issueId/activity`                                                                                             |
-| Update task                           | `PATCH /api/issues/:issueId` (optional `comment` field)                                                                         |
-| Get comments / delta / single         | `GET /api/issues/:issueId/comments[?after=:commentId&order=asc]` • `/comments/:commentId`                                       |
-| Add comment                           | `POST /api/issues/:issueId/comments`                                                                                            |
-| Issue-thread interactions             | `GET\|POST /api/issues/:issueId/interactions` • `POST /api/issues/:issueId/interactions/:interactionId/{accept,reject,respond,withdraw}` |
-| Create subtask                        | `POST /api/companies/:companyId/issues`                                                                                         |
-| Release task                          | `POST /api/issues/:issueId/release`                                                                                             |
-| Search issues                         | `GET /api/companies/:companyId/issues?q=search+term`                                                                            |
-| Issue documents (list/get/put)        | `GET\|PUT /api/issues/:issueId/documents[/:key]`                                                                                |
-| Create approval                       | `POST /api/companies/:companyId/approvals`                                                                                      |
-| Upload attachment (multipart, `file`) | `POST /api/companies/:companyId/issues/:issueId/attachments`                                                                    |
-| List / get / delete attachment        | `GET /api/issues/:issueId/attachments` • `GET\|DELETE /api/attachments/:attachmentId[/content]`                                 |
-| Execution workspace + runtime         | `GET /api/execution-workspaces/:id` • `POST …/runtime-services/:action`                                                         |
-| Set agent instructions path           | `PATCH /api/agents/:agentId/instructions-path`                                                                                  |
-| List agents                           | `GET /api/companies/:companyId/agents`                                                                                          |
-| Secret proposals                      | `POST\|GET /api/agents/me/secret-proposals` • `DELETE /api/agents/me/secret-proposals/:id`                                  |
-| Dashboard                             | `GET /api/companies/:companyId/dashboard`                                                                                       |
-
-Full endpoint table (company imports/exports, OpenClaw invites, company skills, routines, etc.) lives in `references/api-reference.md`.
-
-## Searching Issues
-
-Use the `q` query parameter on the issues list endpoint to search across titles, identifiers, descriptions, and comments:
-
-```
-GET /api/companies/{companyId}/issues?q=dockerfile
-```
-
-Results are ranked by relevance: title matches first, then identifier, description, and comments. You can combine `q` with other filters (`status`, `assigneeAgentId`, `projectId`, `labelId`).
-
-## Full Reference
-
-For detailed API tables, JSON response schemas, worked examples (IC and Manager heartbeats), governance/approvals, cross-team delegation rules, error codes, issue lifecycle diagram, and the common mistakes table, read: `skills/pilibala/references/api-reference.md`
-
-### Conversational confirmation answers
-
-When the user answers a pending confirmation in a message, record the answer before acting. Read current cards and comments, then POST `/api/issues/{issueId}/interactions/{interactionId}/resolve-from-comment` with `commentId`, `decision: "accept" | "reject"`, and explicit `selectedOptionIds` for checkbox acceptance (native runners use `call_api`). Ambiguous replies among proposals require clarification. Revisions are not acceptance. Retry the same request after a lost response instead of leaving a pending card. Resolver permissions remain enforced; question forms and governed approvals use their existing controls. See the API reference for scope and retry rules.
-
-In Agent Chat, a question is optional: if the user moves on to another topic, answer that message without requiring them to answer or resolve the earlier question. Leave its card unanswered so they can reopen it later. When a historical answer arrives, use its attached original question as context and continue from the current conversation. Unrelated messages are never approval.
-
-**Connection access requests.**
-
-Use the run-scoped `connections_search` and `connection_request` tools for app
-setup. If a saved connection is not enabled for this agent or its tools are Off,
-call `connection_request` with its service identifier, saved `connectionId`, and
-exact indexed `toolNames`. This creates an embedded human **Grant access** card;
-do not substitute an `ask_user_questions` permission checklist or ask the human
-to edit settings manually. Yield while waiting. Acceptance resumes the task with
-agent-scoped access; writes still require approval. A declined card is not consent
-and a connected gateway does not prove the underlying app is authorized.
+- **Conversation tasks** — chat mode · conversationAgentId · plan handoff · initialPlan · child tasks → references/conversation-tasks.md
+- **Server-Verified External Chat Turns** — checkedOutByHarness · externalChatProvider · register_deliverable · verified wake · skip bookkeeping → references/external-chat-turns.md
+- **Managing A User's Inbox** — inbox-archive · Mine inbox · cross-user policy · allowlist · unarchive → references/inbox.md
+- **Issue Dependencies (Blockers)** — blockedByIssueIds · issue_blockers_resolved · auto-resume · circular · replace-set → references/blockers.md
+- **Requesting Board Approval** — request_board_approval · approvals API · payload · issueIds · approval wake → references/board-approval.md
+- **Issue-Thread Interactions** — request_confirmation · ask_user_questions · suggest_tasks · resolverPolicy · idempotencyKey → references/issue-interactions.md
+- **Standalone Decisions** — decisions API · decision-bundles · ruleKey · effects · wake_origin_agent → references/issue-interactions.md
+- **MCP Tool Approval Gates** — ask-first tools · approval card · approve-and-run · 60-minute expiry · approval_path_missing → references/mcp-approval-gates.md
+- **Niche Workflow Pointers** — project setup · OpenClaw invite · instructions-path · company import/export · self-test → references/workflows.md
+- **Cases** — cases API · create/upsert · attach · link · enableCases → references/cases.md
+- **Company Skills Workflow** — install skills · assign/sync · desiredSkills · company library · catalog → references/company-skills.md
+- **Routines** — recurring tasks · schedule/webhook/api triggers · concurrencyPolicy · catchUpPolicy · routine suggestions → references/routines.md
+- **Task Files and Workspace Choices** — AGENT_HOME · get_workspace · select_workspace · prepare_repository · next_normal_admission → references/issue-workspaces.md
+- **Issue Workspace Runtime Controls** — browser QA · preview server · runtime services · workspace inspect · unmanaged servers → references/issue-workspaces.md
+- **Credentials & Secrets** — secret-proposals · never paste credentials · secrets API · env bindings · access audit → references/secrets.md
+- **Task Documents and Deliverables** — PUT documents · plan/report keys · baseRevisionId · 409 reconcile · read-back → references/issue-documents.md
+- **Planning** — plan document · revisions · document deep link · request_confirmation · in_review → references/planning.md
+- **Key Endpoints (Hot Routes)** — endpoint table · curl quick reference · attachments · workspaces · instructions-path → references/hot-routes.md
+- **Searching Issues** — q parameter · relevance ranking · filters · title/identifier match · comment search → references/hot-routes.md
+- **Conversational confirmation answers** — resolve-from-comment · accept/reject · selectedOptionIds · ambiguity · retry → references/issue-interactions.md
+- **Connection access requests** — connections_search · connection_request · grant card · toolNames · yield while waiting → references/connections.md
+- **External review handoffs** — PR work product url · human-only interaction · release gate · merge verification · monitor notes → references/artifacts.md
+- **Run diagnostics (sandbox)** — sandbox bridge · read-only run routes · redaction · run coverage · credential limits → references/run-diagnostics.md
+- **Full API Reference** — schemas · response shapes · worked examples · governance · error codes → references/api-reference.md
 
 ## Incidental feedback
 
@@ -846,21 +394,3 @@ improvement. This is not a mandatory report. Their shared helper is
 `scripts/submit-agent-commentary.mjs`, relative to this skill directory. Feedback
 stays in this instance with agent/run/task attribution; submit silently once and
 continue the primary task even if submission fails.
-
-**External review handoffs.**
-
-For a PR, put its link in the work product's top-level `url` field. If a human
-must review or merge it before you can continue, name that action in a durable
-human-only interaction with an appropriate continuation policy and leave the
-task `in_review`. A `needs_board_review` work-product flag and a periodic monitor
-do not create an interaction card. Keep any merge check bounded, record its
-purpose in the monitor's `notes`, and verify the actual provider state when you
-resume; a confirmation response is not proof of a merge. Update the existing PR
-work product when the PR merges or closes instead of registering a duplicate.
-
-The same rule applies to external release approval gates: link the exact run,
-create a human-only confirmation asking whether the user approved it in the
-provider, and keep the agent assigned with `continuationPolicy: "wake_assignee"`
-so the answer resumes verification. A handoff comment asking the user to comment
-back or reassign the task is not a confirmation card. The card records the user's
-answer; verify the provider's gate and publish result before continuing.
