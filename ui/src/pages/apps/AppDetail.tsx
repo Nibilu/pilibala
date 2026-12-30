@@ -1230,7 +1230,7 @@ function StandardAppDetail({ renderActions, renderAgentSettings, renderConnectio
                 policies={policiesQuery.data?.policies ?? []}
                 catalog={catalog}
                 agents={agents}
-                canManage={grantsQuery.data?.capabilities.canConfigure === true}
+                canManage={(grantsQuery.data?.capabilities.canManageAccess ?? grantsQuery.data?.capabilities.canConfigure) === true}
                 onRemove={async (profileId) => {
                   await toolsApi.deleteProfile(profileId);
                   await Promise.all([profilesQuery.refetch(), policiesQuery.refetch()]);

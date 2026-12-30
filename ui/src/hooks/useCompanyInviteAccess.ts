@@ -47,3 +47,32 @@ export function useCanInviteCompanyMembers(enabled = true): boolean {
   });
   return enabled && canInviteCompanyMembers(company?.selectedCompanyId, boardAccess.data);
 }
+
+/**
+ * Whether the board is an owner or admin of `companyId` (or a local implicit
+ * board / instance admin). Mirrors the server rule for company-wide gateways
+ * such as the OpenConnector broker (AMB-561): only these roles may remove the
+ * gateway or change who can use it. The server stays authoritative.
+ */
+export function canAdministerCompany(
+  companyId: string | null | undefined,
+  boardAccess: CurrentBoardAccess | undefined,
+): boolean {
+  if (!boardAccess) return false;
+  if (boardAccess.source === "local_implicit" || boardAccess.isInstanceAdmin) return true;
+  if (!companyId) return false;
+  const membership = boardAccess.memberships?.find(
+    (item) => item.companyId === companyId && item.status === "active",
+  );
+  return membership?.membershipRole === "owner" || membership?.membershipRole === "admin";
+}
+
+export function useCanAdministerCompany(): boolean {
+  const company = useOptionalCompany();
+  const boardAccess = useQuery({
+    queryKey: queryKeys.access.currentBoardAccess,
+    queryFn: () => accessApi.getCurrentBoardAccess(),
+    staleTime: 30_000,
+  });
+  return canAdministerCompany(company?.selectedCompanyId, boardAccess.data);
+}

@@ -113,6 +113,35 @@ if (!support.supported) console.warn(`OpenConnector member route tests unavailab
     expect(f.brokerCalls.at(-1)?.authorization).toBe("Bearer company-gateway-token");
   });
 
+  it("makes who can use the broker gateway owner/admin-only: an operator sees it read-only like a viewer", async () => {
+    const f = await fixture();
+    // Give both roles profile management too, so only the gateway rule can refuse the operator.
+    for (const role of ["operator", "admin"] as const) {
+      await db.insert(principalPermissionGrants).values({ companyId: f.company.id, principalType: "user", principalId: f.users[role], permissionKey: "tools:manage_profiles" });
+    }
+    const operator = await f.http("operator").get(`${f.base}/grants`).expect(200);
+    expect(operator.body.capabilities).toMatchObject({ canConfigure: true, canManageAccess: false, canRemove: false });
+    const operatorOrgGrant = operator.body.grants.find((grant: { kind: string }) => grant.kind === "organization");
+    expect(operatorOrgGrant.capabilities).toMatchObject({ canEditAudience: false, canRevoke: false });
+    const admin = await f.http("admin").get(`${f.base}/grants`).expect(200);
+    expect(admin.body.capabilities).toMatchObject({ canManageAccess: true });
+    expect(admin.body.grants.find((grant: { kind: string }) => grant.kind === "organization").capabilities).toMatchObject({ canEditAudience: true });
+
+    const humans = await f.http("operator").put(`${f.base}/grants/${operatorOrgGrant.id}/members`).send({ memberUserIds: [f.users.operator] });
+    expect(humans.status).toBe(403);
+    expect(humans.body.error).toMatch(/owner or admin can change who can use the OpenConnector broker/);
+    const agentsChange = await f.http("operator").post(`/api/companies/${f.company.id}/tools/apps/${f.connection.id}/finish`)
+      .send({ enabledCatalogEntryIds: [], askFirstCatalogEntryIds: [], access: "all_agents" });
+    expect(agentsChange.status).toBe(403);
+    expect(agentsChange.body.error).toMatch(/owner or admin can change who can use the OpenConnector broker/);
+    const installs = await f.http("operator").put(`${f.base}/installs`).send({ installs: [{ targetType: "company", targetId: f.company.id }] });
+    expect(installs.status).toBe(403);
+    const revoke = await f.http("operator").delete(`${f.base}/grants/${operatorOrgGrant.id}`);
+    expect(revoke.status).toBe(403);
+
+    await f.http("admin").put(`${f.base}/grants/${operatorOrgGrant.id}/members`).send({ memberUserIds: [f.users.operator] }).expect(200);
+  });
+
   it("lets only an owner or admin remove the company-wide broker gateway", async () => {
     const f = await fixture();
     const operatorCaps = await f.http("operator").get(`${f.base}/grants`).expect(200);

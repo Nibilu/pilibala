@@ -8,7 +8,7 @@ import { openConnectorServiceParam, openConnectorOAuthStartSchema, openConnector
 import { aggregatorAppsSyncSchema, aggregatorAppsRefreshSchema, arcadeDiscoverySetupSchema } from "@pilibalaai/shared/aggregator-apps";
 import { Router, type Request, type Response } from "express";
 import type { Db } from "@pilibalaai/db";
-import { agents, companies, connectionGrants, issues, issueThreadInteractions, toolConnectionInstalls, toolMcpAppViews } from "@pilibalaai/db";
+import { agents, companies, connectionGrants, issues, issueThreadInteractions, toolConnectionInstalls, toolMcpAppViews, toolProfileBindings, toolProfiles } from "@pilibalaai/db";
 import { and, eq, or } from "drizzle-orm";
 import {
   APP_STORE_DEFINITIONS,
@@ -645,6 +645,36 @@ export function toolAccessRoutes(
     return membership.unrestricted || (membership.isActive && (membership.role === "owner" || membership.role === "admin"));
   }
 
+  /**
+   * AMB-561: who may use the company-wide OpenConnector broker gateway (its human
+   * audience and its agent access) is owner/admin-only, like removing it. Other
+   * connections keep the ordinary creator-or-manager rule.
+   */
+  const canManageToolConnectionAccess = canRemoveToolConnection;
+  const BROKER_GATEWAY_ACCESS_DENIAL = "Only a company owner or admin can change who can use the OpenConnector broker, because every member's accounts use it.";
+
+  function assertMayManageToolConnectionAccess(req: Request, connection: { companyId: string; transport?: string | null; config?: Record<string, unknown> | null }) {
+    if (!canManageToolConnectionAccess(req, connection)) throw forbidden(BROKER_GATEWAY_ACCESS_DENIAL);
+  }
+
+  /** The agent access the app-gallery profile currently grants, in the finish route's request shape. */
+  async function currentAppProfileAccess(companyId: string, connectionId: string): Promise<"all_agents" | Set<string>> {
+    const [profile] = await db.select({ id: toolProfiles.id }).from(toolProfiles)
+      .where(and(eq(toolProfiles.companyId, companyId), eq(toolProfiles.profileKey, `app:${connectionId}`))).limit(1);
+    if (!profile) return new Set();
+    const bindings = await db.select({ targetType: toolProfileBindings.targetType, targetId: toolProfileBindings.targetId })
+      .from(toolProfileBindings)
+      .where(and(eq(toolProfileBindings.companyId, companyId), eq(toolProfileBindings.profileId, profile.id)));
+    if (bindings.some((binding) => binding.targetType === "company")) return "all_agents";
+    return new Set(bindings.filter((binding) => binding.targetType === "agent").map((binding) => binding.targetId));
+  }
+
+  function sameAgentAccess(current: "all_agents" | Set<string>, requested: "all_agents" | { agentIds: string[] }) {
+    if (current === "all_agents" || requested === "all_agents") return current === requested;
+    const next = new Set(requested.agentIds);
+    return next.size === current.size && [...next].every((id) => current.has(id));
+  }
+
   async function assertToolConnectionConfigureAccess(
     req: Request,
     connection: { companyId: string; createdByUserId?: string | null },
@@ -779,6 +809,7 @@ export function toolAccessRoutes(
     return {
       canConfigure,
       canRemove: canConfigure && canRemoveToolConnection(req, connection),
+      canManageAccess: canConfigure && canManageToolConnectionAccess(req, connection),
       management: manage,
       usage,
       canCreateOrganizationGrant: canConfigure,
@@ -800,14 +831,16 @@ export function toolAccessRoutes(
    */
   function describeGrantCapabilities(
     grant: { kind: string; subjectUserId: string | null; createdByUserId: string | null },
-    context: { userId: string | null; isManager: boolean; mutationCapable: boolean },
+    context: { userId: string | null; isManager: boolean; mutationCapable: boolean; canManageAccess?: boolean },
   ) {
     if (!context.mutationCapable) return { canRevoke: false, canEditAudience: false };
     const isOwnGrant = Boolean(context.userId && grant.subjectUserId === context.userId);
     const isGrantCreator = Boolean(context.userId && grant.createdByUserId === context.userId);
+    // Absent means the connection has no narrower access rule (everything but the broker gateway).
+    const mayManageAccess = context.canManageAccess !== false;
     return {
-      canRevoke: isOwnGrant || isGrantCreator || context.isManager,
-      canEditAudience: grant.kind === "organization" && (isGrantCreator || context.isManager),
+      canRevoke: isOwnGrant || (mayManageAccess && (isGrantCreator || context.isManager)),
+      canEditAudience: mayManageAccess && grant.kind === "organization" && (isGrantCreator || context.isManager),
     };
   }
 
@@ -1748,6 +1781,12 @@ export function toolAccessRoutes(
     const companyId = req.params.companyId as string;
     const existing = await svc.getConnection(req.params.connectionId as string, companyId);
     await assertToolConnectionConfigureAccess(req, existing);
+    // Action permissions stay with connection managers; changing which agents
+    // may use the broker gateway is owner/admin-only.
+    if (!canManageToolConnectionAccess(req, existing)
+      && !sameAgentAccess(await currentAppProfileAccess(companyId, existing.id), req.body.access)) {
+      throw forbidden(BROKER_GATEWAY_ACCESS_DENIAL);
+    }
     const result = await svc.finishGalleryAppConnection(companyId, existing.id, req.body, connectionRequestActor(req));
     await logActivity(db, {
       companyId,
@@ -2026,6 +2065,7 @@ export function toolAccessRoutes(
       userId: connectionRequestUserId(req) ?? null,
       isManager: await isToolConnectionManagerQuiet(req, connection.companyId),
       mutationCapable: membership.unrestricted || (membership.isActive && !membership.isViewer),
+      canManageAccess: canManageToolConnectionAccess(req, connection),
     };
     // A regular member has no reason to browse coworkers' personal identities;
     // the manager kill switch does. Filtering here rather than in the UI keeps
@@ -2066,6 +2106,7 @@ export function toolAccessRoutes(
       if (!target) throw notFound("Connection grant not found");
       const isGrantCreator = Boolean(connectionRequestUserId(req) && target.createdByUserId === connectionRequestUserId(req));
       if (!isGrantCreator) await assertToolConnectionConfigureAccess(req, connection);
+      assertMayManageToolConnectionAccess(req, connection);
       const memberUserIds = req.body.memberUserIds as string[];
       const grant = await svc.replaceConnectionGrantMembers(
         connection.id,
@@ -2123,6 +2164,7 @@ export function toolAccessRoutes(
       && (grantToRevoke.subjectUserId === connectionRequestUserId(req) || grantToRevoke.createdByUserId === connectionRequestUserId(req)),
     );
     if (!canRevokeOwnGrant) await assertToolConnectionConfigureAccess(req, connection);
+    if (grantToRevoke?.subjectUserId !== connectionRequestUserId(req)) assertMayManageToolConnectionAccess(req, connection);
     const grant = await svc.revokeConnectionGrant(connection.id, req.params.grantId as string, connectionRequestActor(req));
     await logActivity(db, {
       companyId: connection.companyId,
@@ -2263,6 +2305,7 @@ export function toolAccessRoutes(
         ...requestedInstalls.filter((install) => !existingKeys.has(`${install.targetType}:${install.targetId}`)),
         ...existingInstalls.filter((install) => !requestedKeys.has(`${install.targetType}:${install.targetId}`)),
       ];
+      if (changedInstalls.length > 0) assertMayManageToolConnectionAccess(req, connection);
       if (changedInstalls.some((install) => install.targetType === "company")) {
         await assertToolConnectionConfigureAccess(req, connection);
       }

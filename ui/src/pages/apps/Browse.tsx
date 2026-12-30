@@ -87,6 +87,7 @@ import { agentsApi } from "@/api/agents";
 import { AgentAvatar, type AvatarAgent } from "@/components/AgentAvatar";
 import { QueryErrorState, queryViewKind, useQueryView } from "@/components/QueryView";
 import { accessApi } from "@/api/access";
+import { useCanAdministerCompany } from "@/hooks/useCompanyInviteAccess";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -130,6 +131,7 @@ import {
 } from "./app-connect-policy";
 import {
   ConnectionOwnerIdentity,
+  isOpenConnectorBrokerGateway,
   connectionDisplayNameForOwner,
   connectionOwnerProfile,
   type ConnectionOwnerProfile,
@@ -1753,9 +1755,14 @@ function ConnectionAccountRow({
     owner,
   );
   const account = aiDefaults?.accountForConnection(connection);
+  // AMB-561: the company-wide OpenConnector gateway's access and removal are
+  // owner/admin-only; other members open its settings read-only.
+  const canAdministerCompany = useCanAdministerCompany();
+  const gatewayLocked = isOpenConnectorBrokerGateway(connection) && !canAdministerCompany;
+  const gatewayLockedReason = "Only a company owner or admin can change this company-wide connection";
 
   return (
-    <ConnectionAccountRowLayout state={state} accountName={accountName} owner={owner}
+    <ConnectionAccountRowLayout state={state} accountName={accountName} owner={owner} connection={connection}
       afterName={account?.isDefault ? <AiDefaultCrown account={account} /> : undefined}
       details={<>{details}{account?.isDefault && account.status !== "connected" && <p className="text-xs text-destructive">Default unavailable</p>}{discovery?.discovery.message || discovery?.sync.status === "error" ? <p className="text-xs text-muted-foreground" role="status">{discovery.discovery.message ?? discovery.sync.error}</p> : null}</>}
       openLabel={`Open ${accountName} permissions`} onOpen={() => onNavigate(`/apps/${connection.id}/permissions`)}>
@@ -1793,6 +1800,8 @@ function ConnectionAccountRow({
             {account?.canSetDefault && aiDefaults && !aiDefaults.accounts.error && <AiDefaultMenuItem account={account}
               pending={aiDefaults.pending(account.provider)} onSelect={() => aiDefaults.choose(account)} />}
             <DropdownMenuItem
+              disabled={gatewayLocked}
+              title={gatewayLocked ? gatewayLockedReason : undefined}
               onSelect={() => onNavigate(`/apps/${connection.id}/permissions`)}
             >
               Permissions
@@ -1804,7 +1813,7 @@ function ConnectionAccountRow({
             {row.slug === "arcade" && onConfigureArcade ? <DropdownMenuItem onSelect={onConfigureArcade}>{discovery?.discovery.availability === "setup_required" ? "Set up account sync" : "Account sync settings"}</DropdownMenuItem> : null}
             {row.slug === "executor" && onConfigureExecutor ? <DropdownMenuItem onSelect={onConfigureExecutor}>Console URL</DropdownMenuItem> : null}
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+            <DropdownMenuItem variant="destructive" disabled={gatewayLocked} title={gatewayLocked ? gatewayLockedReason : undefined} onSelect={onRemove}>
               <Trash2 />
               Remove connection
             </DropdownMenuItem>
@@ -1815,8 +1824,8 @@ function ConnectionAccountRow({
 }
 
 /** Shared presentation for native and aggregator-backed accounts. */
-function ConnectionAccountRowLayout({ state, accountName, afterName, owner, source, details, openLabel, onOpen, children }: {
-  state: ConnectionState; accountName: string; owner?: ConnectionOwnerProfile | null; source?: ReactNode; details?: ReactNode;
+function ConnectionAccountRowLayout({ state, accountName, afterName, owner, connection, source, details, openLabel, onOpen, children }: {
+  state: ConnectionState; accountName: string; owner?: ConnectionOwnerProfile | null; connection?: ToolConnection; source?: ReactNode; details?: ReactNode;
   afterName?: ReactNode;
   openLabel: string; onOpen: () => void; children: ReactNode;
 }) {
@@ -1850,7 +1859,7 @@ function ConnectionAccountRowLayout({ state, accountName, afterName, owner, sour
 
       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          {source ?? <ConnectionOwnerIdentity owner={owner ?? null} />}
+          {source ?? <ConnectionOwnerIdentity owner={owner ?? null} connection={connection} />}
         </div>
         {children}
       </div>

@@ -451,7 +451,7 @@ export function Connections() {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <ConnectionOwnerIdentity owner={row.owner} />
+                        <ConnectionOwnerIdentity owner={row.owner} connection={connection} />
                       </td>
                       <td className="px-4 py-3">
                         <span

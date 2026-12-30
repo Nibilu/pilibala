@@ -130,7 +130,7 @@ function AgentAccessSection({
   onSave: (next: AccessDraft) => void;
 }) {
   const liveAgents = useMemo(() => agents.filter((agent) => agent.status !== "terminated"), [agents]);
-  const canManage = capabilities?.canConfigure ?? false;
+  const canManage = capabilities?.canManageAccess ?? capabilities?.canConfigure ?? false;
   const editableAgentIds = capabilities?.editableAgentIds;
   const selectableAgents = useMemo(() => {
     if (!editableAgentIds) return liveAgents;
