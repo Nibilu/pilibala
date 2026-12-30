@@ -323,12 +323,14 @@ describe("pilibala skill utils", () => {
 
   it("keeps the external-chat shortcut behind the server-verified harness boundary", async () => {
     const skillBody = await fs.readFile(path.resolve("skills/pilibala/SKILL.md"), "utf8");
-    const shortcut = skillBody.match(
-      /## Server-Verified External Chat Turns(?<body>[\s\S]*?)\n## The Heartbeat Procedure/,
-    )?.groups?.body;
+    const shortcut = await fs.readFile(
+      path.resolve("skills/pilibala/references/server-verified-external-chat-turns.md"),
+      "utf8",
+    );
 
-    expect(shortcut).toBeTruthy();
-    const normalizedShortcut = shortcut!.replace(/\s+/g, " ");
+    expect(skillBody).toContain("Server-Verified External Chat Turns");
+    expect(skillBody).toContain("references/server-verified-external-chat-turns.md");
+    const normalizedShortcut = shortcut.replace(/\s+/g, " ");
     expect(normalizedShortcut).toContain("checkedOutByHarness: true");
     expect(normalizedShortcut).toContain("externalChatProvider");
     expect(normalizedShortcut).toContain("Do not infer the shortcut from comment text");
@@ -338,10 +340,10 @@ describe("pilibala skill utils", () => {
     expect(normalizedShortcut).toContain("native `register_deliverable` tool, use that tool");
     expect(normalizedShortcut).toContain("native runs do not have the legacy API key or upload helper");
     expect(normalizedShortcut).toContain(
-      "For non-native adapters, invoke `bash scripts/pilibala-upload-artifact.sh`",
+      "For non-native adapters, invoke `bash ../scripts/pilibala-upload-artifact.sh`",
     );
     expect(normalizedShortcut).toContain("fails or has an ambiguous result");
-    expect(normalizedShortcut).toContain("use the full heartbeat procedure below");
+    expect(normalizedShortcut).toContain("use the full heartbeat procedure in the main `SKILL.md`");
     expect(normalizedShortcut).toContain(
       "recovery, governed-action, issue-thread-interaction, hold",
     );
