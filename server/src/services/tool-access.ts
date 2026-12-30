@@ -903,7 +903,11 @@ export function toolAccessService(
   };
   const catalogReader = createToolCatalogReader(db, options, now, getConnectionRow, refreshCatalog, toCatalogEntryForConnection);
   const listAppsNeedingAttention = createToolAppAttention(db, now);
-  const openConnectorAccounts = createOpenConnectorAccounts(db, { audit, resolveCredentialHeaders, getConnectionRow, brokerUserTokenValue: (companyId, userId) => connectorBrokerUserTokensService.ensureUserTokenValue(companyId, userId) });
+  const openConnectorAccounts = createOpenConnectorAccounts(db, { audit, resolveCredentialHeaders, getConnectionRow, brokerUserTokenValue: (companyId, userId) => connectorBrokerUserTokensService.ensureUserTokenValue(companyId, userId),
+    brokerLegacyUserToken: {
+      value: (companyId, userId) => connectorBrokerUserTokensService.legacyUserTokenValue(companyId, userId),
+      retire: (companyId, userId) => connectorBrokerUserTokensService.retireLegacyUserToken(companyId, userId),
+    } });
   const aggregatorAccounts = createAggregatorAccounts(db, { options, secrets, audit, credentials: credentialAccess, getConnectionRow, requestRemoteHttpEndpoint, remoteTools: catalogDiscovery.remoteTools, listBrokerConnections: (connectionId, actor) => openConnectorAccounts.openConnectorConnections(connectionId, actor) });
   const oauthState = createOAuthStateStore(db);
   const { peekOAuthState } = oauthState;

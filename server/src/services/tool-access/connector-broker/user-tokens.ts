@@ -1,10 +1,18 @@
 /**
- * AMB-516 G1 — per-user OpenConnector Broker scope + token auto-allocation.
+ * AMB-516 G1 / AMB-561 — per-user OpenConnector Broker token auto-allocation.
  *
- * Every company user gets an independent broker scope
- * (`pilibala-<companyId8>-u-<userId8>`, see `scopeForUser`). The first touch
- * of a connector surface by that user mints their scoped runtime token
- * (`allowConnect`) idempotently. The token value is stored only in the
+ * Every company user gets a runtime token in the company's broker scope
+ * (`scopeForCompany`) that carries the user's broker subject
+ * (`user:<userId>`, see `brokerSubjectForUser`). The broker shows that token
+ * the company's shared connections plus the user's own private ones, and
+ * hides every other member's private connections. The first touch of a
+ * connector surface by that user mints the token (`allowConnect`)
+ * idempotently.
+ *
+ * Tokens minted before AMB-561 lived in a personal scope
+ * (`scopeForUser`). On upgrade the old token is kept as a read-only
+ * "legacy" token (its own vault secret) so accounts bound in that scope stay
+ * listed and disconnectable; it is revoked once that scope is empty. The token value is stored only in the
  * company vault as a `connector_broker_user_token` system-purpose secret —
  * server-only by construction (never on the Secrets page, never bindable to
  * an agent or environment credential, resolvable only with the same system
@@ -34,6 +42,8 @@ import {
   type ConnectorBrokerTokenSummary,
 } from "./broker-client.js";
 import {
+  brokerSubjectForUser,
+  connectorBrokerLegacyUserTokenSecretKey,
   connectorBrokerReadThrottleDelayMs,
   connectorBrokerUserTokenSecretKey,
   createConnectorBrokerAdminSession,
@@ -41,7 +51,7 @@ import {
   errorMessage,
   escalateConnectorBrokerToInbox,
   resolveConnectorBrokerMcpUrl,
-  scopeForUser,
+  scopeForCompany,
   tokenNameForUser,
   type ConnectorBrokerAdminSessionOptions,
 } from "./enrollment.js";
@@ -63,6 +73,8 @@ export type ConnectorBrokerUserTokenSnapshot = {
   userId: string;
   state: ConnectorBrokerUserTokenState;
   scope: string | null;
+  /** AMB-561: broker subject the token acts for inside `scope`. */
+  subjectId: string | null;
   tokenId: string | null;
   secretId: string | null;
   lastError: string | null;
@@ -72,9 +84,14 @@ export type ConnectorBrokerUserTokenSnapshot = {
   lastRotationAt: string | null;
 };
 
+/** A pre-AMB-561 personal-scope token kept only to read and disconnect that scope's accounts. */
+type LegacyUserToken = { tokenId: string; scope: string; secretId: string };
+
 type UserTokenMeta = {
   state: "enrolled" | "error";
   scope: string;
+  subjectId: string | null;
+  legacy: LegacyUserToken | null;
   tokenId: string | null;
   lastError: string | null;
   failureCount: number;
@@ -109,12 +126,16 @@ export function createConnectorBrokerUserTokens(
   }
 
   async function findUserTokenRow(companyId: string, userId: string): Promise<UserTokenRow | null> {
+    return findSecretRowByKey(companyId, connectorBrokerUserTokenSecretKey(userId));
+  }
+
+  async function findSecretRowByKey(companyId: string, key: string): Promise<UserTokenRow | null> {
     const [row] = await db
       .select()
       .from(companySecrets)
       .where(and(
         eq(companySecrets.companyId, companyId),
-        eq(companySecrets.key, connectorBrokerUserTokenSecretKey(userId)),
+        eq(companySecrets.key, key),
         eq(companySecrets.scope, "company"),
         eq(companySecrets.systemPurpose, CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE),
         ne(companySecrets.status, "deleted"),
@@ -129,9 +150,16 @@ export function createConnectorBrokerUserTokens(
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
     const record = meta as Record<string, unknown>;
     if (record.state !== "enrolled" && record.state !== "error") return null;
+    const legacy = record.legacy && typeof record.legacy === "object" && !Array.isArray(record.legacy)
+      ? record.legacy as Record<string, unknown>
+      : null;
     return {
       state: record.state,
       scope: typeof record.scope === "string" ? record.scope : "",
+      subjectId: typeof record.subjectId === "string" ? record.subjectId : null,
+      legacy: legacy && typeof legacy.tokenId === "string" && typeof legacy.scope === "string" && typeof legacy.secretId === "string"
+        ? { tokenId: legacy.tokenId, scope: legacy.scope, secretId: legacy.secretId }
+        : null,
       tokenId: typeof record.tokenId === "string" ? record.tokenId : null,
       lastError: typeof record.lastError === "string" ? record.lastError : null,
       failureCount: typeof record.failureCount === "number" ? record.failureCount : 0,
@@ -170,7 +198,8 @@ export function createConnectorBrokerUserTokens(
       companyId,
       userId,
       state: resolved,
-      scope: meta?.scope || (row ? scopeForUser(companyId, userId) : null),
+      scope: meta?.scope || (row ? scopeForCompany(companyId) : null),
+      subjectId: meta?.subjectId ?? null,
       tokenId: meta?.tokenId ?? null,
       secretId: row?.id ?? null,
       lastError: meta?.lastError ?? null,
@@ -197,23 +226,27 @@ export function createConnectorBrokerUserTokens(
     companyId: string;
     userId: string;
     scope: string;
+    subjectId: string;
     row: UserTokenRow | null;
     meta: UserTokenMeta | null;
     client: ConnectorBrokerClient;
   }): Promise<{ token: ConnectorBrokerTokenSummary; row: UserTokenRow; meta: UserTokenMeta }> {
     const { client } = input;
     const tokens = await admin.withRetries(() => client.listTokens(), "list runtime tokens (user)");
-    const existing = tokens.find((token) => token.scope === input.scope);
-    if (existing) {
-      await admin.withRetries(() => client.revokeToken(existing.id), "revoke stale user runtime token")
+    // Match scope AND subject: the company scope also holds the company
+    // gateway token and every other member's token, which must survive.
+    for (const stale of tokens.filter((token) => token.scope === input.scope && token.subjectId === input.subjectId)) {
+      await admin.withRetries(() => client.revokeToken(stale.id), "revoke stale user runtime token")
         .catch((error) => {
           if (!isTokenNotFoundError(error)) throw error;
         });
     }
+    const legacy = input.meta?.legacy ?? await preserveLegacyToken(input);
     const created = await admin.withRetries(
       () => client.createToken({
         name: tokenNameForUser(input.companyId, input.userId),
         scope: input.scope,
+        subjectId: input.subjectId,
         allowConnect: true,
       }),
       "mint user runtime token",
@@ -227,6 +260,8 @@ export function createConnectorBrokerUserTokens(
     const meta: UserTokenMeta = {
       state: "enrolled",
       scope: created.record.scope ?? input.scope,
+      subjectId: created.record.subjectId ?? input.subjectId,
+      legacy,
       tokenId: created.record.id,
       lastError: null,
       failureCount: 0,
@@ -245,7 +280,66 @@ export function createConnectorBrokerUserTokens(
     return { token: created.record, row, meta };
   }
 
-  async function createSecretRow(companyId: string, userId: string, tokenValue: string): Promise<UserTokenRow> {
+  /**
+   * Upgrade path (AMB-561): a token from the pre-subject personal scope is
+   * not revoked — accounts bound in that scope are reachable only through it.
+   * Its value moves to its own system secret so it stays readable after the
+   * main secret is rotated to the new subject token.
+   */
+  async function preserveLegacyToken(input: {
+    companyId: string;
+    userId: string;
+    scope: string;
+    row: UserTokenRow | null;
+    meta: UserTokenMeta | null;
+  }): Promise<LegacyUserToken | null> {
+    const { row, meta } = input;
+    if (!row || row.status !== "active" || !meta?.tokenId || !meta.scope || meta.scope === input.scope) return null;
+    try {
+      const value = await secrets.resolveSystemSecretValue(
+        input.companyId,
+        row.id,
+        "latest",
+        CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE,
+        `connector_broker_user_token:${input.userId}`,
+      );
+      if (!value) return null;
+      const legacyRow = await createSecretRow(input.companyId, input.userId, value, { legacy: true });
+      return { tokenId: meta.tokenId, scope: meta.scope, secretId: legacyRow.id };
+    } catch (error) {
+      // Never block the upgrade: the old token stays alive on the broker for
+      // an operator to clean up, its accounts are only hidden from the list.
+      logger.warn(
+        { companyId: input.companyId, userId: input.userId, error: errorMessage(error) },
+        "Connector broker legacy user token could not be preserved",
+      );
+      return null;
+    }
+  }
+
+  async function createSecretRow(
+    companyId: string,
+    userId: string,
+    tokenValue: string,
+    options: { legacy?: boolean } = {},
+  ): Promise<UserTokenRow> {
+    if (options.legacy) {
+      const key = connectorBrokerLegacyUserTokenSecretKey(userId);
+      await secrets.createSystemSecret(
+        companyId,
+        {
+          name: `OpenConnector Broker legacy user token ${userId}`,
+          key,
+          provider: "local_encrypted",
+          value: tokenValue,
+          description: "Pre-AMB-561 personal-scope OpenConnector Broker token, kept read-only until that scope's accounts are gone. Server-only value.",
+        },
+        CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE,
+      );
+      const row = await findSecretRowByKey(companyId, key);
+      if (!row) throw new Error("connector_broker legacy user token secret row could not be created");
+      return row;
+    }
     const key = connectorBrokerUserTokenSecretKey(userId);
     await secrets.createSystemSecret(
       companyId,
@@ -284,7 +378,9 @@ export function createConnectorBrokerUserTokens(
       const nextAttemptAt = new Date(now().getTime() + connectorBrokerReadThrottleDelayMs(failureCount)).toISOString();
       const meta: UserTokenMeta = {
         state: "error",
-        scope: input.meta?.scope || scopeForUser(input.companyId, input.userId),
+        scope: input.meta?.scope || scopeForCompany(input.companyId),
+        subjectId: input.meta?.subjectId ?? null,
+        legacy: input.meta?.legacy ?? null,
         tokenId: input.meta?.tokenId ?? null,
         lastError: message,
         failureCount,
@@ -336,7 +432,8 @@ export function createConnectorBrokerUserTokens(
       companyId: input.companyId,
       userId: input.userId,
       state: "error",
-      scope: scopeForUser(input.companyId, input.userId),
+      scope: scopeForCompany(input.companyId),
+      subjectId: null,
       tokenId: null,
       secretId: null,
       lastError: message,
@@ -369,10 +466,15 @@ export function createConnectorBrokerUserTokens(
 
     const row = await findUserTokenRow(companyId, userId);
     const meta = metaOf(row);
-    const scope = scopeForUser(companyId, userId);
+    const scope = scopeForCompany(companyId);
+    const subjectId = brokerSubjectForUser(userId);
 
-    // Fast path: a healthy stored enrollment never mints again.
-    if (meta?.state === "enrolled" && meta.tokenId && row && row.status === "active") {
+    // Fast path: a healthy stored enrollment never mints again. A token from
+    // the pre-subject personal scope is not healthy: it upgrades once.
+    if (
+      meta?.state === "enrolled" && meta.tokenId && row && row.status === "active"
+      && meta.scope === scope && meta.subjectId === subjectId
+    ) {
       return snapshot(companyId, userId, row, meta);
     }
     // Read triggers stay silent inside the failure backoff window.
@@ -397,7 +499,7 @@ export function createConnectorBrokerUserTokens(
     try {
       const mcpUrl = resolveConnectorBrokerMcpUrl(env);
       const client = admin.brokerClientFor(adminToken.token, mcpUrl);
-      const minted = await mintAndStore({ companyId, userId, scope, row, meta, client });
+      const minted = await mintAndStore({ companyId, userId, scope, subjectId, row, meta, client });
       pendingFailures.delete(flightKey(companyId, userId));
       return snapshot(companyId, userId, minted.row, minted.meta);
     } catch (error) {
@@ -456,14 +558,16 @@ export function createConnectorBrokerUserTokens(
             error: Object.assign(new Error("The broker admin credential is missing"), { code: "waiting_credentials" }),
           });
         }
-        if (meta.tokenId) {
-          const mcpUrl = resolveConnectorBrokerMcpUrl(env);
-          const client = admin.brokerClientFor(adminToken.token, mcpUrl);
-          await admin.withRetries(() => client.revokeToken(meta.tokenId!), "revoke departed user runtime token")
+        const mcpUrl = resolveConnectorBrokerMcpUrl(env);
+        const client = admin.brokerClientFor(adminToken.token, mcpUrl);
+        for (const tokenId of [meta.tokenId, meta.legacy?.tokenId]) {
+          if (!tokenId) continue;
+          await admin.withRetries(() => client.revokeToken(tokenId), "revoke departed user runtime token")
             .catch((error) => {
               if (!isTokenNotFoundError(error)) throw error;
             });
         }
+        if (meta.legacy) await secrets.remove(meta.legacy.secretId).catch(() => undefined);
         await secrets.remove(row.id);
         pendingFailures.delete(flightKey(companyId, userId));
         logger.info(
@@ -505,6 +609,7 @@ export function createConnectorBrokerUserTokens(
           () => client.createToken({
             name: tokenNameForUser(companyId, userId),
             scope: meta.scope,
+            ...(meta.subjectId ? { subjectId: meta.subjectId } : {}),
             allowConnect: true,
           }),
           "rotate: mint user runtime token",
@@ -562,9 +667,52 @@ export function createConnectorBrokerUserTokens(
     );
   }
 
+  /** The user's pre-AMB-561 personal-scope token value, or null when there is none. Server-only. */
+  async function legacyUserTokenValue(companyId: string, userId: string): Promise<string | null> {
+    const meta = metaOf(await findUserTokenRow(companyId, userId));
+    if (!meta?.legacy) return null;
+    return secrets.resolveSystemSecretValue(
+      companyId,
+      meta.legacy.secretId,
+      "latest",
+      CONNECTOR_BROKER_USER_TOKEN_SECRET_PURPOSE,
+      `connector_broker_legacy_user_token:${userId}`,
+    ).catch(() => null);
+  }
+
+  /**
+   * Retire the legacy personal-scope token once its scope holds no accounts:
+   * revoke it on the broker, remove its vault secret, and clear the pointer.
+   * Best-effort — a failure leaves it for the next empty listing.
+   */
+  async function retireLegacyUserToken(companyId: string, userId: string): Promise<void> {
+    await singleFlight(flights, `${flightKey(companyId, userId)}:legacy`, async () => {
+      const row = await findUserTokenRow(companyId, userId);
+      const meta = metaOf(row);
+      if (!row || !meta?.legacy) return;
+      const adminToken = await admin.resolveAdminToken(companyId);
+      if (!adminToken) return;
+      const client = admin.brokerClientFor(adminToken.token, resolveConnectorBrokerMcpUrl(env));
+      await admin.withRetries(() => client.revokeToken(meta.legacy!.tokenId), "revoke legacy user runtime token")
+        .catch((error) => {
+          if (!isTokenNotFoundError(error)) throw error;
+        });
+      await secrets.remove(meta.legacy.secretId).catch(() => undefined);
+      await saveMeta(row, {
+        ...meta,
+        legacy: null,
+        operations: recordOperation(meta, { operation: "retire_legacy", tokenId: meta.legacy.tokenId, scope: meta.legacy.scope }),
+      });
+    }).catch((error) => {
+      logger.warn({ companyId, userId, error: errorMessage(error) }, "Connector broker legacy user token retirement failed");
+    });
+  }
+
   return {
     ensureUserEnrollment,
     ensureUserTokenValue,
+    legacyUserTokenValue,
+    retireLegacyUserToken,
     revokeUserToken,
     rotateUserToken,
     status: async (companyId: string, userId: string): Promise<ConnectorBrokerUserTokenSnapshot> => {
