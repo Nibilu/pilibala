@@ -206,6 +206,8 @@ import { connectionGrantCredentialRef, resolveConnectionGrantSecret } from "./co
 import { railwayCommandBudgetMs, createRailwayClient, isRailwayConnection, isRailwayEndpoint, isRailwayToolBlocked, normalizeRailwayToolName, RAILWAY_API_URL, RAILWAY_TOOL_PREFIX, RailwayError } from "./railway.js";
 import { RAILWAY_SSH_SECRET_PATH, runRailwaySshCommand } from "./railway-ssh.js";
 import { saveMcpNegotiation } from "./tool-access/mcp-protocol-config.js";
+import { createBrokerMemberExecution, isOpenConnectorBrokerConnection, type BrokerMemberAuthorizationInput } from "./tool-access/connector-broker/member-execution.js";
+import { createConnectorBrokerUserTokens } from "./tool-access/connector-broker/user-tokens.js";
 import {
   initializeMcpHttpSession,
   getMcpHttpSession,
@@ -1509,8 +1511,17 @@ export function createToolGatewayService(
       sessionSetup: Partial<McpGatewayRateLimitConfig>;
     }>;
     now?: () => number;
+    /** Test seam (AMB-561): resolve a member broker token for agent calls on OpenConnector. */
+    brokerMemberAuthorization?: (input: BrokerMemberAuthorizationInput) => Promise<string | null>;
   } = {},
 ) {
+  // AMB-561: an authorized agent reaches its responsible user's private broker accounts.
+  const brokerMemberAuthorization = options.brokerMemberAuthorization ?? createBrokerMemberExecution(db, {
+    userTokenValue: (() => {
+      let tokens: ReturnType<typeof createConnectorBrokerUserTokens> | null = null;
+      return (companyId: string, userId: string) => (tokens ??= createConnectorBrokerUserTokens(db)).ensureUserTokenValue(companyId, userId);
+    })(),
+  });
   const injectionPrevention = promptInjectionPreventionService(db, { budgetHooks: options.budgetHooks, provider: options.promptInjectionProvider });
   function resultClassifier(session: ToolGatewaySession, tool: Pick<ToolGatewayDescriptor, "name" | "providerType">, toolInvocationId: string | null,
     { approvedAction = false, signal: callerSignal }: { approvedAction?: boolean; signal?: AbortSignal } = {}) {
@@ -8452,6 +8463,31 @@ export function createToolGatewayService(
     // managed headers so callers cannot override the scope that was reviewed
     // during tools/list. Credentials remain authoritative on collisions.
     let resolvedCredentials = await resolveCredentialHeaders(session, connection, grant);
+    // AMB-561: the company credential sees only shared broker accounts. An agent
+    // the responsible user authorized for this call's service uses that user's
+    // broker token instead, which also reaches the user's private accounts.
+    if (isOpenConnectorBrokerConnection(connection) && session.actorType !== "user") {
+      // Same source as personal grants: the admitted run's responsible user, never tool arguments.
+      const [run] = session.runId && !session.identityContextId
+        ? await db.select({ responsibleUserId: heartbeatRuns.responsibleUserId }).from(heartbeatRuns)
+          .where(and(eq(heartbeatRuns.id, session.runId), eq(heartbeatRuns.companyId, session.companyId))).limit(1)
+        : [];
+      const memberAuthorization = await brokerMemberAuthorization({
+        companyId: session.companyId,
+        agentId: session.agentId,
+        responsibleUserId: session.identityContextId
+          ? (session.responsibleUserId ?? null)
+          : (run?.responsibleUserId ?? session.responsibleUserId ?? null),
+        toolName: upstreamToolName,
+        parameters,
+      });
+      if (memberAuthorization) {
+        resolvedCredentials = {
+          ...Object.fromEntries(Object.entries(resolvedCredentials).filter(([name]) => name.toLowerCase() !== "authorization")),
+          authorization: memberAuthorization,
+        };
+      }
+    }
     let credentialHeaders = {
       ...projectedConnectionHeaders(connection), ...resolvedCredentials,
     };
