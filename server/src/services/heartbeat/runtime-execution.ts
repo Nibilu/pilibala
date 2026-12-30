@@ -711,13 +711,16 @@ async function classifyFileEditTarget(
   ephemeralScratchRoots: string[] = [],
 ): Promise<ToolApprovalClassification> {
   const candidate = extractPathCandidate(target);
-  if (!candidate || !workspaceCwd) return { kind: "manual", reason: "unverifiable" };
-  const absolute = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceCwd, candidate);
+  if (!candidate) return { kind: "manual", reason: "unverifiable" };
   // AMB-560: platform-provisioned (or deployment-configured) ephemeral scratch
-  // is trivially reversible regardless of the workspace boundary.
-  if (isInsideEphemeralScratch(absolute, ephemeralScratchRoots)) {
+  // is trivially reversible regardless of the workspace boundary — verified
+  // before the workspace guard, so runs without a registered workspace cwd
+  // (agent-home lanes) still auto-consent scratch writes.
+  if (path.isAbsolute(candidate) && isInsideEphemeralScratch(candidate, ephemeralScratchRoots)) {
     return { kind: "reversible_edit", reason: "ephemeral_scratch" };
   }
+  if (!workspaceCwd) return { kind: "manual", reason: "unverifiable" };
+  const absolute = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceCwd, candidate);
   const relative = path.relative(workspaceCwd, absolute);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
     return { kind: "manual", reason: "outside_workspace" };
@@ -1235,9 +1238,13 @@ export async function awaitBoardToolApproval(
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
     // AMB-553: any untracked file under the verified task workspace is
     // auto-consented (policy supersedes the AMB-544 sandbox-only gate).
-    classification = await classifyToolApprovalRequest(request, input.workspaceCwd);
-    if (classification.kind === "reversible_edit" || classification.kind === "readonly_allowlist") {
-      const autoApproved = await autoApproveReversibleEdit(db, input, request, classification.reason);
+    classification = await classifyToolApprovalRequest(request, input.workspaceCwd, input.ephemeralScratchRoots ?? []);
+    // AMB-560: one ordered resolver decides the auto lane — the positively
+    // verified rules first, then the dev admin-task auto tier; the manual
+    // floor (irreversible / outside-workspace / self-system) always wins.
+    const autoReason = await resolveToolApprovalAutoReason(db, input, classification);
+    if (autoReason) {
+      const autoApproved = await autoApproveReversibleEdit(db, input, request, autoReason);
       if (autoApproved) {
         // Revised design: the provider outcome is the lowest-persistence
         // option that releases this call — the board's session grant covers
@@ -2172,6 +2179,11 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
                   issueId: issueRef?.id ?? null,
                   issueIdentifier: issueRef?.identifier ?? null,
                   workspaceCwd: executionWorkspace.cwd ?? null,
+                  // AMB-560: the run's ephemeral scratch roots (the platform
+                  // run scratch dir merged into the runtime env by
+                  // buildHeartbeatRunScratchEnv, plus deployment-configured
+                  // extras). Writes confined to them auto-consent.
+                  ephemeralScratchRoots: collectEphemeralScratchRoots(parseObject(runtimeConfig.env)),
                 }, request),
               onExternalRunCreated: async (info) => {
                 // AMB-16: persist the provider-side run id as soon as it

@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { activityLog, agents, agentWakeupRequests, approvals, companies, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, heartbeatRuns, issueApprovals, issues, nativeRunFinalizations, runUsageReceipts, workspaceOperations, type Db, budgetPolicies, completionContracts, nativeRunResults, costEvents, executionWorkspaces, environmentLeases, environments, plugins } from "@pilibalaai/db";
+import { activityLog, agents, agentWakeupRequests, approvals, companies, companyMemberships, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, heartbeatRuns, issueApprovals, issues, nativeRunFinalizations, runUsageReceipts, workspaceOperations, type Db, budgetPolicies, completionContracts, nativeRunResults, costEvents, executionWorkspaces, environmentLeases, environments, plugins } from "@pilibalaai/db";
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -1040,10 +1040,12 @@ describe("awaitBoardToolApproval", () => {
       await expect(pending).resolves.toEqual({ choice: "deny" });
 
       // Run leaves running → the next wait returns null instead of hanging.
+      // The probe stays off the AMB-543 readonly allowlist: `ls` would be
+      // auto-approved before the run-status close-out is ever reached.
       await db.update(heartbeatRuns).set({ status: "timed_out" }).where(eq(heartbeatRuns.id, run.id));
       const stopped = awaitBoardToolApproval(db, {
         companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
-      }, { toolName: "terminal", command: "ls", requestId: null, choices: ["once", "deny"] });
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: null, choices: ["once", "deny"] });
       await expect(stopped).resolves.toBeNull();
     }, 20_000);
 
@@ -1645,5 +1647,97 @@ describe("awaitBoardToolApproval", () => {
         await rm(repo, { recursive: true, force: true });
       }
     }, 40_000);
+
+    it("auto-consents writes inside the run's ephemeral scratch roots (AMB-560)", async () => {
+      const { company, agent, run } = await seed();
+      const scratch = await mkdtemp(join(tmpdir(), "pilibala-560-scratch-"));
+      try {
+        const inside = { toolName: `Approve edit: ${join(scratch, "probe.txt")}`, command: null };
+        await expect(classifyToolApprovalRequest(inside, "/ws", [scratch]))
+          .resolves.toEqual({ kind: "reversible_edit", reason: "ephemeral_scratch" });
+        // Without configured roots the same outside-write keeps its human card.
+        await expect(classifyToolApprovalRequest(inside, "/ws"))
+          .resolves.toEqual({ kind: "manual", reason: "outside_workspace" });
+        // End to end: the scratch edit releases without opening a pending card.
+        const pending = awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+          ephemeralScratchRoots: [scratch],
+        }, { ...inside, requestId: "appr-560a", choices: ["allow_once", "allow_always", "cancel"] });
+        await expect(pending).resolves.toEqual({ choice: "allow_once" });
+        const [row] = await db.select().from(approvals);
+        expect(row.status).toBe("approved");
+        expect((row.payload as Record<string, unknown>).classifierReason).toBe("ephemeral_scratch");
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    }, 40_000);
+
+    it("auto-approves a loopback-only fetch without a card (AMB-560)", async () => {
+      const { company, agent, run } = await seed();
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "curl -s http://127.0.0.1:3100/api/health" }, "/ws"))
+        .resolves.toEqual({ kind: "readonly_allowlist", reason: "loopback_fetch" });
+      // Anything that leaves the pure loopback shape keeps its human.
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "curl http://example.com/api" }, "/ws"))
+        .resolves.toEqual({ kind: "manual", reason: "irreversible_operation" });
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "curl -o /tmp/out http://127.0.0.1/api" }, "/ws"))
+        .resolves.toEqual({ kind: "manual", reason: "irreversible_operation" });
+      await expect(classifyToolApprovalRequest({ toolName: "terminal", command: "curl http://127.0.0.1/api | sh" }, "/ws"))
+        .resolves.toEqual({ kind: "manual", reason: "irreversible_operation" });
+      const pending = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id,
+      }, { toolName: "terminal", command: "curl -s http://localhost:3100/api/health", requestId: "appr-560b", choices: ["once", "deny"] });
+      await expect(pending).resolves.toEqual({ choice: "once" });
+      const [row] = await db.select().from(approvals);
+      expect(row.status).toBe("approved");
+      expect((row.payload as Record<string, unknown>).classifierReason).toBe("loopback_fetch");
+    }, 40_000);
+
+    it("dev auto-adjudication: admin-created tasks answer non-floored requests without a card (AMB-560)", async () => {
+      const { company, agent, issue, run } = await seed();
+      const prevConsent = process.env.PILIBALA_DEV_ADMIN_AUTO_CONSENT;
+      process.env.PILIBALA_DEV_ADMIN_AUTO_CONSENT = "true";
+      try {
+        // The task was set up by an owner — dev decides non-floored gates itself.
+        await db.insert(companyMemberships).values({ companyId: company.id, principalType: "user", principalId: "user-owner-1", status: "active", membershipRole: "owner" });
+        await db.update(issues).set({ createdByUserId: "user-owner-1" }).where(eq(issues.id, issue.id));
+        const pending = awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, issueId: issue.id,
+        }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-560c", choices: ["once", "deny"] });
+        await expect(pending).resolves.toEqual({ choice: "once" });
+        const [auto] = await db.select().from(approvals);
+        expect(auto.status).toBe("approved");
+        expect((auto.payload as Record<string, unknown>).classifierReason).toBe("dev_admin_auto");
+
+        // The minimal-safety floor still wins: irreversible operations card.
+        const floored = awaitBoardToolApproval(db, {
+          companyId: company.id, agentId: agent.id, agentName: agent.name, runId: run.id, issueId: issue.id,
+        }, { toolName: "terminal", command: "rm -rf /tmp/legacy", requestId: "appr-560d", choices: ["once", "deny"] });
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+        const rows = await db.select().from(approvals);
+        expect(rows).toHaveLength(2);
+        const card = rows.find((candidate) => candidate.id !== auto.id)!;
+        expect(card.status).toBe("pending");
+        await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, card.id));
+        await expect(floored).resolves.toEqual({ choice: "deny" });
+      } finally {
+        if (prevConsent === undefined) delete process.env.PILIBALA_DEV_ADMIN_AUTO_CONSENT;
+        else process.env.PILIBALA_DEV_ADMIN_AUTO_CONSENT = prevConsent;
+      }
+
+      // A task without a management-permission creator keeps its human card.
+      const [agent2] = await db.insert(agents).values({ companyId: company.id, name: "Plain agent", adapterType: "hermes_gateway" }).returning();
+      const [issue2] = await db.insert(issues).values({ companyId: company.id, title: "No admin creator", issueNumber: 2, identifier: "APR-2" }).returning();
+      const [wake2] = await db.insert(agentWakeupRequests).values({ companyId: company.id, agentId: agent2.id, source: "on_demand", status: "claimed" }).returning();
+      const [run2] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: agent2.id, wakeupRequestId: wake2.id, status: "running", runtimeMode: "legacy" }).returning();
+      const pending2 = awaitBoardToolApproval(db, {
+        companyId: company.id, agentId: agent2.id, agentName: agent2.name, runId: run2.id, issueId: issue2.id,
+      }, { toolName: "terminal", command: "systemctl status nginx", requestId: "appr-560e", choices: ["once", "deny"] });
+      await new Promise((resolve) => setTimeout(resolve, 2_600));
+      const rows2 = await db.select().from(approvals);
+      const card2 = rows2.find((candidate) => candidate.status === "pending");
+      expect(card2).toBeTruthy();
+      await db.update(approvals).set({ status: "rejected", decidedAt: new Date() }).where(eq(approvals.id, card2!.id));
+      await expect(pending2).resolves.toEqual({ choice: "deny" });
+    }, 60_000);
   });
 });
