@@ -139,3 +139,14 @@ npx pilibalaai issue update <issue-id> --assignee-agent-id <other-agent-id> --st
 5. Cleanup: mark temporary issues done/cancelled with a clear note.
 
 If you use direct `curl` during these tests, include `X-Pilibala-Run-Id` on all mutating issue requests whenever running inside a heartbeat.
+
+
+## Niche Workflow Pointers
+
+Load `references/workflows.md` when the task matches one of these:
+
+- Set up a new project + workspace (CEO/Manager).
+- Generate an OpenClaw invite prompt (CEO).
+- Set or clear an agent's `instructions-path`.
+- CEO-safe company imports/exports (preview/apply).
+- App-level self-test playbook.

@@ -56,6 +56,16 @@ For native runtime, recovery, session preparation, runner, ACPX engine, and
 provider-pack or sandbox image code that persists or resumes run state, and for
 the native run, checkpoint, and session schema in `packages/db`, read
 [`rules/upgrade-safe-run-state.mdc`](rules/upgrade-safe-run-state.mdc).
+For `skills/**/SKILL.md` (runtime skills delivered to agents), keep the main
+file a lean contract: frontmatter plus the always-needed behavior contract
+inline, and each self-contained topic verbatim in `references/<topic>.md` with a
+one-line map entry left in its place — topic title, five core subject keywords,
+and the full-text path. Keywords are the routing surface: agents grep the
+materialized skill copy to find the right file, so choose entity names, file
+names, and verbs. Do not keep growing the main file: new material lands in
+`references/` and gets a map entry, and cross-references inside moved sections
+are repointed for their new depth (`references/x.md` → `x.md`,
+`scripts/` → `../scripts/`). Existing example: `skills/pilibala/SKILL.md`.
 See [`rules/README.md`](rules/README.md) for rule authoring and Greptile setup.
 You do not need to read the rule bodies before every change. List the headers to
 see which rules exist and what each one asks for:
