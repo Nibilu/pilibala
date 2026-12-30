@@ -8544,6 +8544,200 @@ describe("ACPX engine run lifecycle corrections (F3: one teardown error policy)"
     )).toBe(true);
   });
 
+  // Regression for AMB-564: Pilibala decided the run starts a FRESH session
+  // (the server reset the task session after a model change, or the previous
+  // run ended before its params were saved), so it passes no resume id. acpx
+  // still adopts any persisted record under the same session key that lacks
+  // `reset_on_next_ensure`; since acpx 0.22 defers session/load to the turn,
+  // adopting a record whose daemon is gone fails the turn with `Persistent ACP
+  // session … could not be resumed: Internal error`. The engine must reset
+  // that record before the ensure so both layers agree on "fresh".
+  async function seedPersistedRecord(input: { stateDir: string; root: string; sessionKey: string; acpSessionId: string; pid: number | undefined }) {
+    const store = createRuntimeStore({ stateDir: input.stateDir });
+    await store.save({
+      schema: "acpx.session.v1",
+      acpxRecordId: input.sessionKey,
+      acpSessionId: input.acpSessionId,
+      agentCommand: "node ./fake-acp.js",
+      cwd: input.root,
+      createdAt: "2026-12-30T00:00:00.000Z",
+      lastUsedAt: "2026-12-30T00:00:01.000Z",
+      lastSeq: 0,
+      eventLog: { active_path: path.join(input.stateDir, "fixture.jsonl"), segment_count: 1, max_segment_bytes: 1024, max_segments: 2 },
+      messages: [],
+      updated_at: "2026-12-30T00:00:01.000Z",
+      closed: true,
+      ...(input.pid !== undefined ? { pid: input.pid } : {}),
+    } as never);
+    expect(await store.load(input.sessionKey)).toBeDefined();
+    return store;
+  }
+
+  it("resets a dead-daemon persisted record before a fresh bootstrap when Pilibala holds no resumable session", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const context = createPromptContextFixture();
+    const config = { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir };
+    const first = await runExecutor(config, { context });
+    const savedParams = first.result.sessionParams!;
+    const sessionKey = String(savedParams.sessionKey);
+    const deadPid = await spawnExitedPid();
+    const store = await seedPersistedRecord({ stateDir, root, sessionKey, acpSessionId: String(savedParams.acpSessionId), pid: deadPid });
+
+    // The server dropped the task session (model change / interrupted run):
+    // no session params reach the engine.
+    const second = await runExecutor(config, { context, runtime: {} });
+
+    expect(second.sessionInputs[0]?.resumeSessionId).toBeUndefined();
+    expect(second.result.exitCode).toBe(0);
+    const healed = await store.load(sessionKey);
+    expect(healed?.acpx?.reset_on_next_ensure).toBe(true);
+    expect(second.logs.map((log) => log.text).join("")).toContain(
+      `persisted session record reset before a fresh session: Pilibala holds no resumable session and the record's daemon process (pid ${deadPid}) is gone`,
+    );
+  });
+
+  it("resets an ownerless persisted record before a fresh bootstrap", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const context = createPromptContextFixture();
+    const config = { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir };
+    const first = await runExecutor(config, { context });
+    const sessionKey = String(first.result.sessionParams!.sessionKey);
+    const store = await seedPersistedRecord({ stateDir, root, sessionKey, acpSessionId: "stale-backend", pid: undefined });
+
+    const second = await runExecutor(config, { context, runtime: {} });
+
+    expect(second.result.exitCode).toBe(0);
+    expect((await store.load(sessionKey))?.acpx?.reset_on_next_ensure).toBe(true);
+  });
+
+  it("leaves a persisted record alone on a fresh bootstrap while its daemon is alive", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const context = createPromptContextFixture();
+    const config = { agent: "custom", agentCommand: "node ./fake-acp.js", cwd: root, stateDir };
+    const first = await runExecutor(config, { context });
+    const sessionKey = String(first.result.sessionParams!.sessionKey);
+    await fs.writeFile(path.join(root, "fake-acp.js"), "setInterval(() => {}, 1000);\n", "utf8");
+    const live = spawn(process.execPath, ["./fake-acp.js"], { cwd: root, stdio: "ignore" });
+    try {
+      const store = await seedPersistedRecord({ stateDir, root, sessionKey, acpSessionId: "live-backend", pid: live.pid });
+      const second = await runExecutor(config, { context, runtime: {} });
+      expect(second.result.exitCode).toBe(0);
+      expect((await store.load(sessionKey))?.acpx?.reset_on_next_ensure).toBeUndefined();
+      expect(second.logs.map((log) => log.text).join("")).not.toContain("persisted session record reset");
+    } finally {
+      live.kill();
+    }
+  });
+
+  // Regression for AMB-564 (in-run repair): acpx 0.22 defers session/load to
+  // the turn, so a dead persisted session first fails AFTER the handshake and
+  // configure repair windows. A resume failure that arrives before the agent
+  // produced any work must be repaired in-run — discard the dead record,
+  // fresh-ensure, and run the turn once more with the full prompt — instead
+  // of failing the run and spending a visible bounded retry.
+  function turnResumeRepairRuntime(input: { failFirstTurnWithWork: boolean }) {
+    const ensureCalls: Array<{ resumeSessionId?: string }> = [];
+    const turnTexts: string[] = [];
+    const closeSpy = vi.fn(async () => {});
+    let sessionsCreated = 0;
+    const createRuntime = () =>
+      ({
+        ensureSession: async (ensureInput: { resumeSessionId?: string }) => {
+          ensureCalls.push({ resumeSessionId: ensureInput.resumeSessionId });
+          sessionsCreated += 1;
+          return { ...okHandle, backendSessionId: sessionsCreated === 1 ? "backend-dead" : "backend-fresh" };
+        },
+        startTurn: (turnInput: { handle: { backendSessionId?: string }; text: string }) => {
+          turnTexts.push(turnInput.text);
+          const dead = turnInput.handle.backendSessionId === "backend-dead";
+          return {
+            events: (async function* () {
+              if (dead && input.failFirstTurnWithWork) {
+                yield { type: "text_delta", text: "working", stream: "output" };
+              }
+              if (dead) {
+                yield { type: "error", message: "Persistent ACP session backend-dead could not be resumed: Internal error" };
+              }
+              yield { type: "done", stopReason: dead ? "error" : "end_turn" };
+            })(),
+            result: Promise.resolve(dead
+              ? {
+                  status: "failed",
+                  error: Object.assign(
+                    new Error("Persistent ACP session backend-dead could not be resumed: Internal error"),
+                    { detailCode: "SESSION_RESUME_REQUIRED" },
+                  ),
+                }
+              : { status: "completed", stopReason: "end_turn" }),
+            cancel: async () => {},
+          };
+        },
+        close: closeSpy,
+      }) as never;
+    return { ensureCalls, turnTexts, closeSpy, createRuntime };
+  }
+
+  it("repairs in-run when a deferred session/load fails the turn before any agent work", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const harness = turnResumeRepairRuntime({ failFirstTurnWithWork: false });
+    const logs: string[] = [];
+    const execute = createAcpxEngineExecutor({ createRuntime: harness.createRuntime });
+
+    const result = await execute({
+      runId: "turn-resume-repair",
+      agent: { id: "agent-1", companyId: "company-1" },
+      runtime: {},
+      config: { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir },
+      context: {},
+      onLog: async (_stream: string, line: string) => {
+        logs.push(line);
+      },
+      onMeta: async () => {},
+    } as never);
+
+    expect(result.exitCode).toBe(0);
+    expect(harness.turnTexts).toHaveLength(2);
+    expect(harness.ensureCalls).toHaveLength(2);
+    expect(harness.ensureCalls[1]?.resumeSessionId).toBeUndefined();
+    // The dead record was discarded through the close + gate before the retry.
+    expect(harness.closeSpy.mock.calls.some((call) =>
+      (call as unknown[])[0] && ((call as unknown[])[0] as { discardPersistentState?: boolean; reason?: string }).reason === "pilibala turn resume repair"
+      && ((call as unknown[])[0] as { discardPersistentState?: boolean }).discardPersistentState === true,
+    )).toBe(true);
+    expect(logs.join("")).toContain('ACPX resume session "backend-dead" is unavailable at the turn');
+    expect(result.sessionParams?.acpSessionId).toBe("backend-fresh");
+    expect((result.resultJson as Record<string, unknown> | undefined)?.sessionRepair).toMatchObject({
+      attempted: true,
+      discardedSessionId: "backend-dead",
+      recoveredWithFreshSession: true,
+    });
+  });
+
+  it("does not repair a turn-phase resume failure after the agent already produced work", async () => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const harness = turnResumeRepairRuntime({ failFirstTurnWithWork: true });
+    const execute = createAcpxEngineExecutor({ createRuntime: harness.createRuntime });
+
+    const result = await execute({
+      runId: "turn-resume-no-repair",
+      agent: { id: "agent-1", companyId: "company-1" },
+      runtime: {},
+      config: { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir },
+      context: {},
+      onLog: async () => {},
+      onMeta: async () => {},
+    } as never);
+
+    expect(result.exitCode).toBe(1);
+    expect(harness.turnTexts).toHaveLength(1);
+    expect(result.clearSession).toBe(true);
+  });
+
   // Regression for the AMB-132/133 resume loop: a backend without
   // session/close (the Hermes gateway advertises only { resume, list, fork })
   // makes acpx 0.12.0 close({ discardPersistentState: true }) throw BEFORE
