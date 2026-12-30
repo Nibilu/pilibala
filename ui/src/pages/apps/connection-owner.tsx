@@ -1,5 +1,6 @@
 import type { McpConnection, ToolConnection } from "@pilibalaai/shared";
 import { humanizeConnectionDisplayName } from "@pilibalaai/shared";
+import { Building2 } from "lucide-react";
 import { Identity } from "@/components/Identity";
 import type { CompanyUserProfile } from "@/lib/company-members";
 
@@ -59,7 +60,28 @@ export function assistantConnectionDisplayName(connection: McpConnection): strin
   return `${owner}${clientName} connection`;
 }
 
-export function ConnectionOwnerIdentity({ owner }: { owner: ConnectionOwnerProfile | null }) {
+/**
+ * The company-wide OpenConnector broker gateway (AMB-561). Pilibala creates it
+ * automatically when the company enrolls, so it has no human "connected by".
+ */
+export function isOpenConnectorBrokerGateway(
+  connection: Pick<ToolConnection, "transport" | "config"> | null | undefined,
+): boolean {
+  return connection?.transport === "mcp_remote" && connection.config?.sourceTemplateKey === "open-connector";
+}
+
+export function ConnectionOwnerIdentity({ owner, connection }: {
+  owner: ConnectionOwnerProfile | null;
+  connection?: Pick<ToolConnection, "transport" | "config"> | null;
+}) {
+  if (!owner && isOpenConnectorBrokerGateway(connection)) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" title="Set up automatically for the whole company">
+        <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+        Company-wide
+      </span>
+    );
+  }
   if (!owner) return <span className="text-xs text-muted-foreground">Unknown</span>;
   return (
     <Identity
