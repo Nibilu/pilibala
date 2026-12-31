@@ -16,7 +16,10 @@ export function CoordinatorConversationTasksPanel({ conversationIssueId }: { con
   const [sort, setSort] = useState("newest");
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    return tasks.handoffs.filter(task => (!status || task.status === status) && (!needle || `${task.identifier ?? ""} ${task.title}`.toLocaleLowerCase().includes(needle)))
+    // Status filters compare the read-only display projection (AMB-489/492)
+    // so this panel matches the task list: an idle chat-channel task counts
+    // as "Ready to start" while its stored status stays in_progress.
+    return tasks.handoffs.filter(task => (!status || (task.displayStatus ?? task.status) === status) && (!needle || `${task.identifier ?? ""} ${task.title}`.toLocaleLowerCase().includes(needle)))
       .sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : (sort === "oldest" ? 1 : -1) * (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
   }, [tasks.handoffs, query, status, sort]);
   return <section className="space-y-4" aria-label="Tasks from this conversation">

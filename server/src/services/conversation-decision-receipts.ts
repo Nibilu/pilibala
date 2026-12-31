@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm"
 import { chatCompletionDeliveries, chatConversations, chatEndpoints, chatTaskHandoffs, issueComments, issues, issueThreadInteractions, type Db } from "@pilibalaai/db";
 import type { AttentionItem, ChatProvider, ConversationTaskHandoff, ConversationTaskHandoffPage, DecisionHistoryPage, DecisionHistoryQuery } from "@pilibalaai/shared";
 import { issueReadSqlCondition, type AuthorizationActor } from "./authorization.js";
+import { issueDisplayStatusSql } from "./issue-display-status.js";
 import { attentionService } from "./attention.js";
 import { decisionHistoryService, pageDecisionHistory } from "./decision-history.js";
 import { badRequest, notFound } from "../errors.js";
@@ -119,7 +120,8 @@ export function conversationDecisionReceiptsService(db: Db) {
         order by ${chatCompletionDeliveries}.${sql.identifier("status_version")} desc limit 1)`;
       const [handoffRows, directRows] = await Promise.all([
         db.select({ issueId: issues.id, identifier: issues.identifier, title: issues.title,
-          status: issues.status, originKind: issues.originKind, sourceChatProvider,
+          status: issues.status, displayStatus: issueDisplayStatusSql(),
+          originKind: issues.originKind, sourceChatProvider,
           createdAt: chatTaskHandoffs.createdAt, sourceRunId: issues.originRunId,
           createdAtCursor: sql<string>`${chatTaskHandoffs.createdAt}::text`,
           suggestionInteractionId, completionReportCommentId,
@@ -135,7 +137,8 @@ export function conversationDecisionReceiptsService(db: Db) {
         // handed off. Channel conversations belong to no web session
         // generation, so /new must not flush them out of this list.
         db.select({ issueId: issues.id, identifier: issues.identifier, title: issues.title,
-          status: issues.status, originKind: issues.originKind, sourceChatProvider,
+          status: issues.status, displayStatus: issueDisplayStatusSql(),
+          originKind: issues.originKind, sourceChatProvider,
           createdAt: issues.createdAt, sourceRunId: issues.originRunId,
           createdAtCursor: sql<string>`${issues.createdAt}::text`,
           suggestionInteractionId, completionReportCommentId,

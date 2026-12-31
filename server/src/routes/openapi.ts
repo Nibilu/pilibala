@@ -9060,7 +9060,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "List tasks created from your conversation",
   description:
-    "Requires a board user who owns the conversation and has current issue read access. Returns a ConversationTaskHandoffPage merging, newest first, the conversation's current-session handoff tasks with the owner's direct tasks assigned to the conversation's agent (created by them or held on their behalf, including IM channel tasks, which no chat reset removes). Each item carries originKind and, for channel tasks, the bound sourceChatProvider; tasks the user can no longer read are omitted. Accepts only cursor and limit; the default page size is 40. This read does not create tasks or wake agents.",
+    "Requires a board user who owns the conversation and has current issue read access. Returns a ConversationTaskHandoffPage merging, newest first, the conversation's current-session handoff tasks with the owner's direct tasks assigned to the conversation's agent (created by them or held on their behalf, including IM channel tasks, which no chat reset removes). Each item carries originKind and, for channel tasks, the bound sourceChatProvider, plus the read-only displayStatus projection used by the task list: agent-owned in-progress work stays In Progress between execution rounds, and an idle external chat-channel task displays Todo once execution settles. The stored status is unchanged. Tasks the user can no longer read are omitted. Accepts only cursor and limit; the default page size is 40. This read does not create tasks or wake agents.",
   request: {
     params: z.object({ id: z.string() }),
     query: z.object({
