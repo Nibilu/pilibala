@@ -40,6 +40,7 @@ import { acceptedStopOnlyReceipt, hasStopOnlyCleanup, prepareSandboxStopAndRetai
 import { JsonRpcCallError, readEnvironmentAcquisitionDiagnostic, readEnvironmentCreationCleanupError } from "@pilibalaai/plugin-sdk";
 import { preserveEnvironmentSyncOutErrorDiagnostic } from "./environment-sync-out-error.js";
 import { remoteTerminationReceipt } from "./remote-execution-termination.js";
+import { stopSshRunExecution } from "./ssh-run-lease-stop.js";
 import { inspectCloudSandboxCleanupAbsence } from "./sandbox-absence-proof.js";
 import { hasNativeWorkspaceExportResume, releaseCompletedNativeWorkspaceExportRetention } from "./native-runtime/native-workspace-export-resume.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1268,6 +1269,32 @@ function createSshEnvironmentDriver(db: Db): EnvironmentRuntimeDriver {
 
     async releaseRunLease(input) {
       return await environmentsSvc.releaseLease(input.lease.id, input.status);
+    },
+
+    async retryPendingSandboxTeardown({ environment, lease }) {
+      // An orphaned SSH lease (for example after a server restart) used to have
+      // no cleanup path, so it stayed `pending_cleanup` and blocked its task's
+      // continuation forever. The remote directory is shared, so cleanup is
+      // stop-only: end the run's remote processes, delete nothing, and return
+      // a stop receipt the sweep records as remote execution termination.
+      if (lease.provider !== "ssh" || !lease.providerLeaseId || !lease.heartbeatRunId) {
+        throw new Error("SSH lease cleanup requires a run-bound SSH lease.");
+      }
+      if (!environment || environment.driver !== "ssh") {
+        throw new Error("SSH lease cleanup requires the lease's SSH environment.");
+      }
+      const parsed = await resolveEnvironmentDriverConfigForRuntime(db, lease.companyId, environment, {
+        issueId: lease.issueId,
+        heartbeatRunId: lease.heartbeatRunId,
+      });
+      if (parsed.driver !== "ssh") throw new Error("SSH lease cleanup requires an SSH environment config.");
+      const metadata = lease.metadata ?? {};
+      if (metadata.host !== parsed.config.host || Number(metadata.port) !== parsed.config.port
+        || metadata.username !== parsed.config.username) {
+        throw new Error("The SSH environment no longer points at the host this lease ran on.");
+      }
+      await stopSshRunExecution({ config: parsed.config, runId: lease.heartbeatRunId });
+      return { providerLeaseId: lease.providerLeaseId, state: "stopped" };
     },
 
     async realizeWorkspace(input) {
