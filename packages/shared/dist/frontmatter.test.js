@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { analyzeFrontmatterBlock, detectFrontmatterRoundTripIssues, getSkillFrontmatterUnknownKeys, joinFrontmatterBlock, parseFrontmatterFields, parseFrontmatterMarkdown, skillFrontmatterSchema, splitFrontmatterBlock, stringifyFrontmatter, } from "./frontmatter.js";
+import { analyzeFrontmatterBlock, detectFrontmatterRoundTripIssues, getSkillFrontmatterUnknownKeys, joinFrontmatterBlock, parseFrontmatterFields, parseFrontmatterMarkdown, parseSkillDirectoryMap, resolveSkillDirectoryEntryText, skillFrontmatterSchema, splitFrontmatterBlock, stringifyFrontmatter, } from "./frontmatter.js";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const skillMarkdownSearchRoots = [
     "packages/skills-catalog/catalog",
@@ -298,4 +298,83 @@ function collectSkillMarkdownFilesUnder(root) {
     }
     return files;
 }
+describe("parseSkillDirectoryMap", () => {
+    const directorySkill = [
+        "---",
+        "name: demo",
+        "description: Demo skill.",
+        "---",
+        "",
+        "# Demo",
+        "",
+        "## Skill Map",
+        "",
+        "The behavior contract above is the always-loaded core.",
+        "",
+        "- **Planning** — plan document · revisions · deep link · request_confirmation · in_review → references/planning.md",
+        "- **Cases** — cases API · create/upsert · attach · link · enableCases → references/cases.md",
+        "- **Not A Map Entry** — prose without an arrow stays out",
+        "",
+        "## Incidental feedback",
+        "",
+        "trailing section body",
+    ].join("\n");
+    const singleFileSkill = "---\nname: single\ndescription: Single-file skill.\n---\n\n# Single\n\nBody without a map.";
+    it("recognizes a directory-style map and parses its entries", () => {
+        const map = parseSkillDirectoryMap(directorySkill);
+        expect(map.directoryStyle).toBe(true);
+        expect(map.entries).toHaveLength(2);
+        expect(map.entries[0]).toEqual({
+            title: "Planning",
+            keywords: ["plan document", "revisions", "deep link", "request_confirmation", "in_review"],
+            path: "references/planning.md",
+        });
+        expect(map.entries[1]).toEqual({
+            title: "Cases",
+            keywords: ["cases API", "create/upsert", "attach", "link", "enableCases"],
+            path: "references/cases.md",
+        });
+    });
+    it("stops the map at the next section heading", () => {
+        const map = parseSkillDirectoryMap(directorySkill);
+        expect(map.entries.some(entry => entry.title === "Incidental feedback")).toBe(false);
+    });
+    it("returns no entries for a single-file skill", () => {
+        const map = parseSkillDirectoryMap(singleFileSkill);
+        expect(map.directoryStyle).toBe(false);
+        expect(map.entries).toEqual([]);
+    });
+});
+describe("resolveSkillDirectoryEntryText", () => {
+    const directorySkill = [
+        "---",
+        "name: demo",
+        "description: Demo skill.",
+        "---",
+        "",
+        "# Demo",
+        "",
+        "## Skill Map",
+        "",
+        "- **Planning** — plan document · revisions · deep link · request_confirmation · in_review → references/planning.md",
+        "- **Cases** — cases API · create/upsert · attach · link · enableCases → references/cases.md",
+    ].join("\n");
+    const files = [
+        { path: "SKILL.md", content: directorySkill },
+        { path: "references/planning.md", content: "# Planning\n\nPlan flow." },
+    ];
+    it("returns the referenced document's full text, matching titles case-insensitively", () => {
+        expect(resolveSkillDirectoryEntryText(directorySkill, files, "planning")).toBe("# Planning\n\nPlan flow.");
+    });
+    it("fails closed on an unknown entry title", () => {
+        expect(() => resolveSkillDirectoryEntryText(directorySkill, files, "Nope")).toThrow(/Unknown Skill Map entry "Nope"/);
+    });
+    it("fails closed when the referenced document is missing from the package", () => {
+        expect(() => resolveSkillDirectoryEntryText(directorySkill, [files[0]], "Cases")).toThrow(/missing from the skill's package/);
+    });
+    it("fails closed for a non-directory skill", () => {
+        const singleFileSkill = "---\nname: single\ndescription: Single-file skill.\n---\n\n# Single\n\nBody.";
+        expect(() => resolveSkillDirectoryEntryText(singleFileSkill, files, "Planning")).toThrow(/no Skill Map/);
+    });
+});
 //# sourceMappingURL=frontmatter.test.js.map

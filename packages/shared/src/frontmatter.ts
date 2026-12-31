@@ -650,3 +650,92 @@ function parseYamlScalar(rawValue: string): unknown {
   }
   return trimmed;
 }
+
+// ── Directory-style skill maps ────────────────────────────────────────────────
+
+export interface SkillDirectoryMapEntry {
+  /** Entry title as written in the map, e.g. "Planning". */
+  title: string;
+  /** The entry's core subject keywords, in map order. */
+  keywords: string[];
+  /** Package-root-relative full-text document path, e.g. "references/planning.md". */
+  path: string;
+}
+
+export interface SkillDirectoryMap {
+  /** True when the body carries a Skill Map with at least one resolvable entry. */
+  directoryStyle: boolean;
+  entries: SkillDirectoryMapEntry[];
+}
+
+export interface SkillDirectoryFile {
+  path: string;
+  content: string;
+}
+
+const SKILL_MAP_TARGET_PATTERN = /^[A-Za-z0-9][\w./-]*\.(?:md|txt)$/;
+
+/**
+ * Parse the Skill Map of a directory-style main SKILL.md: a "## Skill Map"
+ * section whose entries read
+ * `- **Title** — keyword · keyword · keyword · keyword · keyword → references/<topic>.md`.
+ * Single-file skills and historical releases carry no map and return
+ * `{ directoryStyle: false, entries: [] }`.
+ */
+export function parseSkillDirectoryMap(raw: string): SkillDirectoryMap {
+  const { body } = parseFrontmatterMarkdown(raw);
+  const sectionStart = body.search(/^## Skill Map\s*$/m);
+  if (sectionStart < 0) return { directoryStyle: false, entries: [] };
+  const afterHeading = body.slice(body.indexOf("\n", sectionStart) + 1);
+  const nextHeading = afterHeading.search(/^## (?!#)/m);
+  const sectionBody = nextHeading < 0 ? afterHeading : afterHeading.slice(0, nextHeading);
+  const entries: SkillDirectoryMapEntry[] = [];
+  for (const line of sectionBody.split("\n")) {
+    const entry = /^-\s+\*\*(?<title>[^*]+)\*\*\s+—\s+(?<rest>.+)$/.exec(line.trim());
+    if (!entry) continue;
+    const separator = entry.groups!.rest.lastIndexOf(" → ");
+    if (separator < 0) continue;
+    const target = entry.groups!.rest.slice(separator + 3).trim();
+    if (!SKILL_MAP_TARGET_PATTERN.test(target)) continue;
+    const keywords = entry.groups!.rest
+      .slice(0, separator)
+      .split("·")
+      .map(keyword => keyword.trim())
+      .filter(Boolean);
+    entries.push({ title: entry.groups!.title.trim(), keywords, path: target });
+  }
+  return { directoryStyle: entries.length > 0, entries };
+}
+
+/**
+ * Full text of one Skill Map entry, read from the actual referenced document
+ * among the skill's package files. Fails closed when the skill is not
+ * directory-style, the title matches no entry, or the entry's document is
+ * missing from the package. Title matching is case-insensitive.
+ */
+export function resolveSkillDirectoryEntryText(
+  markdown: string,
+  files: ReadonlyArray<SkillDirectoryFile>,
+  entryTitle: string,
+): string {
+  const map = parseSkillDirectoryMap(markdown);
+  if (!map.directoryStyle) {
+    throw new Error("This skill's main SKILL.md has no Skill Map; read SKILL.md directly.");
+  }
+  const wanted = entryTitle.trim().toLowerCase();
+  const entry = map.entries.find(candidate => candidate.title.toLowerCase() === wanted);
+  if (!entry) {
+    throw new Error(
+      `Unknown Skill Map entry "${entryTitle.trim()}". Entries: ${map.entries.map(candidate => candidate.title).join("; ")}.`,
+    );
+  }
+  const wantedPath = entry.path.replace(/^\.\//, "");
+  const file = files.find(candidate => {
+    const candidatePath = candidate.path.replace(/^\.\//, "");
+    return candidatePath === wantedPath || candidatePath.endsWith(`/${wantedPath}`);
+  });
+  if (!file) {
+    throw new Error(`Skill Map entry "${entry.title}" references "${entry.path}", which is missing from the skill's package.`);
+  }
+  return file.content;
+}

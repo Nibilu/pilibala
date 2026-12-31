@@ -253,6 +253,19 @@ export interface ToolConnectionCapabilities {
         askFirstCount?: number;
     };
     canConfigure: boolean;
+    /**
+     * Whether the caller may remove (disconnect) this connection. Narrower than
+     * `canConfigure` for company-wide gateways such as the OpenConnector broker,
+     * which only an owner or admin may remove. Absent means `canConfigure`.
+     */
+    canRemove?: boolean;
+    /**
+     * Whether the caller may change who can use this connection (its human
+     * audience and agent access). Narrower than `canConfigure` for the
+     * OpenConnector broker gateway, which only an owner or admin may change.
+     * Absent means `canConfigure`.
+     */
+    canManageAccess?: boolean;
     canCreateOrganizationGrant: boolean;
     canSetCompanyInstall: boolean;
     canConnectAsCurrentUser: boolean;

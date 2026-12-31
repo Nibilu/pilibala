@@ -9,6 +9,10 @@ import {
   listPilibalaSkillEntries,
   removeMaintainerOnlySkillSymlinks,
 } from "@pilibalaai/adapter-utils/server-utils";
+import {
+  parseSkillDirectoryMap,
+  resolveSkillDirectoryEntryText,
+} from "@pilibalaai/shared";
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -347,6 +351,36 @@ describe("pilibala skill utils", () => {
     expect(normalizedShortcut).toContain(
       "recovery, governed-action, issue-thread-interaction, hold",
     );
+  });
+
+  it("parses the directory-style pilibala skill map and resolves every entry's full text", async () => {
+    const skillBody = await fs.readFile(path.resolve("skills/pilibala/SKILL.md"), "utf8");
+    const map = parseSkillDirectoryMap(skillBody);
+
+    expect(map.directoryStyle).toBe(true);
+    expect(map.entries.length).toBe(27);
+    expect(map.entries.every(entry => entry.keywords.length === 5)).toBe(true);
+
+    const referencesRoot = path.resolve("skills/pilibala/references");
+    const files = await Promise.all(
+      (await fs.readdir(referencesRoot))
+        .filter(name => name.endsWith(".md"))
+        .map(async name => ({
+          path: `references/${name}`,
+          content: await fs.readFile(path.join(referencesRoot, name), "utf8"),
+        })),
+    );
+
+    for (const entry of map.entries) {
+      const text = resolveSkillDirectoryEntryText(skillBody, files, entry.title);
+      expect(text.trim().length).toBeGreaterThan(0);
+    }
+
+    const planning = resolveSkillDirectoryEntryText(skillBody, files, "planning");
+    expect(planning).toContain("plan");
+
+    expect(() => resolveSkillDirectoryEntryText(skillBody, files, "Nonexistent Topic"))
+      .toThrow(/Unknown Skill Map entry "Nonexistent Topic"/);
   });
 
   it("recovers a committed upload after its response is lost without uploading the file twice", async () => {

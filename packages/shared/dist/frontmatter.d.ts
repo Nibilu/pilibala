@@ -65,4 +65,36 @@ export interface FrontmatterAnalysis {
  */
 export declare function analyzeFrontmatterBlock(frontmatterText: string): FrontmatterAnalysis;
 export declare function parseFrontmatterMarkdown(raw: string): MarkdownDoc;
+export interface SkillDirectoryMapEntry {
+    /** Entry title as written in the map, e.g. "Planning". */
+    title: string;
+    /** The entry's core subject keywords, in map order. */
+    keywords: string[];
+    /** Package-root-relative full-text document path, e.g. "references/planning.md". */
+    path: string;
+}
+export interface SkillDirectoryMap {
+    /** True when the body carries a Skill Map with at least one resolvable entry. */
+    directoryStyle: boolean;
+    entries: SkillDirectoryMapEntry[];
+}
+export interface SkillDirectoryFile {
+    path: string;
+    content: string;
+}
+/**
+ * Parse the Skill Map of a directory-style main SKILL.md: a "## Skill Map"
+ * section whose entries read
+ * `- **Title** — keyword · keyword · keyword · keyword · keyword → references/<topic>.md`.
+ * Single-file skills and historical releases carry no map and return
+ * `{ directoryStyle: false, entries: [] }`.
+ */
+export declare function parseSkillDirectoryMap(raw: string): SkillDirectoryMap;
+/**
+ * Full text of one Skill Map entry, read from the actual referenced document
+ * among the skill's package files. Fails closed when the skill is not
+ * directory-style, the title matches no entry, or the entry's document is
+ * missing from the package. Title matching is case-insensitive.
+ */
+export declare function resolveSkillDirectoryEntryText(markdown: string, files: ReadonlyArray<SkillDirectoryFile>, entryTitle: string): string;
 //# sourceMappingURL=frontmatter.d.ts.map

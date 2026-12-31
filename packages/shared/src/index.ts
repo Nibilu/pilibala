@@ -290,6 +290,8 @@ export {
   joinFrontmatterBlock,
   parseFrontmatterFields,
   parseFrontmatterMarkdown,
+  parseSkillDirectoryMap,
+  resolveSkillDirectoryEntryText,
   skillFrontmatterKnownKeys,
   skillFrontmatterSchema,
   splitFrontmatterBlock,
@@ -299,6 +301,9 @@ export {
   type FrontmatterRoundTripIssue,
   type FrontmatterRoundTripIssueKind,
   type MarkdownDoc,
+  type SkillDirectoryFile,
+  type SkillDirectoryMap,
+  type SkillDirectoryMapEntry,
 } from "./frontmatter.js";
 export {
   TRUST_PRESETS,
