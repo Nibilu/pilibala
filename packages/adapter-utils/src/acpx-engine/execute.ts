@@ -1641,48 +1641,73 @@ function isCompatibleSession(
 }
 
 /**
- * AMB-557: liveness of the daemon process that owns the persisted acpx resume
- * candidate. Every run spawns a fresh agent daemon and the warm save is gated,
- * so a saved session's daemon is usually gone by the next run; resuming such a
- * record deterministically fails (`Persistent ACP session … could not be
- * resumed`) and burns a whole run on the post-failure self-heal. This reads the
- * persisted record for the session key and verifies its daemon `pid` is still
- * alive AND still runs the recorded agent command — a recycled pid must not
- * pass, so on Linux `/proc/<pid>/cmdline` has to carry the command too.
+ * AMB-557 / AMB-564: what the persisted acpx record for a session key says
+ * about its owning daemon. Every run spawns a fresh agent daemon and the warm
+ * save is gated, so a saved session's daemon is usually gone by the next run;
+ * resuming such a record deterministically fails (`Persistent ACP session …
+ * could not be resumed`) and burns a whole run on the post-failure self-heal.
+ * The record's daemon `pid` counts as alive only when it answers AND still runs
+ * the recorded agent command — a recycled pid must not pass, so on Linux
+ * `/proc/<pid>/cmdline` has to carry the command too.
  *
- * Returns the dead owner's pid, or `null` when the candidate is alive or
- * cannot be verified. An unverifiable candidate (no record, no pid, a
- * non-ESRCH kill error, no readable cmdline off Linux) keeps today's resume
- * behavior — the pre-check only removes the deterministic dead-daemon failure.
+ * - `none`: no record (or it cannot be loaded) — acpx has nothing to reuse.
+ * - `alive`: the owner answers (or cannot be disproven off Linux / on EPERM).
+ * - `dead`: the owner pid is gone or was recycled.
+ * - `ownerless`: the record names no pid or no agent command to verify.
+ */
+type AcpxPersistedRecordOwner =
+  | { kind: "none" }
+  | { kind: "alive"; resetMarked: boolean }
+  | { kind: "dead"; pid: number; resetMarked: boolean }
+  | { kind: "ownerless"; resetMarked: boolean };
+
+async function inspectAcpxPersistedRecordOwner(input: {
+  stateDir: string;
+  sessionKey: string;
+}): Promise<AcpxPersistedRecordOwner> {
+  let record: AcpSessionRecord | undefined;
+  try {
+    record = await createRuntimeStore({ stateDir: input.stateDir }).load(input.sessionKey);
+  } catch {
+    return { kind: "none" };
+  }
+  if (!record) return { kind: "none" };
+  // `reset_on_next_ensure` makes acpx refuse the record at the next ensure.
+  const resetMarked = (record as { acpx?: { reset_on_next_ensure?: unknown } }).acpx?.reset_on_next_ensure === true;
+  const pid = record.pid;
+  const agentCommand = record.agentCommand;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || !agentCommand) return { kind: "ownerless", resetMarked };
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    // ESRCH = no such process. Any other error (EPERM …) means it exists.
+    return (err as NodeJS.ErrnoException)?.code === "ESRCH" ? { kind: "dead", pid, resetMarked } : { kind: "alive", resetMarked };
+  }
+  if (process.platform !== "linux") return { kind: "alive", resetMarked };
+  let cmdline: string;
+  try {
+    cmdline = await fs.readFile(path.join("/proc", String(pid), "cmdline"), "utf8");
+  } catch {
+    return { kind: "alive", resetMarked };
+  }
+  // argv is NUL-separated; normalize so the recorded command string matches.
+  return cmdline.replace(/\0/g, " ").includes(agentCommand)
+    ? { kind: "alive", resetMarked }
+    : { kind: "dead", pid, resetMarked };
+}
+
+/**
+ * AMB-557: the dead owner's pid for the resume candidate, or `null` when the
+ * candidate is alive or cannot be verified. An unverifiable candidate keeps
+ * today's resume behavior — the pre-check only removes the deterministic
+ * dead-daemon failure.
  */
 async function deadAcpxResumeDaemonPid(input: {
   stateDir: string;
   sessionKey: string;
 }): Promise<number | null> {
-  let record: AcpSessionRecord | undefined;
-  try {
-    record = await createRuntimeStore({ stateDir: input.stateDir }).load(input.sessionKey);
-  } catch {
-    return null;
-  }
-  const pid = record?.pid;
-  const agentCommand = record?.agentCommand;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || !agentCommand) return null;
-  try {
-    process.kill(pid, 0);
-  } catch (err) {
-    // ESRCH = no such process. Any other error (EPERM …) means it exists.
-    return (err as NodeJS.ErrnoException)?.code === "ESRCH" ? pid : null;
-  }
-  if (process.platform !== "linux") return null;
-  let cmdline: string;
-  try {
-    cmdline = await fs.readFile(path.join("/proc", String(pid), "cmdline"), "utf8");
-  } catch {
-    return null;
-  }
-  // argv is NUL-separated; normalize so the recorded command string matches.
-  return cmdline.replace(/\0/g, " ").includes(agentCommand) ? null : pid;
+  const owner = await inspectAcpxPersistedRecordOwner(input);
+  return owner.kind === "dead" ? owner.pid : null;
 }
 
 function buildSessionParams(input: {
@@ -5074,6 +5099,40 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             providerProcessReason = "dead_process";
             resumeSessionId = undefined;
           }
+        } else if (!resumeSessionId && !cached && !prepared.processSessionBridge) {
+          // AMB-564: Pilibala decided this run bootstraps a FRESH session (the
+          // server reset the task session after a model/config change, a prior
+          // run ended before its params were saved, or the params no longer
+          // match), but acpx's own reuse policy still adopts any persisted
+          // record under the same session key that lacks
+          // `reset_on_next_ensure` — it does not look at whether a resume id
+          // was passed. Since acpx 0.22 defers `session/load` to the turn, that
+          // silent reuse of a record whose daemon is gone fails the whole turn
+          // with `Persistent ACP session … could not be resumed`. Align the two
+          // layers: when no live daemon owns the record, persist the reset
+          // marker through the session-discard gate so the ensure bootstraps
+          // the fresh session Pilibala's full-replay prompt expects. A record
+          // a live daemon still owns is left alone (never reset another
+          // owner's session underneath it).
+          const owner = await inspectAcpxPersistedRecordOwner({ stateDir: prepared.stateDir, sessionKey: prepared.sessionKey });
+          if ((owner.kind === "dead" || owner.kind === "ownerless") && !owner.resetMarked) {
+            await ensurePersistentDiscardConfirmed({
+              mode: "direct",
+              handle: syntheticCloseHandle(),
+              reason: "pilibala fresh-session record reset",
+              discardPersistentState: true,
+              dropWarmEntry: false,
+              recordCloseError: true,
+              cancelTurnReason: null,
+              skipRemoteClose: false,
+            });
+            await ctx.onLog(
+              "stdout",
+              owner.kind === "dead"
+                ? `[pilibala] ACPX persisted session record reset before a fresh session: Pilibala holds no resumable session and the record's daemon process (pid ${owner.pid}) is gone.\n`
+                : "[pilibala] ACPX persisted session record reset before a fresh session: Pilibala holds no resumable session and no live daemon owns the record.\n",
+            );
+          }
         }
         childStderrState = cached?.childStderrState ?? { logPath: null, pendingLiveLine: "" };
         processIdentitySink = cached?.processIdentitySink ?? {
@@ -5853,7 +5912,15 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       // (today's behavior). The sequence owns the wall-clock timer and the abort
       // controller and never rejects; it returns a `TurnCompletion`. The step
       // bodies below record the external result for the coordinator to reproduce.
-      const runTurn = async (_ready: StartupReady): Promise<TurnCompletion> => {
+      // AMB-564: acpx 0.22 defers `session/load` until the turn, so a dead
+      // persisted session first fails at the turn — after the handshake and
+      // configure repair windows (AMB-156). When that failure arrives before the
+      // agent produced any work, `stepTurnFinalize` repairs in-run (discard the
+      // dead record, fresh-ensure, configure) and returns this marker so the
+      // turn runs once more on the fresh session. One repair per run.
+      const turnResumeRepairedCompletion = { kind: "finalized" } as TurnCompletion;
+      let turnResumeRepairAttempted = false;
+      const runTurnOnce = async (_ready: StartupReady): Promise<TurnCompletion> => {
       // Summary accumulation collects output text only (never thought stream),
       // segmented on tool starts so multi-step narration is not glued into one
       // automatic comment dump.
@@ -5871,6 +5938,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       let observedUsage: Pick<AdapterExecutionResult, "usage" | "usageBasis" | "costUsd" | "usageComplete"> = { usageComplete: false };
       let lastRuntimeEventAt: number | null = null;
       let observedRuntimeEvents = 0;
+      // Events that show the agent worked on the prompt (anything but the
+      // terminal `error`/`done` markers). A deferred session/load failure
+      // precedes the prompt, so a turn with none is safe to repair in-run.
+      let agentWorkEvents = 0;
       // Activity as of the moment the turn's stop (wall-clock timeout or
       // operator stop) fired. The cancel can make the agent emit closing
       // events (including updates that close the stalled tool), so the
@@ -6135,6 +6206,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             lastRuntimeEventAt = now();
             if (turnStopRequestedAt === null) lastRuntimeEventBeforeStopAt = lastRuntimeEventAt;
             observedRuntimeEvents += 1;
+            if (event.type !== "done" && event.type !== "error") agentWorkEvents += 1;
             // ACPX currently flattens client-side filesystem/terminal receipts
             // into status text. They cannot establish complete action outcomes.
             if (event.type === "status" && /^(fs|terminal)\//.test(event.text)) incompleteToolInventory = true;
@@ -6204,11 +6276,111 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         const result = turn.result.then((settled) => typedTerminalTurnResult(settled, onTerminalSessionFailure));
         return await Promise.race([result, lossDeadline.then(cancelDeadlineTerminal)]);
       };
+      // AMB-564 turn-phase resume repair (see `turnResumeRepairedCompletion`).
+      // Returns true when the dead session was discarded and a fresh one is
+      // configured, so the caller re-runs the turn instead of finalizing.
+      const tryTurnResumeRepair = async (input: TurnFinalizeInput<AcpRuntimeTurnResult>): Promise<boolean> => {
+        if (turnResumeRepairAttempted || sessionRepairAudit.attempted) return false;
+        if (input.timedOut || ctx.signal?.aborted || turnStopRequestedAt !== null) return false;
+        if (agentWorkEvents > 0) return false;
+        const failure = input.kind === "terminal"
+          ? (input.terminal.status === "failed" && isAcpSessionResumeFailure(input.terminal) ? input.terminal.error : null)
+          : (input.phase === "turn" && isAcpSessionResumeFailureError(input.error) ? input.error : null);
+        if (!failure) return false;
+        if (prepared.pilibalaBridge?.readRunDisposition?.()?.failed) return false;
+        const guard = handshakeGuardHelpers;
+        if (!guard) return false;
+        turnResumeRepairAttempted = true;
+        const failureMessage = failure instanceof Error ? failure.message : String(failure);
+        const deadSessionId = failureMessage.match(/persistent acp session (\S+?) could not be resumed/i)?.[1]
+          ?? sessionHandle.backendSessionId
+          ?? "unknown";
+        try {
+          // Release the failed turn's per-turn hooks; the retried turn arms its own.
+          removeStopListener?.();
+          removeStopListener = undefined;
+          removeLossListener?.();
+          removeLossListener = undefined;
+          activeTurn = null;
+          terminalFailureClassification = null;
+          terminalSessionFailure = null;
+          resumedSession = false;
+          await runtime
+            .close({ handle: sessionHandle, reason: "pilibala turn resume repair", discardPersistentState: true })
+            .catch((closeError: unknown) => ctx
+              .onLog(
+                "stderr",
+                `[pilibala] turn-repair close failed (recorded, the gate still confirms the discard): ${
+                  closeError instanceof Error ? closeError.message : String(closeError)
+                }\n`,
+              )
+              .catch(() => {}));
+          await ensurePersistentDiscardConfirmed({
+            mode: "direct",
+            handle: sessionHandle,
+            reason: "pilibala turn resume repair",
+            discardPersistentState: true,
+            dropWarmEntry: true,
+            recordCloseError: true,
+            cancelTurnReason: null,
+            skipRemoteClose: false,
+          });
+          await ctx
+            .onLog(
+              "stdout",
+              `[pilibala] ACPX resume session "${deadSessionId}" is unavailable at the turn; discarded the dead session and retrying the turn with a fresh one.\n`,
+            )
+            .catch(() => {});
+          let repairEnsureSessionMs: number | undefined;
+          const repairedHandle = await measureStartupStep(ctx, now, "acp.handshake", async () => {
+            const ensureSessionStart = now();
+            const established = await guardEnsureSession({
+              timeoutMs: deps.handshakeTimeoutMs ?? ACPX_HANDSHAKE_TIMEOUT_MS,
+              call: () =>
+                runtime.ensureSession({
+                  sessionKey: prepared.sessionKey,
+                  agent: prepared.acpxAgent,
+                  mode: prepared.mode,
+                  cwd: prepared.cwd,
+                  sessionOptions: { env: prepared.env },
+                }),
+              fence: handshakeFence,
+              isTransportLost: guard.isTransportLost,
+              onLateHandleAfterSeal: guard.onLateHandleAfterSeal,
+              onLateRejection: guard.onLateRejection,
+            });
+            repairEnsureSessionMs = now() - ensureSessionStart;
+            return established;
+          }, {
+            ...prepared.stepMetrics,
+            spanWallTimes: () => ({ ensureSession: repairEnsureSessionMs }),
+          });
+          if (!repairedHandle) {
+            throw new Error("ACPX did not return a runtime session handle during the turn resume repair.");
+          }
+          sessionHandle = repairedHandle;
+          await applySessionConfigOptions({ runtime, handle: sessionHandle, prepared, onLog: ctx.onLog });
+          sessionRepairAudit = { attempted: true, discardedSessionId: deadSessionId, recoveredWithFreshSession: true };
+          return true;
+        } catch (repairError) {
+          // The original failure settles typed; it already discards the record.
+          await ctx
+            .onLog(
+              "stderr",
+              `[pilibala] turn resume repair failed; settling as the original turn failure: ${
+                repairError instanceof Error ? repairError.message : String(repairError)
+              }\n`,
+            )
+            .catch(() => {});
+          return false;
+        }
+      };
       const stepTurnFinalize = async (
         input: TurnFinalizeInput<AcpRuntimeTurnResult>,
       ): Promise<TurnCompletion> => {
         // The turn has ended; tools left pending now cannot stall it.
         clearInterval(stalledToolTimer);
+        if (await tryTurnResumeRepair(input)) return turnResumeRepairedCompletion;
         // Capture runtime activity before usage reads, error logs, or cleanup
         // make an otherwise silent turn look active at its execution deadline.
         const lastEventAgeMs = lastRuntimeEventAt === null ? undefined : now() - lastRuntimeEventAt;
@@ -6609,6 +6781,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // exec after the turn parents to `task.run`.
         currentRunParentContext = runRootSpan.parentContext;
       }
+      };
+      const runTurn = async (ready: StartupReady): Promise<TurnCompletion> => {
+        const completion = await runTurnOnce(ready);
+        if (completion !== turnResumeRepairedCompletion) return completion;
+        return await runTurnOnce(ready);
       };
       // A live run-scoped credential marker. The host-lane reuse candidate carries
       // it, so the Amendment B credential gate blocks the host warm save: the
