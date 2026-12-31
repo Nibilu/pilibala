@@ -608,6 +608,36 @@ const support = externalUrl ? { supported: true } : await getEmbeddedPostgresTes
     expect(page.items[1]).toMatchObject({ originKind: "manual", sourceChatProvider: null });
   });
 
+  it("projects the same display status as the task list into both chat-handoffs branches (AMB-489/492)", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), conversationId = randomUUID();
+    const workingId = randomUUID(), idleChannelId = randomUUID();
+    const owner = "display-owner";
+    await db.insert(companies).values({ id: companyId, name: "Handoff display status", issuePrefix: "DSP" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Display Agent", role: "engineer", adapterType: "codex_local" });
+    const base = Date.parse("2026-12-19T10:00:00.000Z");
+    const at = (minute: number) => new Date(base + minute * 60_000);
+    await db.insert(issues).values([
+      { id: conversationId, companyId, identifier: "DSP-1", title: "Chat with Display Agent",
+        assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: owner,
+        conversationState: "waiting", createdByUserId: owner },
+      // Agent-owned in_progress with no queued/running run stays In Progress
+      // between execution rounds (AMB-489).
+      { id: workingId, companyId, identifier: "DSP-2", title: "Working direct task",
+        assigneeAgentId: agentId, createdByUserId: owner, status: "in_progress", createdAt: at(1) },
+      // An idle external chat-channel task falls back to Todo once execution
+      // settles (AMB-492), instead of pinning an animated In Progress glyph.
+      { id: idleChannelId, companyId, identifier: "DSP-3", title: "Idle channel task",
+        assigneeAgentId: agentId, responsibleUserId: owner, status: "in_progress",
+        originKind: "chat_channel", createdAt: at(2) },
+    ]);
+    const page = await conversationDecisionReceiptsService(db).listCreatedTasks(companyId, conversationId, {
+      actor: boardActorFor(owner), userId: owner,
+    });
+    const byIssueId = new Map(page.items.map((item) => [item.issueId, item]));
+    expect(byIssueId.get(workingId)).toMatchObject({ status: "in_progress", displayStatus: "in_progress" });
+    expect(byIssueId.get(idleChannelId)).toMatchObject({ status: "in_progress", displayStatus: "todo" });
+  });
+
   it("syncItems skips the write transaction in steady state and still updates when activityAt changes", async () => {
     const companyId = randomUUID();
     const sourceId = randomUUID();

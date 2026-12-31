@@ -516,6 +516,68 @@ describe("AgentChat desktop side panel toggle", () => {
     expect(panel!.textContent).not.toContain("Chat channel");
   });
 
+  it("renders and filters conversation task rows by their display status projection", async () => {
+    testState.coordinator = true;
+    testState.issue = CHAT_ISSUE;
+    testState.handoffs = [
+      {
+        id: "handoff-idle-channel",
+        issueId: "66666666-6666-6666-8666-666666666666",
+        identifier: "PAP-7101",
+        title: "Idle channel task",
+        status: "in_progress",
+        displayStatus: "todo",
+        createdAt: "2026-12-17T09:00:00Z",
+        originKind: "chat_channel",
+        sourceChatProvider: "slack",
+        sourceRunId: null,
+        suggestionInteractionId: null,
+      },
+      {
+        id: "handoff-working",
+        issueId: "77777777-7777-7777-8777-777777777777",
+        identifier: "PAP-7102",
+        title: "Working agent task",
+        status: "in_progress",
+        displayStatus: "in_progress",
+        createdAt: "2026-12-17T08:00:00Z",
+        originKind: "manual",
+        sourceChatProvider: null,
+        sourceRunId: null,
+        suggestionInteractionId: null,
+      },
+    ];
+    await renderChat(CHAT_ISSUE);
+    await clickToggle();
+    const panel = container.querySelector('section[aria-label="Tasks from this conversation"]');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain("Idle channel task");
+    expect(panel!.textContent).toContain("Working agent task");
+    // The idle channel task shows the static Todo glyph even though its stored
+    // status is in_progress (AMB-492); the working task keeps In Progress (AMB-489).
+    expect(panel!.querySelector('svg[aria-label="Todo"]')).not.toBeNull();
+    expect(panel!.querySelector('svg[aria-label="In Progress"]')).not.toBeNull();
+
+    async function filterBy(value: string) {
+      const select = container.querySelector<HTMLSelectElement>('select[aria-label="Filter conversation tasks by status"]')!;
+      expect(select).not.toBeNull();
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(select, value);
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+    }
+    // The status filter compares the display projection: the idle channel task
+    // matches "Ready to start" rather than its raw in_progress status.
+    await filterBy("todo");
+    expect(panel!.textContent).toContain("Idle channel task");
+    expect(panel!.textContent).not.toContain("Working agent task");
+    await filterBy("in_progress");
+    expect(panel!.textContent).toContain("Working agent task");
+    expect(panel!.textContent).not.toContain("Idle channel task");
+  });
+
   it("lets the user stop a just-sent chat message before liveRuns arrives while typing a follow-up draft", async () => {
     let releaseCommentPost!: () => void;
     testState.issue = CHAT_ISSUE;

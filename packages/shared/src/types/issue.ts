@@ -1460,6 +1460,11 @@ export interface ConversationTaskHandoff {
   identifier: string | null;
   title: string;
   status: IssueStatus;
+  /** Read-only display projection shared with the task list (AMB-489/492):
+   * agent-owned in_progress work stays In Progress between execution rounds,
+   * and an idle external chat-channel task falls back to Todo. The stored
+   * status is never changed by this projection. */
+  displayStatus?: IssueDisplayStatus;
   createdAt: string;
   /** Task origin classification; `chat_channel` tasks carry the channel badge. */
   originKind: IssueOriginKind;
