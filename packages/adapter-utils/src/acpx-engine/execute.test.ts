@@ -1786,6 +1786,66 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(buildAcpxRunSummary({ outputSegments: [] })).toBe("");
   });
 
+  it.each([
+    {
+      name: "drops a chunk that re-sends the whole streamed reply behind a reasoning block (AMB-568)",
+      // Hermes ACP with show_reasoning streams the answer, then its final
+      // message re-sends "reasoning block + the whole answer" as one chunk.
+      chunks: ["Hi! 新会话已就绪。\n\n", "- 当前任务:AMB-90\n\n", "直接说你想做什么就行。",
+        "\n\n💭 **Reasoning:**\n```\nThe user said hi.\n```\n\nHi! 新会话已就绪。\n\n- 当前任务:AMB-90\n\n直接说你想做什么就行。"],
+      summary: "Hi! 新会话已就绪。\n\n- 当前任务:AMB-90\n\n直接说你想做什么就行。",
+    },
+    {
+      name: "keeps a streamed recap that repeats the opening line",
+      chunks: ["Summary of the change", "\n\nDetails follow.", "\n\nSummary of the change"],
+      summary: "Summary of the change\n\nDetails follow.\n\nSummary of the change",
+    },
+    {
+      name: "keeps a final chunk that only repeats the last token",
+      chunks: ["Checked it, ", "OK", " OK"],
+      summary: "Checked it, OK OK",
+    },
+    {
+      name: "keeps a token whose tail equals a short reply so far",
+      chunks: ["a", " banana"],
+      summary: "a banana",
+    },
+  ])("$name", async ({ chunks, summary }) => {
+    const root = await makeTempRoot();
+    const stateDir = path.join(root, "state");
+    const execute = createAcpxEngineExecutor({
+      createRuntime: () => ({
+        ensureSession: async () => ({
+          backendSessionId: "backend-session",
+          agentSessionId: "agent-session",
+          runtimeSessionName: "runtime-session",
+        }),
+        startTurn: () => ({
+          events: (async function* () {
+            for (const text of chunks) yield { type: "text_delta", text, stream: "output", tag: "agent_message_chunk" };
+            yield { type: "done", stopReason: "end_turn" };
+          })(),
+          result: Promise.resolve({ status: "completed", stopReason: "end_turn" }),
+          cancel: async () => {},
+        }),
+        close: async () => {},
+      }) as never,
+    });
+
+    const result = await execute({
+      runId: "run-summary-resent-reply",
+      agent: { id: "agent-1", companyId: "company-1" },
+      runtime: {},
+      config: { agent: "custom", agentCommand: "node ./fake-acp.js", stateDir },
+      context: {},
+      onLog: async () => {},
+      onMeta: async () => {},
+    } as never);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.summary).toBe(summary);
+  });
+
   it("returns an empty run summary when a completed turn produced no output segments (AMB-186)", async () => {
     const root = await makeTempRoot();
     const stateDir = path.join(root, "state");

@@ -3603,6 +3603,22 @@ export function buildAcpxRunSummary(input: {
   return fallback;
 }
 
+/** Shortest streamed reply a single chunk must repeat in full to count as a re-send. */
+const RESENT_REPLY_MIN_CHARS = 16;
+
+/**
+ * Whether one output chunk re-sends the whole reply this segment already
+ * streamed, behind a prefix the stream never showed. Hermes ACP does this when
+ * `show_reasoning` puts a reasoning block in front of its final message
+ * (AMB-568). Token streaming never carries the entire prior reply in one chunk,
+ * so a short or partial repeat is kept.
+ */
+function isResentStreamedReply(streamed: string, chunk: string): boolean {
+  const prior = streamed.trim();
+  const next = chunk.trim();
+  return prior.length >= RESENT_REPLY_MIN_CHARS && next.length > prior.length && next.endsWith(prior);
+}
+
 // acpx substitutes a literal "tool call" title when an ACP tool_call_update
 // omits one, which would persist a generic name over the real one ("Terminal",
 // "Read", …) in the stored run log. Remember each call's real title so update
@@ -6227,6 +6243,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
               const notice = deps.classifyOutputSafetyNotice?.(event);
               if (notice) {
                 await emitAcpxLog(ctx, { type: "acpx.safety_notice", eventType: notice.eventType, title: notice.title, summary: event.text });
+                continue;
+              }
+              if (isResentStreamedReply(currentOutputChunk.join(""), event.text)) {
+                await emitAcpxLog(ctx, { type: "acpx.status", text: "dropped a chunk that re-sent the streamed reply",
+                  tag: "resent_reply_dropped" });
                 continue;
               }
               currentOutputChunk.push(event.text);

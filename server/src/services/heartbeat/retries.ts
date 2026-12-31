@@ -19,6 +19,7 @@ import {
 import { admitExplicitContinuationRetry } from "../explicit-native-continuation.js";
 import {
   CONVERSATION_CONTINUATION_POLICY,
+  conversationRunPostedAnswer,
   hasConversationContinuationPolicy,
 } from "../conversation-continuation.js";
 import { legacyExecutionNeedsReconciliationWithEvidence } from "../legacy-execution-recovery.js";
@@ -567,6 +568,12 @@ export function createHeartbeatRetries(db: Db, dependencies: HeartbeatRetryDepen
         run.contextSnapshot.chatCompletionDeliveryIds.some(id => typeof id === "string")) {
       return { outcome: "not_scheduled" as const, reason: "The completion outbox owns this reply's retry budget and publication identity.",
         errorCode: "chat_completion_outbox_owns_retry" as const, issueId: readNonEmptyString(run.contextSnapshot.issueId) };
+    }
+    if (!opts?.retryReason && ["failed", "timed_out"].includes(run.status) &&
+        hasConversationContinuationPolicy(run.resultJson) && await conversationRunPostedAnswer(db, run)) {
+      return { outcome: "not_scheduled" as const,
+        reason: "The failed turn already posted an answer; a retry would answer the same request again.",
+        errorCode: "conversation_answer_already_posted" as const, issueId: readNonEmptyString(run.contextSnapshot?.issueId) };
     }
     if (run.errorCode === "issue_reassigned") {
       return {

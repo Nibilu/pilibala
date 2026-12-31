@@ -629,6 +629,25 @@ describeEmbeddedPostgres("heartbeat bounded retry scheduling", () => {
     expect(laterWakes[0]).toMatchObject({ runId: null, payload: { issueId, commentId: laterComment!.id } });
   });
 
+  it.each([
+    { reply: "Hi! Here is the answer you asked for.", deleted: false, scheduled: false },
+    { reply: "The ACP startup handshake did not finish before the startup deadline.", deleted: false, scheduled: true },
+    { reply: "Hi! Here is the answer you asked for.", deleted: true, scheduled: true },
+  ])("a failed chat turn whose reply was $reply (deleted: $deleted) is retried: $scheduled (AMB-568)",
+    async ({ reply, deleted, scheduled }) => {
+      const { companyId, agentId, issueId, runId, now } = await seedMaxTurnFixture();
+      const summary = "The ACP startup handshake did not finish before the startup deadline.";
+      await db.update(heartbeatRuns).set({ errorCode: "acpx_turn_failed", error: summary,
+        resultJson: { conversationContinuation: "continue_conversation_v1", summary } }).where(eq(heartbeatRuns.id, runId));
+      await db.insert(issueComments).values({ companyId, issueId, authorType: "agent", authorAgentId: agentId,
+        createdByRunId: runId, body: reply, ...(deleted ? { deletedAt: now } : {}) });
+      const outcome = await heartbeat.scheduleBoundedRetry(runId, { now, random: () => 0 });
+      if (scheduled) expect(outcome.outcome).toBe("scheduled");
+      else expect(outcome).toMatchObject({ outcome: "not_scheduled", errorCode: "conversation_answer_already_posted" });
+      expect(await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, runId)))
+        .toHaveLength(scheduled ? 1 : 0);
+    });
+
   it("bounds interrupted conversations across restarts and concurrent scheduling", async () => {
     const { companyId, issueId, runId, now } = await seedMaxTurnFixture();
     const resultJson = { conversationContinuation: "continue_conversation_v1" };

@@ -2,7 +2,7 @@ import { hasHermesGatewayTerminalStopProof } from "@pilibalaai/hermes-pilibala-a
 import { hasRequiredWorkspaceRecovery } from "./workspace-restore-recovery-state.js";
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
-import { environmentLeases, heartbeatRunEvents, heartbeatRuns, issueRecoveryActions, type Db } from "@pilibalaai/db";
+import { environmentLeases, heartbeatRunEvents, heartbeatRuns, issueComments, issueRecoveryActions, type Db } from "@pilibalaai/db";
 import { canonicalExecutionUuid } from "./execution-identity.js";
 import { readProcessStartedAt } from "./hot-restart.js";
 import { legacyControllerBootId } from "./legacy-controller-lease.js";
@@ -39,6 +39,23 @@ export const CONVERSATION_CONTINUATION_POLICY = "continue_conversation_v1";
 
 export function hasConversationContinuationPolicy(result: Record<string, unknown> | null | undefined): boolean {
   return result?.workspaceRestoreFailure !== "restore_unsafe_archive" && !hasRequiredWorkspaceRecovery(result) && result?.conversationContinuation === CONVERSATION_CONTINUATION_POLICY;
+}
+
+/**
+ * Whether a failed conversation turn already posted an answer. Re-running the
+ * same request would answer it twice (AMB-558, AMB-568). The run's own failure
+ * notice (its summary or error text posted as the reply) is not an answer, so
+ * that turn keeps its retry.
+ */
+export async function conversationRunPostedAnswer(db: Db, run: Pick<typeof heartbeatRuns.$inferSelect,
+  "id" | "companyId" | "error" | "resultJson">): Promise<boolean> {
+  const notices = new Set([run.error, run.resultJson?.summary]
+    .filter((text): text is string => typeof text === "string").map(text => text.trim()));
+  const replies = await db.select({ body: issueComments.body }).from(issueComments)
+    .where(and(eq(issueComments.companyId, run.companyId), eq(issueComments.authorType, "agent"),
+      isNull(issueComments.deletedAt),
+      or(eq(issueComments.createdByRunId, run.id), eq(issueComments.derivedCreatedByRunId, run.id))));
+  return replies.some(reply => reply.body.trim().length > 0 && !notices.has(reply.body.trim()));
 }
 
 /** Persisted by the server when it claims the run, before remote provisioning. */
