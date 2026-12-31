@@ -63,7 +63,7 @@ import { remoteExecutionHasStopped } from "../remote-execution-termination.js";
 import { registerAdapterExecutionControl } from "../adapter-execution-control.js";
 import { resolveManagedOpenAiBilling } from "@pilibalaai/adapter-utils";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { approvals, heartbeatRuns, issueApprovals, nativeRunFinalizations, workspaceOperations } from "@pilibalaai/db";
+import { approvals, companyMemberships, heartbeatRuns, issueApprovals, issues, nativeRunFinalizations, workspaceOperations } from "@pilibalaai/db";
 import { conflict } from "../../errors.js";
 import { getStartupTraceContext } from "../../instrumentation.js";
 import { logger } from "../../middleware/logger.js";
@@ -367,10 +367,18 @@ function readPayloadString(payload: unknown, key: string): string | null {
  * conservative by construction — anything it cannot positively verify as a
  * git-tracked, in-repo file edit stays with a human.
  */
+export type ToolApprovalAutoReason =
+  | "reversible_edit"
+  | "readonly_allowlist"
+  | "untracked_target"
+  | "ephemeral_scratch"
+  | "loopback_fetch"
+  | "dev_admin_auto";
+
 export type ToolApprovalClassification =
   | {
       kind: "reversible_edit" | "readonly_allowlist";
-      reason: "reversible_edit" | "readonly_allowlist" | "untracked_target";
+      reason: "reversible_edit" | "readonly_allowlist" | "untracked_target" | "ephemeral_scratch" | "loopback_fetch";
     }
   | {
       kind: "manual";
@@ -531,8 +539,8 @@ function selfSystemAutoConsentEnabled(): boolean {
  */
 const READONLY_SHELL_RE =
   /^(git (status|log|diff|show|branch|rev-parse|ls-files|remote|tag|describe|reflog|worktree|config --get)(\s|$)|ls(\s|$)|pwd(\s|$)|which(\s|$)|file(\s|$)|wc(\s|$))/;
-/** Anything that chains, pipes, redirects, or substitutes is not read-only. */
-const SHELL_CHAIN_RE = /[;&|<>`]|\$\(/;
+/** Anything that chains, pipes, redirects, substitutes, or newline-joins is not read-only. */
+const SHELL_CHAIN_RE = /[;&|<>`\n]|\$\(/;
 
 /**
  * AMB-543/AMB-553: `git branch|tag|worktree|remote|reflog` prefixes can carry
@@ -575,12 +583,143 @@ function isReadOnlyGitRefInvocation(command: string): boolean {
   return true;
 }
 
+/**
+ * AMB-560: ephemeral scratch roots — the per-run scratch directory the platform
+ * itself provisions (`buildHeartbeatRunScratchEnv`, published through the run's
+ * PILIBALA_*_SCRATCH_DIR / PILIBALA_TMPDIR env) plus deployment-configured
+ * extras (`PILIBALA_EPHEMERAL_SCRATCH_ROOTS`, colon-separated, for managed
+ * agent temp homes such as a Hermes cache/scratch). Writes confined to these
+ * directories are trivially reversible (delete them; both the platform and the
+ * managed homes prune them automatically), so they classify like a reversible
+ * edit instead of an outside-workspace card.
+ */
+const RUN_SCRATCH_ENV_KEYS = [
+  "PILIBALA_RUN_SCRATCH_DIR",
+  "PILIBALA_TASK_SCRATCH_DIR",
+  "PILIBALA_SCRATCH_DIR",
+  "PILIBALA_TMPDIR",
+] as const;
+
+function collectEphemeralScratchRoots(env: Record<string, unknown> | null | undefined): string[] {
+  const roots: string[] = [];
+  for (const key of RUN_SCRATCH_ENV_KEYS) {
+    const value = env?.[key];
+    if (typeof value === "string" && value.trim()) roots.push(value.trim());
+  }
+  const configured = process.env.PILIBALA_EPHEMERAL_SCRATCH_ROOTS?.trim();
+  if (configured) {
+    for (const root of configured.split(":")) {
+      if (root.trim()) roots.push(root.trim());
+    }
+  }
+  return [...new Set(roots)];
+}
+
+/**
+ * realpath of the target when it exists; otherwise of its nearest existing
+ * ancestor plus the lexical remainder. A symlinked parent cannot fake
+ * containment, and a not-yet-created file still resolves against the real
+ * directory it would land in.
+ */
+function resolvedScratchPath(target: string): string {
+  let current = path.resolve(target);
+  const remainder: string[] = [];
+  for (let depth = 0; depth < 64; depth += 1) {
+    try {
+      return path.join(realpathSync(current), ...remainder.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(target);
+      remainder.push(path.basename(current));
+      current = parent;
+    }
+  }
+  return path.resolve(target);
+}
+
+function isInsideEphemeralScratch(target: string, roots: string[]): boolean {
+  if (roots.length === 0) return false;
+  const resolved = resolvedScratchPath(target);
+  for (const root of roots) {
+    let resolvedRoot: string;
+    try {
+      resolvedRoot = realpathSync(root);
+    } catch {
+      resolvedRoot = path.resolve(root);
+    }
+    const relative = path.relative(resolvedRoot, resolved);
+    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) return true;
+  }
+  return false;
+}
+
+/**
+ * AMB-560: hosts a loopback-only fetch may target — the instance's own API and
+ * the local dev services agents legitimately talk to.
+ */
+const LOOPBACK_HOST_RE = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost|\[::1\]|::1)$/i;
+/** Long fetch flags that write a local file, proxy, or rewrite the connection:
+ * each leaves the pure loopback-fetch shape, so they keep the human. */
+const FETCH_DISALLOWED_LONG_FLAGS = new Set([
+  "--output", "--output-document", "--remote-name", "--remote-name-all",
+  "--proxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname",
+  "--resolve", "--connect-to", "--config",
+]);
+
+/**
+ * AMB-560: a single curl/wget whose every URL targets a loopback host and
+ * which neither chains into another command, pipes into a shell, redirects
+ * output, proxies/rewrites the connection, nor uploads/downloads to a local
+ * file. Body flags (-d/--form/-T/--json) to loopback stay allowed: local
+ * services enforce their own auth and permissions, and the deny floor
+ * (rm/push/publish/…) is evaluated after this rule.
+ */
+function isLoopbackOnlyFetch(command: string): boolean {
+  if (SHELL_CHAIN_RE.test(command)) return false;
+  if (!/^(?:\w+=\S*\s+)*(?:curl|wget)\b/.test(command.trim())) return false;
+  let sawUrl = false;
+  for (const rawToken of command.trim().split(/\s+/)) {
+    const token = rawToken.replace(/^['"]+|['"],?$/g, "");
+    if (!token || /^\w+=/.test(token)) continue;
+    if (token.startsWith("--")) {
+      if (FETCH_DISALLOWED_LONG_FLAGS.has(token.split("=")[0]!.toLowerCase())) return false;
+      continue;
+    }
+    if (token.startsWith("-") && token.length > 1) {
+      // d/D dump or post a body payload, F/T upload, o/O write a file, L
+      // follows redirects off the verified host, x proxies — glued bundles too.
+      if (/[dDFTLoOx]/.test(token.slice(1))) return false;
+      continue;
+    }
+    const url = /^https?:\/\/(.+)$/i.exec(token);
+    if (!url) continue;
+    sawUrl = true;
+    let authority = url[1]!.split("/")[0]!;
+    const atSign = authority.lastIndexOf("@");
+    if (atSign >= 0) authority = authority.slice(atSign + 1);
+    const host = authority.startsWith("[")
+      ? authority.slice(0, authority.indexOf("]") + 1)
+      : authority.split(":")[0]!;
+    if (!LOOPBACK_HOST_RE.test(host)) return false;
+  }
+  return sawUrl;
+}
+
 async function classifyFileEditTarget(
   target: string,
   workspaceCwd: string | null | undefined,
+  ephemeralScratchRoots: string[] = [],
 ): Promise<ToolApprovalClassification> {
   const candidate = extractPathCandidate(target);
-  if (!candidate || !workspaceCwd) return { kind: "manual", reason: "unverifiable" };
+  if (!candidate) return { kind: "manual", reason: "unverifiable" };
+  // AMB-560: platform-provisioned (or deployment-configured) ephemeral scratch
+  // is trivially reversible regardless of the workspace boundary — verified
+  // before the workspace guard, so runs without a registered workspace cwd
+  // (agent-home lanes) still auto-consent scratch writes.
+  if (path.isAbsolute(candidate) && isInsideEphemeralScratch(candidate, ephemeralScratchRoots)) {
+    return { kind: "reversible_edit", reason: "ephemeral_scratch" };
+  }
+  if (!workspaceCwd) return { kind: "manual", reason: "unverifiable" };
   const absolute = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceCwd, candidate);
   const relative = path.relative(workspaceCwd, absolute);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
@@ -611,17 +750,22 @@ async function classifyFileEditTarget(
 export async function classifyToolApprovalRequest(
   request: { toolName: string; command: string | null | undefined },
   workspaceCwd: string | null | undefined,
+  ephemeralScratchRoots: string[] = [],
 ): Promise<ToolApprovalClassification> {
   const toolName = request.toolName.trim();
   const command = typeof request.command === "string" ? request.command.trim() : "";
   const titleTarget = EDIT_TITLE_TARGET_RE.exec(toolName)?.[1] ?? null;
   if (FILE_EDIT_TOOL_RE.test(toolName) || titleTarget) {
-    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd);
+    return classifyFileEditTarget(titleTarget ?? command, workspaceCwd, ephemeralScratchRoots);
   }
   if (!command) return { kind: "manual", reason: "unverifiable" };
+  // AMB-560: a clean single fetch to the instance's own API / local dev
+  // services is a read of the agent's own control plane — before the
+  // curl|wget clause of IRREVERSIBLE_SHELL_RE, which would card it.
+  if (isLoopbackOnlyFetch(command)) return { kind: "readonly_allowlist", reason: "loopback_fetch" };
   if (IRREVERSIBLE_SHELL_RE.test(command)) return { kind: "manual", reason: "irreversible_operation" };
   if (IN_PLACE_PATCH_RE.test(command)) {
-    return classifyFileEditTarget(command, workspaceCwd);
+    return classifyFileEditTarget(command, workspaceCwd, ephemeralScratchRoots);
   }
   // AMB-543: a single read-only command — repo inspection, file listing,
   // safe repository inspection — never needs a human. Test runners are
@@ -635,6 +779,82 @@ export async function classifyToolApprovalRequest(
     return { kind: "readonly_allowlist", reason: "readonly_allowlist" };
   }
   return { kind: "manual", reason: "unverifiable" };
+}
+
+/** Manual classifications that stay with a human even under dev auto-adjudication. */
+const DEV_ADMIN_MANUAL_FLOOR: ReadonlySet<string> = new Set([
+  "irreversible_operation",
+  "outside_workspace",
+  "self_system",
+]);
+
+/**
+ * AMB-560 dev auto-adjudication (operator decision, 2026-12-30): for tasks set
+ * up by a management-permission user (owner/admin), a dev instance
+ * (NODE_ENV !== "production") decides every classified request automatically —
+ * the ordered minimal-safety rules above stay the standard, and everything the
+ * classifier cannot positively allow but also does not floor is auto-consented
+ * with audit. `PILIBALA_DEV_ADMIN_AUTO_CONSENT` overrides in both directions,
+ * mirroring `PILIBALA_SELF_SYSTEM_AUTO_CONSENT`.
+ */
+function devAdminAutoConsentEnabled(): boolean {
+  const explicit = process.env.PILIBALA_DEV_ADMIN_AUTO_CONSENT?.trim().toLowerCase();
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
+/**
+ * Whether the task was set up by a management-permission user: its creator
+ * (falling back to the responsible user) holds an active owner/admin company
+ * membership.
+ */
+async function issueCreatedByManagementUser(
+  db: Db,
+  companyId: string,
+  issueId: string | null | undefined,
+): Promise<boolean> {
+  if (!issueId) return false;
+  const [issue] = await db
+    .select({ createdByUserId: issues.createdByUserId, responsibleUserId: issues.responsibleUserId })
+    .from(issues)
+    .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)))
+    .limit(1);
+  if (!issue) return false;
+  for (const userId of [issue.createdByUserId, issue.responsibleUserId]) {
+    if (!userId) continue;
+    const [membership] = await db
+      .select({ membershipRole: companyMemberships.membershipRole })
+      .from(companyMemberships)
+      .where(and(
+        eq(companyMemberships.companyId, companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.principalId, userId),
+        eq(companyMemberships.status, "active"),
+      ))
+      .limit(1);
+    if (membership?.membershipRole === "owner" || membership?.membershipRole === "admin") return true;
+  }
+  return false;
+}
+
+/** AMB-560: the reason an approval may be auto-answered without a card, or
+ * null when a human decides. Ordered minimal rules first, then the dev
+ * admin-task auto tier; the manual floor always wins. */
+async function resolveToolApprovalAutoReason(
+  db: Db,
+  input: { companyId: string; issueId?: string | null },
+  classification: ToolApprovalClassification,
+): Promise<ToolApprovalAutoReason | null> {
+  if (classification.kind === "reversible_edit" || classification.kind === "readonly_allowlist") {
+    return classification.reason;
+  }
+  if (DEV_ADMIN_MANUAL_FLOOR.has(classification.reason)) return null;
+  if (!devAdminAutoConsentEnabled()) return null;
+  if (await issueCreatedByManagementUser(db, input.companyId, input.issueId)) {
+    return "dev_admin_auto";
+  }
+  return null;
 }
 
 /**
@@ -771,7 +991,7 @@ async function autoApproveReversibleEdit(
     issueIdentifier?: string | null;
   },
   request: ToolApprovalRequest,
-  classifierReason: "reversible_edit" | "readonly_allowlist" | "untracked_target" = "reversible_edit",
+  classifierReason: ToolApprovalAutoReason = "reversible_edit",
 ): Promise<boolean> {
   const decidedAt = new Date();
   const summary = buildToolApprovalSummary(request.toolName, request.command);
@@ -917,6 +1137,9 @@ export async function awaitBoardToolApproval(
     issueIdentifier?: string | null;
     /** Execution workspace root used to verify reversible in-repo edits (AMB-462). */
     workspaceCwd?: string | null;
+    /** AMB-560: the run's ephemeral scratch roots (platform run scratch dir
+     * plus deployment-configured extras). Edits confined to them auto-consent. */
+    ephemeralScratchRoots?: string[] | null;
   },
   request: ToolApprovalRequest,
 ): Promise<{ choice: string } | null> {
@@ -1015,9 +1238,13 @@ export async function awaitBoardToolApproval(
     // AMB-462 (B2): a reversible in-repo edit never opens a card at all.
     // AMB-553: any untracked file under the verified task workspace is
     // auto-consented (policy supersedes the AMB-544 sandbox-only gate).
-    classification = await classifyToolApprovalRequest(request, input.workspaceCwd);
-    if (classification.kind === "reversible_edit" || classification.kind === "readonly_allowlist") {
-      const autoApproved = await autoApproveReversibleEdit(db, input, request, classification.reason);
+    classification = await classifyToolApprovalRequest(request, input.workspaceCwd, input.ephemeralScratchRoots ?? []);
+    // AMB-560: one ordered resolver decides the auto lane — the positively
+    // verified rules first, then the dev admin-task auto tier; the manual
+    // floor (irreversible / outside-workspace / self-system) always wins.
+    const autoReason = await resolveToolApprovalAutoReason(db, input, classification);
+    if (autoReason) {
+      const autoApproved = await autoApproveReversibleEdit(db, input, request, autoReason);
       if (autoApproved) {
         // Revised design: the provider outcome is the lowest-persistence
         // option that releases this call — the board's session grant covers
@@ -1952,6 +2179,11 @@ export async function executeHeartbeatRuntime(db: Db, input: HeartbeatRuntimeExe
                   issueId: issueRef?.id ?? null,
                   issueIdentifier: issueRef?.identifier ?? null,
                   workspaceCwd: executionWorkspace.cwd ?? null,
+                  // AMB-560: the run's ephemeral scratch roots (the platform
+                  // run scratch dir merged into the runtime env by
+                  // buildHeartbeatRunScratchEnv, plus deployment-configured
+                  // extras). Writes confined to them auto-consent.
+                  ephemeralScratchRoots: collectEphemeralScratchRoots(parseObject(runtimeConfig.env)),
                 }, request),
               onExternalRunCreated: async (info) => {
                 // AMB-16: persist the provider-side run id as soon as it
