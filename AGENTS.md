@@ -114,6 +114,29 @@ Leave `DATABASE_URL` unset to use the embedded database. See "Agent worktree
 preflight", "Start Dev", "Quick Health Checks", and "Database in Dev" in
 `doc/DEVELOPING.md`.
 
+### Agent runtimes are deployment-owned
+
+Provider runtimes (Hermes, pi, OpenCode, Codex, Claude, and the other local
+adapters) belong to the deployed environment, not to a task workspace. Native
+runs in isolated workspaces and git worktrees reuse it through inherited
+`PATH` plus the runner's vendored CLI dependencies — for example
+`resolveCodexCommand` (`packages/pilibala-runner/src/drivers/codex/codex-command.ts`)
+prefers the vendored `@openai/codex` package, then the host binary, and never
+installs anything. `doc/INSTALLING.md` ("Node runtime used by background
+services") owns the service-side runtime contract.
+
+- Do not install a Node runtime, pnpm, or a provider CLI package into a task
+  workspace to repair a missing tool. Report the gap instead; runtime
+  provisioning belongs to the deployment.
+- Only remote sandbox runs provision their own runtime: when the sandbox image
+  lacks Node ≥ 24.11, `packages/adapter-utils/src/sandbox-install-command.ts`
+  downloads a portable Node into the VM home and installs the adapter CLI
+  there. That bootstrap stays inside the sandbox; it is not a pattern for
+  native runs.
+- Soft/hard-linking deployed runtimes into a workspace is neither required nor
+  implemented: `PATH` inheritance and vendored dependencies are the reuse
+  mechanism.
+
 ## 5. Core Engineering Rules
 
 1. **Keep changes company-scoped.**
