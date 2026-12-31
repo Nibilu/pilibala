@@ -6101,3 +6101,10 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
 }
 .routine-table { min-width: max-content; }
 .routine-table-grid { display: grid; align-items: center; gap: calc(var(--spacing) * 3); }
+
+.task-toolbar-mobile-controls { display: contents; }
+@media (width < 48rem) {
+  [data-canonical-toolbar="tasks"] .task-toolbar-mobile-controls { display: flex; align-items: center; width: 100%; gap: var(--collection-toolbar-gap); }
+  [data-canonical-toolbar="tasks"] .design-toolbar-actions { flex-wrap: nowrap; }
+  [data-canonical-toolbar="tasks"] .design-new-task { min-width: 0; }
+}
