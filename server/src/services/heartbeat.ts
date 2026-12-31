@@ -55,6 +55,7 @@ import { createHeartbeatInstructionCopyRelease, createHeartbeatInstructionWorkin
 import { AgentDirectoryPreparationDeferral, deferRunForBusyAgentDirectory, prepareWithAgentDirectoryDeferral, REATTACH_AGENT_DIRECTORY_WAIT_MS } from "./heartbeat/agent-directory-busy.js";
 import { preparePredecessorRetirementFallback } from "./heartbeat/predecessor-retirement-fallback.js";
 import { prepareHeartbeatRuntimeServiceIntents, startHeartbeatRuntimeServices, recordHeartbeatAdapterRuntimeServices } from "./heartbeat/runtime-services.js";
+import { auditRunWorkspaceBoundary } from "./heartbeat/workspace-boundary-audit.js";
 import { bindHeartbeatRunnerHomeMode, buildHeartbeatWorkspaceConfiguration, prepareHeartbeatExecutionConfiguration } from "./heartbeat/execution-configuration.js";
 import { adoptsLiveRemoteRunner } from "./heartbeat/live-runner-adoption.js";
 import { createRunLogWriterAuthority } from "./heartbeat/run-log-authority.js";
@@ -3926,6 +3927,11 @@ export function heartbeatService(
         await recordHeartbeatAdapterRuntimeServices(db, {
           run, agent, issueId, issueRef, executionWorkspace, context, issuesSvc, onLog,
           adapterResult, runtimeServices,
+        });
+        // AMB-565: record links that borrow another task's worktree. Never throws.
+        await auditRunWorkspaceBoundary({
+          run, workspaceCwd: executionWorkspace.cwd, onLog, appendRunEvent,
+          local: !executionTarget || executionTarget.kind === "local",
         });
         await measureRunPhase("completion.run", () => runCompletion.completeRun({
           run, agent, issueId, issueRef, signal: executionControl.controller.signal,
