@@ -837,6 +837,39 @@ describe("realizeExecutionWorkspace", () => {
     } finally { await fs.rm(root, { recursive: true, force: true }); }
   });
 
+  it("records the local source's origin as the worktree repoUrl (AMB-571)", async () => {
+    const repoRoot = await createTempRepo();
+    await runGit(repoRoot, ["remote", "add", "origin", "https://example.invalid/owner/repo.git"]);
+    const created = await realizeWorktreeForTest(repoRoot, "HEAD");
+    expect(created.created).toBe(true);
+    expect(created.repoUrl).toBe("https://example.invalid/owner/repo.git");
+    const reused = await realizeWorktreeForTest(repoRoot, "HEAD");
+    expect(reused.created).toBe(false);
+    expect(reused.repoUrl).toBe("https://example.invalid/owner/repo.git");
+
+    await runGit(repoRoot, ["remote", "set-url", "origin", "https://token@example.invalid/owner/repo.git"]);
+    expect((await realizeWorktreeForTest(repoRoot, "HEAD")).repoUrl).toBeNull();
+    await runGit(repoRoot, ["config", "--add", "remote.origin.url", "https://example.invalid/other.git"]);
+    expect((await realizeWorktreeForTest(repoRoot, "HEAD")).repoUrl).toBeNull();
+  });
+
+  it("backfills repoUrl for a legacy persisted worktree whose directory still exists (AMB-571)", async () => {
+    const repoRoot = await createTempRepo();
+    const legacy = await realizeWorktreeForTest(repoRoot, "HEAD");
+    expect(legacy.repoUrl).toBeNull();
+    await runGit(repoRoot, ["remote", "add", "origin", "https://example.invalid/owner/repo.git"]);
+    const restored = await ensurePersistedExecutionWorkspaceAvailable({
+      base: { baseCwd: repoRoot, source: "project_primary", projectId: "project-1", workspaceId: "workspace-1", repoUrl: null, repoRef: "HEAD" },
+      workspace: { id: "legacy-workspace", mode: "isolated_workspace", strategyType: "git_worktree", cwd: legacy.cwd,
+        providerRef: legacy.cwd, projectId: "project-1", projectWorkspaceId: "workspace-1", repoUrl: null, baseRef: "HEAD",
+        branchName: legacy.branchName },
+      issue: { id: "issue-1", identifier: "PAP-447", title: "Add Worktree Support" },
+      agent: { id: "agent-1", name: "Codex Coder", companyId: "company-1" },
+    });
+    expect(restored?.cwd).toBe(legacy.cwd);
+    expect(restored?.repoUrl).toBe("https://example.invalid/owner/repo.git");
+  });
+
   it("defaults new git worktrees to freshly fetched origin/master", async () => {
     const sourceRepo = await createTempRepo("master");
     const remoteDir = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-worktree-remote-"));

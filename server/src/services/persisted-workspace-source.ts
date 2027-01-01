@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { ExecutionWorkspace } from "@pilibalaai/shared";
 import { inspectManagedGitWorktreeBranch, WorkspaceRuntimeValidationFailure } from "./workspace-runtime.js";
+import { readRecordedOriginUrl as readOrigin } from "./git-origin-identity.js";
 import type { ManagedGitInspectionDiagnostic, PersistedWorkspaceSourceReasonCode } from "./workspace-validation-diagnostics.js";
 
 const exec = promisify(execFile);
@@ -34,20 +35,6 @@ async function canonicalDirectory(value: string): Promise<string | null> {
   } catch {
     return null;
   }
-}
-
-// Read the stored identity, not `remote get-url` which expands transport-only
-// insteadOf settings (including the managed SSH-to-HTTPS credential rewrite).
-async function readOrigin(cwd: string): Promise<string | null> {
-  return exec("git", ["config", "--local", "--null", "--get-all", "remote.origin.url"], {
-    cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, timeout: 10_000, maxBuffer: 16 * 1024,
-  }).then(result => {
-    const urls = result.stdout.split("\0");
-    if (urls.at(-1) === "") urls.pop();
-    // Fetch uses the first URL, while a scalar config read can select the last.
-    // Ambiguous origins are not proof that this is the recorded repository.
-    return urls.length === 1 ? urls[0]!.trim() || null : null;
-  }).catch(() => null);
 }
 
 async function gitDirectory(cwd: string, flag: "--absolute-git-dir" | "--git-common-dir"): Promise<string | null> {

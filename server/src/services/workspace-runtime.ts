@@ -10,6 +10,7 @@ import { sanitizeRuntimeServiceBaseEnv } from "./runtime-service-env.js";
 import { verifiedRecordedIsolatedRemoteSource } from "./isolated-remote-workspace-source.js";
 import { assertCurrentWorkspaceSourceHeld, workspaceSourceIdentities, withWorkspaceSourceLocks } from "./workspace-source-lock.js";
 import { localWorkspaceSourcePaths } from "./execution-workspace-source-roots.js";
+import { readPersistableOriginUrl } from "./git-origin-identity.js";
 export { sanitizeRuntimeServiceBaseEnv } from "./runtime-service-env.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -3501,6 +3502,10 @@ export async function realizeExecutionWorkspace(input: {
   }
 
   const repoRoot = await resolveGitOwnerRepoRoot(input.base.baseCwd);
+  // A local-path project has no configured repository URL. Record the owning
+  // repository's origin so a later run can prove which repository owned this
+  // worktree if its directory disappears (persisted-workspace-source).
+  const repoUrl = input.base.repoUrl ?? await readPersistableOriginUrl(repoRoot);
   let branchName: string;
   if (requestedExistingBranch) {
     // Exact-branch mode: attach the requested pre-existing branch verbatim.
@@ -3631,6 +3636,7 @@ export async function realizeExecutionWorkspace(input: {
     });
     return {
       ...input.base,
+      repoUrl,
       repoRef: baseRef,
       strategy: "git_worktree" as const,
       cwd: reusablePath,
@@ -3791,6 +3797,7 @@ export async function realizeExecutionWorkspace(input: {
     });
     return {
       ...input.base,
+      repoUrl,
       repoRef: baseRef,
       strategy: "git_worktree",
       cwd: worktreePath,
@@ -3889,6 +3896,7 @@ export async function realizeExecutionWorkspace(input: {
 
   return {
     ...input.base,
+    repoUrl,
     repoRef: baseRef,
     strategy: "git_worktree",
     cwd: worktreePath,
@@ -4062,6 +4070,9 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
   await input.beforeSourceCopy?.(repoRoot, realized.worktreePath ?? cwd);
   const recordedBaseRefSha = readRecordedBaseRefSha(input.workspace.metadata);
   if (await directoryExists(cwd)) {
+    // Backfill a worktree created before origin recording while its directory
+    // still proves the owning repository; the caller persists realized.repoUrl.
+    if (!realized.repoUrl) realized.repoUrl = await readPersistableOriginUrl(repoRoot);
     const reuseBaseRef = input.workspace.baseRef ?? input.base.repoRef ?? null;
     const reuseWorktreePath = realized.worktreePath ?? cwd;
     const repairWarnings: string[] = [];

@@ -172,6 +172,18 @@ describe("persisted Git workspace source", () => {
     })).rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
   });
 
+  it("rebuilds a missing local worktree from its bound cwd when the recorded origin matches (AMB-571)", async () => {
+    const { original, worktree, input } = await fixture();
+    await exec("git", ["-C", original, "worktree", "remove", "--force", worktree]);
+    const bound = { ...input, candidateBaseCwds: [],
+      workspace: { ...input.workspace, projectWorkspaceId: "bound" },
+      boundProjectWorkspace: { id: "bound", companyId: "company", projectId: "project", cwd: original } };
+    // Before origin recording the same binding has no repository identity.
+    await expect(resolvePersistedGitWorkspaceSource({ ...bound, workspace: { ...bound.workspace, repoUrl: null } }))
+      .rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
+    expect(await resolvePersistedGitWorkspaceSource(bound)).toBe(original);
+  });
+
   it("fails closed when a legacy local source lost its only project association", async () => {
     const { input } = await fixture();
     await expect(resolvePersistedGitWorkspaceSource({ ...input, workspace: { ...input.workspace, repoUrl: null },
