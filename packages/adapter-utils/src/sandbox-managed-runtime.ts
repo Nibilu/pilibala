@@ -56,6 +56,7 @@ import {
   type RuntimeStatusSink,
 } from "./runtime-progress.js";
 import { isRelativePathOrDescendant, shouldExcludePath } from "./exclude-patterns.js";
+import { heavyDirExcludePatterns, WORKSPACE_HEAVY_DIR_NAMES } from "./workspace-heavy-dirs.js";
 import {
   scheduleSyncOperations,
   SYNC_OPERATION_CONCURRENCY_LIMIT,
@@ -68,23 +69,7 @@ import {
 } from "./workspace-restore-diagnostics.js";
 
 const execFile = promisify(execFileCallback);
-const SANDBOX_WORKSPACE_HEAVY_DIR_NAMES = [
-  "node_modules",
-  "vendor",
-  "dist",
-  "build",
-  "out",
-  "coverage",
-  ".next",
-  ".turbo",
-  ".cache",
-] as const;
-const SANDBOX_WORKSPACE_HEAVY_DIR_EXCLUDES = SANDBOX_WORKSPACE_HEAVY_DIR_NAMES.flatMap((entry) => [
-  entry,
-  `${entry}/*`,
-  `*/${entry}`,
-  `*/${entry}/*`,
-]);
+const SANDBOX_WORKSPACE_HEAVY_DIR_EXCLUDES = heavyDirExcludePatterns(WORKSPACE_HEAVY_DIR_NAMES);
 
 export interface SandboxRemoteExecutionSpec {
   transport: "sandbox";

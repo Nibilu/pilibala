@@ -454,4 +454,64 @@ describe("remote managed runtime", () => {
       warnSpy.mockRestore();
     }
   });
+
+  describe("remote run copy cleanup (AMB-578)", () => {
+    const spec = { host: "127.0.0.1", port: 2222, username: "fixture", remoteWorkspacePath: "/app", remoteCwd: "/app",
+      privateKey: null, knownHosts: null, strictHostKeyChecking: true };
+    const runDirRemoval = "rm -rf -- '/app/.pilibala-runtime/runs/run-578'";
+    const removalCalls = () => runSshCommand.mock.calls.filter(call => call[1] === runDirRemoval);
+
+    it("passes the upload's heavy-directory excludes into the restore baseline", async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "pilibala-ssh-heavy-baseline-"));
+      cleanupDirs.push(root);
+      await mkdir(path.join(root, "node_modules"));
+      await writeFile(path.join(root, "node_modules", "dep.js"), "dep");
+      await writeFile(path.join(root, "source.ts"), "source");
+      prepareWorkspaceForSshExecution.mockResolvedValueOnce({ gitBacked: false, transferExcludes: ["node_modules"] } as never);
+      const prepared = await prepareRemoteManagedRuntime({ spec, runId: "run-578", adapterKey: "test", workspaceLocalDir: root });
+      await prepared.restoreWorkspace();
+      const args = vi.mocked(restoreWorkspaceFromSshExecution).mock.calls[0] as unknown as [{ baselineSnapshot: { exclude: string[]; entries: Map<string, unknown> } }];
+      expect(args[0].baselineSnapshot.exclude).toContain("node_modules");
+      expect(args[0].baselineSnapshot.entries.has("node_modules/dep.js")).toBe(false);
+      expect(args[0].baselineSnapshot.entries.has("source.ts")).toBe(true);
+    });
+
+    it("removes the remote runs/<runId> copy after a successful restore, once", async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "pilibala-ssh-run-cleanup-"));
+      cleanupDirs.push(root);
+      const prepared = await prepareRemoteManagedRuntime({ spec, runId: "run-578", adapterKey: "test", workspaceLocalDir: root });
+      expect(prepared.workspaceRemoteDir).toBe("/app/.pilibala-runtime/runs/run-578/workspace");
+      await prepared.restoreWorkspace();
+      expect(removalCalls()).toHaveLength(1);
+      await prepared.restoreWorkspace();
+      expect(restoreWorkspaceFromSshExecution).toHaveBeenCalledTimes(1);
+      expect(removalCalls()).toHaveLength(1);
+    });
+
+    it("keeps the remote runs/<runId> copy when the workspace restore fails", async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "pilibala-ssh-run-keep-"));
+      cleanupDirs.push(root);
+      restoreWorkspaceFromSshExecution.mockRejectedValueOnce(new Error("restore failed"));
+      const prepared = await prepareRemoteManagedRuntime({ spec, runId: "run-578", adapterKey: "test", workspaceLocalDir: root });
+      await expect(prepared.restoreWorkspace()).rejects.toThrow("restore failed");
+      expect(removalCalls()).toHaveLength(0);
+    });
+
+    it("keeps the remote runs/<runId> copy when a runtime asset restore fails", async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "pilibala-ssh-run-keep-asset-"));
+      cleanupDirs.push(root);
+      const prepared = await prepareRemoteManagedRuntime({ spec, runId: "run-578", adapterKey: "test", workspaceLocalDir: root,
+        assets: [{ key: "home", localDir: root, restore: async () => { throw new Error("asset refresh failed"); } }] });
+      await expect(prepared.restoreWorkspace()).rejects.toThrow("asset refresh failed");
+      expect(removalCalls()).toHaveLength(0);
+    });
+
+    it("never removes an in-place workspace", async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "pilibala-ssh-run-in-place-"));
+      cleanupDirs.push(root);
+      const prepared = await prepareRemoteManagedRuntime({ spec, runId: "run-578", adapterKey: "test", workspaceLocalDir: root, syncWorkspace: false });
+      await prepared.restoreWorkspace();
+      expect(runSshCommand.mock.calls.some(call => String(call[1]).includes("rm -rf"))).toBe(false);
+    });
+  });
 });

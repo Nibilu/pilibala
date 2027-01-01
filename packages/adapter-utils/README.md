@@ -58,10 +58,21 @@ helpers in [`src/ssh.ts`](./src/ssh.ts):
   syncs the remote cwd back into `localDir` after the run, including any new
   commits the agent created. Also runs with no `git remote` configured.
 
+Heavy directories stay on the host in both directions: dependency installs,
+build output, and caches (`node_modules`, `vendor`, `dist`, `build`, `out`,
+`coverage`, `.next`, `.turbo`, `.cache`, and `target`; see
+[`src/workspace-heavy-dirs.ts`](./src/workspace-heavy-dirs.ts)). In a Git
+workspace only directories with those names that Git ignores are skipped, so a
+tracked `vendor/` still syncs; without Git they are skipped by name unless
+`workspaceFileMode: "all"` is set. Restore neither downloads nor deletes the
+local copies.
+
 `prepareRemoteManagedRuntime` in
 [`src/remote-managed-runtime.ts`](./src/remote-managed-runtime.ts) wraps both
 calls for adapters that want a per-run remote workspace and an automatic
-`restoreWorkspace()` finally hook.
+`restoreWorkspace()` finally hook. The per-run copy lives in
+`<remoteCwd>/.pilibala-runtime/runs/<runId>/`; a successful restore deletes
+that directory, and a failed restore keeps it so the work can be recovered.
 
 The invariant is pinned by the `no-remote-git contract` case in
 [`src/ssh-fixture.test.ts`](./src/ssh-fixture.test.ts), which asserts that a

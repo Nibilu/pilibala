@@ -18,6 +18,7 @@ import {
 } from "./git-workspace-sync.js";
 import type { RunProcessResult } from "./server-utils.js";
 import type { DirectorySnapshot } from "./workspace-restore-merge.js";
+import { heavyDirExcludePatterns, WORKSPACE_HEAVY_DIR_NAMES } from "./workspace-heavy-dirs.js";
 
 import { mergeDirectoryWithBaseline } from "./workspace-restore-merge.js";
 import {
@@ -650,17 +651,27 @@ async function clearLocalDirectory(
   localDir: string,
   preserveEntries: string[] = [],
   preserveNamesAtAnyDepth: string[] = [],
+  preservePaths: string[] = [],
 ): Promise<void> {
   await fs.mkdir(localDir, { recursive: true });
   const preserve = new Set([...preserveEntries, ...preserveNamesAtAnyDepth]);
+  // Nested relative paths (`a/b/node_modules`) to keep, grouped by first segment.
+  const nestedPreserve = new Map<string, string[]>();
+  for (const relative of preservePaths) {
+    const [head, ...rest] = relative.split("/");
+    if (!head) continue;
+    if (rest.length === 0) preserve.add(head);
+    else nestedPreserve.set(head, [...(nestedPreserve.get(head) ?? []), rest.join("/")]);
+  }
   const entries = await fs.readdir(localDir, { withFileTypes: true });
   await Promise.all(
     entries
       .filter((entry) => !preserve.has(entry.name))
       .map(async (entry) => {
         const entryPath = path.join(localDir, entry.name);
-        if (preserveNamesAtAnyDepth.length > 0 && entry.isDirectory()) {
-          await clearLocalDirectory(entryPath, [], preserveNamesAtAnyDepth);
+        const nested = nestedPreserve.get(entry.name);
+        if ((preserveNamesAtAnyDepth.length > 0 || nested) && entry.isDirectory()) {
+          await clearLocalDirectory(entryPath, [], preserveNamesAtAnyDepth, nested ?? []);
           if ((await fs.readdir(entryPath)).length === 0) await fs.rmdir(entryPath);
           return;
         }
@@ -679,6 +690,41 @@ async function copyDirectoryContents(sourceDir: string, targetDir: string): Prom
       preserveTimestamps: true,
     });
   }));
+}
+
+// SSH also skips Rust/Cargo `target/` trees (AMB-578: 2.7 GB per run).
+const SSH_WORKSPACE_HEAVY_DIR_NAMES: readonly string[] = [...WORKSPACE_HEAVY_DIR_NAMES, "target"];
+const SSH_WORKSPACE_HEAVY_DIR_EXCLUDES = heavyDirExcludePatterns(SSH_WORKSPACE_HEAVY_DIR_NAMES);
+
+/**
+ * Heavy directories (dependency installs, build output) that Git ignores in
+ * `localDir`, as `localDir`-relative paths without a trailing slash. Only
+ * ignored directories qualify, so a tracked `vendor/` or `build/` still
+ * syncs. Paths with tar glob metacharacters are skipped (they then sync as
+ * before) because the same literal feeds tar `--exclude` and the baseline
+ * matcher. A failed scan excludes nothing.
+ */
+async function listGitIgnoredHeavyDirectories(localDir: string): Promise<string[]> {
+  try {
+    const result = await runLocalGit(
+      localDir,
+      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+      { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+    );
+    const heavyNames = new Set(SSH_WORKSPACE_HEAVY_DIR_NAMES);
+    return result.stdout
+      .split("\0")
+      .filter((entry) => entry.endsWith("/"))
+      .map((entry) => entry.replace(/\/+$/, ""))
+      .filter((entry) =>
+        entry.length > 0 &&
+        !entry.startsWith("../") &&
+        !/[*?[\\]/.test(entry) &&
+        heavyNames.has(path.posix.basename(entry)))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 async function readLocalGitWorkspaceSnapshot(localDir: string): Promise<LocalGitWorkspaceSnapshot | null> {
@@ -1628,6 +1674,8 @@ export async function syncDirectoryFromSsh(input: {
   exclude?: string[];
   preserveLocalEntries?: string[];
   preserveLocalNamesAtAnyDepth?: string[];
+  /** Nested relative paths to keep locally (exclude them from the download too). */
+  preserveLocalPaths?: string[];
   onProgress?: RuntimeProgressSink;
   progressLabel?: string;
 }): Promise<void> {
@@ -1728,7 +1776,7 @@ export async function syncDirectoryFromSsh(input: {
     });
     await progress?.finish();
 
-    await clearLocalDirectory(input.localDir, input.preserveLocalEntries, input.preserveLocalNamesAtAnyDepth);
+    await clearLocalDirectory(input.localDir, input.preserveLocalEntries, input.preserveLocalNamesAtAnyDepth, input.preserveLocalPaths);
     await copyDirectoryContents(stagingDir, input.localDir);
   } catch (error) {
     await progress?.fail();
@@ -1746,7 +1794,15 @@ export async function prepareWorkspaceForSshExecution(input: {
   onProgress?: RuntimeProgressSink;
   workspaceFileMode?: "all";
   workspaceExclude?: string[];
-}): Promise<{ gitBacked: boolean; repositories?: string[]; excludedPaths?: string[] }> {
+}): Promise<{
+  gitBacked: boolean;
+  repositories?: string[];
+  excludedPaths?: string[];
+  /** Heavy-directory excludes the upload skipped; the restore baseline must exclude them too. */
+  transferExcludes?: string[];
+  /** The same, per project repository (relative to that repository). */
+  repositoryTransferExcludes?: Record<string, string[]>;
+}> {
   const remoteDir = input.remoteDir ?? input.spec.remoteCwd;
   const gitSnapshot = input.workspaceFileMode === "all" ? null : await readLocalGitWorkspaceSnapshot(input.localDir);
   const excludedPaths = await listProjectRepositoryStagingPaths(input.localDir);
@@ -1754,12 +1810,14 @@ export async function prepareWorkspaceForSshExecution(input: {
 
   if (gitSnapshot) {
     const repositories = await listLocalProjectRepositories(input.localDir);
+    const transferExcludes = await listGitIgnoredHeavyDirectories(input.localDir);
+    const repositoryTransferExcludes: Record<string, string[]> = {};
     await transportGitWorkspaceToSsh({
       spec: input.spec,
       localDir: input.localDir,
       remoteDir,
       snapshot: gitSnapshot,
-      exclude: repositories.length > 0 ? [PROJECT_REPOSITORIES_DIR] : excludedPaths,
+      exclude: [...(repositories.length > 0 ? [PROJECT_REPOSITORIES_DIR] : excludedPaths), ...transferExcludes],
       onProgress: input.onProgress,
       progressLabel: "workspace",
     });
@@ -1770,16 +1828,24 @@ export async function prepareWorkspaceForSshExecution(input: {
       const localDir = path.join(input.localDir, relative);
       const snapshot = await readLocalGitWorkspaceSnapshot(localDir);
       if (!snapshot) throw new Error(`Cannot read the Git state of project repository: ${relative}`);
+      const repositoryExcludes = await listGitIgnoredHeavyDirectories(localDir);
+      repositoryTransferExcludes[relative] = repositoryExcludes;
       await transportGitWorkspaceToSsh({
         spec: input.spec,
         localDir,
         remoteDir: path.posix.join(remoteDir, relative),
         snapshot,
+        exclude: repositoryExcludes,
         onProgress: input.onProgress,
         progressLabel: relative,
       });
     }
-    return { gitBacked: true, ...(repositories.length > 0 ? { repositories } : {}), ...excludedResult };
+    return {
+      gitBacked: true,
+      ...(repositories.length > 0 ? { repositories, repositoryTransferExcludes } : {}),
+      ...excludedResult,
+      transferExcludes,
+    };
   }
 
   await clearRemoteDirectory({
@@ -1787,15 +1853,23 @@ export async function prepareWorkspaceForSshExecution(input: {
     remoteDir,
     preserveEntries: [".pilibala-runtime"],
   });
+  // Without Git there is no ignore list, so skip heavy directories by name, as
+  // the sandbox transport does. `all` mode transfers everything it is given.
+  const transferExcludes = input.workspaceFileMode === "all" ? [] : SSH_WORKSPACE_HEAVY_DIR_EXCLUDES;
   await syncDirectoryToSsh({
     spec: input.spec,
     localDir: input.localDir,
     remoteDir,
-    exclude: [".pilibala-runtime", ...excludedPaths, ...(input.workspaceFileMode === "all" ? input.workspaceExclude ?? [] : [])],
+    exclude: [
+      ".pilibala-runtime",
+      ...excludedPaths,
+      ...(input.workspaceFileMode === "all" ? input.workspaceExclude ?? [] : []),
+      ...transferExcludes,
+    ],
     onProgress: input.onProgress,
     progressLabel: "workspace",
   });
-  return { gitBacked: false, ...excludedResult };
+  return { gitBacked: false, ...excludedResult, ...(transferExcludes.length > 0 ? { transferExcludes } : {}) };
 }
 
 export async function restoreWorkspaceFromSshExecution(input: {
@@ -1922,6 +1996,8 @@ async function restoreWorkspaceRootFromSsh(input: {
 
   if (gitSnapshot) {
     const projectRepositoryEntries = input.hasProjectRepositories ? [PROJECT_REPOSITORIES_DIR] : [];
+    // The upload skipped these; keep the local copies instead of clearing them.
+    const heavyDirectories = await listGitIgnoredHeavyDirectories(input.localDir);
     await exportGitWorkspaceFromSsh({
       spec: input.spec,
       remoteDir,
@@ -1932,9 +2008,10 @@ async function restoreWorkspaceRootFromSsh(input: {
       spec: input.spec,
       remoteDir,
       localDir: input.localDir,
-      exclude: [".git", ".pilibala-runtime", ...projectRepositoryEntries],
+      exclude: [".git", ".pilibala-runtime", ...projectRepositoryEntries, ...heavyDirectories],
       preserveLocalEntries: projectRepositoryEntries,
       preserveLocalNamesAtAnyDepth: [".git"],
+      preserveLocalPaths: heavyDirectories,
       onProgress: input.onProgress,
       progressLabel: input.progressLabel,
     });
@@ -1945,7 +2022,8 @@ async function restoreWorkspaceRootFromSsh(input: {
     spec: input.spec,
     remoteDir,
     localDir: input.localDir,
-    exclude: [".pilibala-runtime"],
+    exclude: [".pilibala-runtime", ...SSH_WORKSPACE_HEAVY_DIR_EXCLUDES],
+    preserveLocalNamesAtAnyDepth: [...SSH_WORKSPACE_HEAVY_DIR_NAMES],
     onProgress: input.onProgress,
     progressLabel: input.progressLabel,
   });

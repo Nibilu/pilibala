@@ -1129,7 +1129,9 @@ describe("ssh env-lab fixture", () => {
       localDir: localRepo,
       remoteDir: started.workspaceDir,
     });
-    expect(prepared).toEqual({ gitBacked: true, repositories: [nestedRelative] });
+    expect(prepared).toEqual({
+      gitBacked: true, repositories: [nestedRelative], repositoryTransferExcludes: { [nestedRelative]: [] }, transferExcludes: [],
+    });
 
     await runSshCommand(
       config,
@@ -1412,5 +1414,79 @@ describe("ssh env-lab fixture", () => {
     const recentSubjects = await git(localRepo, ["log", "--pretty=%s", "-3"]);
     expect(recentSubjects).toContain("remote update a");
     expect(recentSubjects).toContain("remote update b");
+  }, SSH_FIXTURE_TEST_TIMEOUT_MS);
+
+  // AMB-578: gitignored heavy directories (node_modules, Rust target, ...) stay
+  // local. They are neither uploaded nor downloaded, and restore keeps them.
+  async function createRepoWithHeavyDirs(rootDir: string): Promise<string> {
+    const localRepo = path.join(rootDir, "local-workspace");
+    await mkdir(path.join(localRepo, "vendor"), { recursive: true });
+    await git(localRepo, ["init"]);
+    await git(localRepo, ["checkout", "-b", "main"]);
+    await git(localRepo, ["config", "user.name", "Pilibala Test"]);
+    await git(localRepo, ["config", "user.email", "test@pilibala.dev"]);
+    await writeFile(path.join(localRepo, ".gitignore"), "node_modules/\ntarget/\n", "utf8");
+    await writeFile(path.join(localRepo, "tracked.txt"), "base\n", "utf8");
+    // A tracked directory whose name is on the heavy list still syncs.
+    await writeFile(path.join(localRepo, "vendor", "lib.txt"), "vendored\n", "utf8");
+    await git(localRepo, ["add", "."]);
+    await git(localRepo, ["commit", "-m", "initial"]);
+    await writeFile(path.join(localRepo, "vendor", "lib.txt"), "vendored dirty\n", "utf8");
+    await mkdir(path.join(localRepo, "node_modules", "dep"), { recursive: true });
+    await writeFile(path.join(localRepo, "node_modules", "dep", "index.js"), "module.exports = 1;\n", "utf8");
+    await mkdir(path.join(localRepo, "packages", "runner", "target", "debug"), { recursive: true });
+    await writeFile(path.join(localRepo, "packages", "runner", "target", "debug", "runner"), "binary\n", "utf8");
+    return localRepo;
+  }
+
+  it("does not upload gitignored heavy directories and keeps them local on restore", async () => {
+    const rootDir = await createFixtureRootDir();
+    const localRepo = await createRepoWithHeavyDirs(rootDir);
+    const started = await startSshEnvLabFixtureOrSkip(path.join(rootDir, "state.json"), "SSH heavy-directory exclude test");
+    if (!started) return;
+    const config = await buildSshEnvLabFixtureConfig(started);
+    const spec = { ...config, remoteCwd: started.workspaceDir } as const;
+
+    await prepareWorkspaceForSshExecution({ spec, localDir: localRepo, remoteDir: started.workspaceDir });
+    const listing = await runSshCommand(config, `cd ${JSON.stringify(started.workspaceDir)} && find . -path ./.git -prune -o -type f -print | sort`);
+    expect(listing.stdout).not.toContain("node_modules");
+    expect(listing.stdout).not.toContain("target");
+    expect(listing.stdout).toContain("./vendor/lib.txt");
+    const vendored = await runSshCommand(config, `cat ${JSON.stringify(path.posix.join(started.workspaceDir, "vendor", "lib.txt"))}`);
+    expect(vendored.stdout).toBe("vendored dirty\n");
+
+    await runSshCommand(config, `cd ${JSON.stringify(started.workspaceDir)} && printf "remote\\n" > tracked.txt`);
+    // The legacy restore path (no baseline) clears and rewrites the local tree.
+    await restoreWorkspaceFromSshExecution({ spec, localDir: localRepo, remoteDir: started.workspaceDir });
+    await expect(readFile(path.join(localRepo, "tracked.txt"), "utf8")).resolves.toBe("remote\n");
+    await expect(readFile(path.join(localRepo, "node_modules", "dep", "index.js"), "utf8")).resolves.toBe("module.exports = 1;\n");
+    await expect(readFile(path.join(localRepo, "packages", "runner", "target", "debug", "runner"), "utf8")).resolves.toBe("binary\n");
+    await expect(readFile(path.join(localRepo, "vendor", "lib.txt"), "utf8")).resolves.toBe("vendored dirty\n");
+  }, SSH_FIXTURE_TEST_TIMEOUT_MS);
+
+  it("managed runtime skips heavy directories, keeps them local, and removes the remote run copy after restore", async () => {
+    const rootDir = await createFixtureRootDir();
+    const localRepo = await createRepoWithHeavyDirs(rootDir);
+    const started = await startSshEnvLabFixtureOrSkip(path.join(rootDir, "state.json"), "managed-runtime SSH heavy-directory test");
+    if (!started) return;
+    const config = await buildSshEnvLabFixtureConfig(started);
+    const spec = { ...config, remoteCwd: started.workspaceDir } as const;
+
+    const prepared = await prepareRemoteManagedRuntime({ spec, runId: "run-heavy", adapterKey: "test-adapter", workspaceLocalDir: localRepo });
+    const runDir = path.posix.join(started.workspaceDir, ".pilibala-runtime", "runs", "run-heavy");
+    expect(prepared.workspaceRemoteDir).toBe(path.posix.join(runDir, "workspace"));
+    const listing = await runSshCommand(config, `cd ${JSON.stringify(prepared.workspaceRemoteDir)} && find . -path ./.git -prune -o -type f -print | sort`);
+    expect(listing.stdout).not.toContain("node_modules");
+    expect(listing.stdout).not.toContain("target");
+    await runSshCommand(config, `cd ${JSON.stringify(prepared.workspaceRemoteDir)} && printf "remote\\n" > tracked.txt && printf "vendor remote\\n" > vendor/lib.txt`);
+
+    await prepared.restoreWorkspace();
+
+    await expect(readFile(path.join(localRepo, "tracked.txt"), "utf8")).resolves.toBe("remote\n");
+    await expect(readFile(path.join(localRepo, "vendor", "lib.txt"), "utf8")).resolves.toBe("vendor remote\n");
+    await expect(readFile(path.join(localRepo, "node_modules", "dep", "index.js"), "utf8")).resolves.toBe("module.exports = 1;\n");
+    await expect(readFile(path.join(localRepo, "packages", "runner", "target", "debug", "runner"), "utf8")).resolves.toBe("binary\n");
+    const remaining = await runSshCommand(config, `if [ -e ${JSON.stringify(runDir)} ]; then echo present; else echo absent; fi`);
+    expect(remaining.stdout.trim()).toBe("absent");
   }, SSH_FIXTURE_TEST_TIMEOUT_MS);
 });

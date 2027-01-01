@@ -15,23 +15,13 @@ import {
 } from "./sandbox-managed-runtime.js";
 import { captureDirectorySnapshot, type DirectorySnapshot } from "./workspace-restore-merge.js";
 import type { RuntimeProgressSink } from "./runtime-progress.js";
+import { heavyDirExcludePatterns, WORKSPACE_HEAVY_DIR_NAMES } from "./workspace-heavy-dirs.js";
 
 // The fixed heavy-directory excludes every referenced project drops,
 // regardless of its ignore resolution. A `git`-resolved project additionally
 // drops its own resolved ignored paths (see `referencedSourceIgnoreExcludeEntries`
 // and the per-project merge below); an `other` project keeps only this set.
-const REMOTE_ADDITIONAL_SOURCE_HEAVY_DIR_EXCLUDES = [
-  "node_modules",
-  "vendor",
-  "dist",
-  "build",
-  "out",
-  "coverage",
-  ".next",
-  ".turbo",
-  ".cache",
-  ".git",
-].flatMap((entry) => [entry, `${entry}/*`, `*/${entry}`, `*/${entry}/*`]);
+const REMOTE_ADDITIONAL_SOURCE_HEAVY_DIR_EXCLUDES = heavyDirExcludePatterns([...WORKSPACE_HEAVY_DIR_NAMES, ".git"]);
 
 export interface RemoteManagedRuntimeAsset {
   key: string;
@@ -171,6 +161,9 @@ export async function prepareRemoteManagedRuntime(input: {
       })
     : null;
   const projectRepositories = preparedWorkspace?.repositories ?? [];
+  // Heavy directories the upload skipped are excluded from the baseline, so the
+  // restore neither downloads them nor deletes the local copies (AMB-578).
+  const transferExcludes = preparedWorkspace?.transferExcludes ?? [];
   const baselineSnapshot = preparedWorkspace
     ? await captureDirectorySnapshot(input.workspaceLocalDir, {
         exclude: preparedWorkspace.gitBacked
@@ -178,8 +171,14 @@ export async function prepareRemoteManagedRuntime(input: {
               ...GIT_ARCHIVE_EXCLUDES,
               ".pilibala-runtime",
               ...(projectRepositories.length > 0 ? [PROJECT_REPOSITORIES_DIR] : preparedWorkspace.excludedPaths ?? []),
+              ...transferExcludes,
             ]
-          : [".pilibala-runtime", ...(preparedWorkspace.excludedPaths ?? []), ...(input.workspaceFileMode === "all" ? input.workspaceExclude ?? [] : [])],
+          : [
+              ".pilibala-runtime",
+              ...(preparedWorkspace.excludedPaths ?? []),
+              ...(input.workspaceFileMode === "all" ? input.workspaceExclude ?? [] : []),
+              ...transferExcludes,
+            ],
       })
     : null;
   const repositoryBaselines: Array<{ path: string; baselineSnapshot: DirectorySnapshot }> = [];
@@ -187,10 +186,33 @@ export async function prepareRemoteManagedRuntime(input: {
     repositoryBaselines.push({
       path: repository,
       baselineSnapshot: await captureDirectorySnapshot(path.join(input.workspaceLocalDir, repository), {
-        exclude: [...GIT_ARCHIVE_EXCLUDES, ".pilibala-runtime"],
+        exclude: [
+          ...GIT_ARCHIVE_EXCLUDES,
+          ".pilibala-runtime",
+          ...(preparedWorkspace?.repositoryTransferExcludes?.[repository] ?? []),
+        ],
       }),
     });
   }
+
+  // The per-run copy (`runs/<runId>`) exists only to run this one turn. Once
+  // the restore has copied everything back, delete it; after a failed restore
+  // keep it so the work can be recovered by hand. A retained runtime that
+  // lives inside the copy keeps the copy too.
+  const remoteRunDir = syncWorkspace && /^[A-Za-z0-9_-]+$/.test(input.runId)
+    ? path.posix.dirname(workspaceRemoteDir)
+    : null;
+  const runtimeInsideRunCopy = !input.privateRuntime;
+  let remoteRunCopyRemoved = false;
+  const removeRemoteRunCopy = async () => {
+    if (!remoteRunDir || remoteRunCopyRemoved || (input.retainRuntime && runtimeInsideRunCopy)) return;
+    try {
+      await runSshCommand(input.spec, `rm -rf -- ${shellQuote(remoteRunDir)}`, { timeoutMs: 120_000 });
+      remoteRunCopyRemoved = true;
+    } catch (error) {
+      console.warn(`[pilibala] Could not remove the remote run copy ${remoteRunDir}. ${String(error)}`);
+    }
+  };
 
   const assetDirs: Record<string, string> = {};
   try {
@@ -225,6 +247,7 @@ export async function prepareRemoteManagedRuntime(input: {
         onProgress: input.onProgress,
         repositories: repositoryBaselines,
       });
+      await removeRemoteRunCopy();
     } finally { await cleanupPrivateRuntime(); }
     throw error;
   }
@@ -276,6 +299,8 @@ export async function prepareRemoteManagedRuntime(input: {
   }
 
   const restore = async (onProgress?: RuntimeProgressSink) => {
+    // The copy is gone after a successful restore; there is nothing left to copy back.
+    if (remoteRunCopyRemoved) return;
     let failure: unknown;
     try {
       if (preparedWorkspace && baselineSnapshot) await restoreWorkspaceFromSshExecution({
@@ -299,6 +324,7 @@ export async function prepareRemoteManagedRuntime(input: {
       try { await cleanupPrivateRuntime(); } catch (error) { failure ??= error; }
     }
     if (failure) throw failure;
+    await removeRemoteRunCopy();
   };
   let privateRestore: Promise<void> | undefined;
 
