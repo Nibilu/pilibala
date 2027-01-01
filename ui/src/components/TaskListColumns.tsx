@@ -82,10 +82,12 @@ function SortableColumnHeader({ id, label, start, sort, onSortChange, onColumnOr
       role="columnheader"
       data-column={id}
       data-dragging={sortable.isDragging || undefined}
-      aria-colspan={id === "task" ? 2 : undefined}
+      aria-colspan={id === "task" ? 1 : undefined}
       aria-sort={active ? sort.direction : "none"}
       style={{
-        gridColumn: `${start} / span ${id === "task" ? 2 : 1}`,
+        // The task header labels the title track, not the status/disclosure track.
+        // Keep "Task" aligned with the row title when the leading status cell is present.
+        gridColumn: `${id === "task" ? start + 1 : start} / span 1`,
         transform: sortable.transform ? CSS.Translate.toString({ ...sortable.transform, y: 0 }) : undefined,
       }}
     >

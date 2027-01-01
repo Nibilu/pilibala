@@ -6120,6 +6120,11 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
   /* The design task page has no mobile drawer trigger; keep its navigation from
      consuming the viewport and making the task list look horizontally indented. */
   .design-page-navigation { display: none; }
+  .design-task-search {
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 0;
+  }
   .design-task-list-panel .task-row-refreshed { padding-inline-start: 0; }
   .design-task-list-panel .task-row-refreshed [data-slot="task-row-leading-control"]:empty {
     display: none;
