@@ -184,6 +184,65 @@ describe("persisted Git workspace source", () => {
     expect(await resolvePersistedGitWorkspaceSource(bound)).toBe(original);
   });
 
+  describe("legacy worktree without a recorded origin (AMB-571 fallback)", () => {
+    // Mirrors AMB-292: a worktree under the bound checkout's managed directory,
+    // created before origin recording, whose directory was deleted outside the
+    // platform while its branch survived.
+    async function legacyFixture() {
+      const { original, replacement, input } = await fixture();
+      const nested = path.join(original, ".pilibala", "worktrees", "legacy-task");
+      await exec("git", ["-C", original, "worktree", "add", "-b", "legacy-task", nested]);
+      await fs.rm(nested, { recursive: true, force: true });
+      await exec("git", ["-C", original, "worktree", "prune"]);
+      const workspace = { ...input.workspace, repoUrl: null, projectWorkspaceId: "bound",
+        cwd: nested, providerRef: nested, branchName: "legacy-task" };
+      return { original, replacement, nested, bound: { ...input, candidateBaseCwds: [], workspace,
+        boundProjectWorkspace: { id: "bound", companyId: "company", projectId: "project", cwd: original } } };
+    }
+
+    it("rebuilds from the bound checkout that contains the worktree path and still has its branch", async () => {
+      const { original, bound } = await legacyFixture();
+      expect(await resolvePersistedGitWorkspaceSource(bound)).toBe(original);
+    });
+
+    it("fails closed when the recorded branch no longer exists", async () => {
+      const { original, bound } = await legacyFixture();
+      await exec("git", ["-C", original, "branch", "-D", "legacy-task"]);
+      await expect(resolvePersistedGitWorkspaceSource(bound))
+        .rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
+    });
+
+    it("fails closed when no branch is recorded", async () => {
+      const { bound } = await legacyFixture();
+      await expect(resolvePersistedGitWorkspaceSource({ ...bound, workspace: { ...bound.workspace, branchName: null } }))
+        .rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
+    });
+
+    it("does not adopt a re-pointed binding even if it has a same-named branch", async () => {
+      const { replacement, bound } = await legacyFixture();
+      await exec("git", ["-C", replacement, "branch", "legacy-task"]);
+      await expect(resolvePersistedGitWorkspaceSource({ ...bound,
+        boundProjectWorkspace: { ...bound.boundProjectWorkspace, cwd: replacement } }))
+        .rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
+    });
+
+    it("rejects a worktree path that traverses a symlink inside the bound checkout", async () => {
+      const { original, replacement, bound } = await legacyFixture();
+      await fs.rm(path.join(original, ".pilibala"), { recursive: true, force: true });
+      await fs.symlink(replacement, path.join(original, ".pilibala"));
+      await expect(resolvePersistedGitWorkspaceSource(bound))
+        .rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
+    });
+
+    it("rejects a recorded path inside the checkout's own .git directory", async () => {
+      const { original, bound } = await legacyFixture();
+      const inGit = path.join(original, ".git", "legacy-task");
+      await expect(resolvePersistedGitWorkspaceSource({ ...bound,
+        workspace: { ...bound.workspace, cwd: inGit, providerRef: inGit } }))
+        .rejects.toMatchObject({ resultJson: { workspaceValidation: { reasonCode: "source_repository_unavailable" } } });
+    });
+  });
+
   it("fails closed when a legacy local source lost its only project association", async () => {
     const { input } = await fixture();
     await expect(resolvePersistedGitWorkspaceSource({ ...input, workspace: { ...input.workspace, repoUrl: null },

@@ -870,6 +870,32 @@ describe("realizeExecutionWorkspace", () => {
     expect(restored?.repoUrl).toBe("https://example.invalid/owner/repo.git");
   });
 
+  it("reattaches a deleted legacy worktree on its branch and backfills repoUrl (AMB-571)", async () => {
+    const repoRoot = await createTempRepo();
+    const legacy = await realizeWorktreeForTest(repoRoot, "HEAD");
+    expect(legacy.repoUrl).toBeNull();
+    await fs.writeFile(path.join(legacy.cwd, "kept.txt"), "branch work\n");
+    await runGit(legacy.cwd, ["add", "kept.txt"]);
+    await runGit(legacy.cwd, ["commit", "-m", "task work"]);
+    const branchTip = await readGit(legacy.cwd, ["rev-parse", "HEAD"]);
+    await fs.rm(legacy.cwd, { recursive: true, force: true });
+    await runGit(repoRoot, ["worktree", "prune"]);
+    await runGit(repoRoot, ["remote", "add", "origin", "https://example.invalid/owner/repo.git"]);
+    const restored = await ensurePersistedExecutionWorkspaceAvailable({
+      base: { baseCwd: repoRoot, source: "project_primary", projectId: "project-1", workspaceId: "workspace-1", repoUrl: null, repoRef: "HEAD" },
+      workspace: { id: "legacy-workspace", mode: "isolated_workspace", strategyType: "git_worktree", cwd: legacy.cwd,
+        providerRef: legacy.cwd, projectId: "project-1", projectWorkspaceId: "workspace-1", repoUrl: null, baseRef: "HEAD",
+        branchName: legacy.branchName },
+      issue: { id: "issue-1", identifier: "PAP-447", title: "Add Worktree Support" },
+      agent: { id: "agent-1", name: "Codex Coder", companyId: "company-1" },
+    });
+    expect(restored?.cwd).toBe(legacy.cwd);
+    expect(restored?.created).toBe(false);
+    expect(await readGit(legacy.cwd, ["rev-parse", "HEAD"])).toBe(branchTip);
+    expect(await fs.readFile(path.join(legacy.cwd, "kept.txt"), "utf8")).toBe("branch work\n");
+    expect(restored?.repoUrl).toBe("https://example.invalid/owner/repo.git");
+  });
+
   it("defaults new git worktrees to freshly fetched origin/master", async () => {
     const sourceRepo = await createTempRepo("master");
     const remoteDir = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-worktree-remote-"));

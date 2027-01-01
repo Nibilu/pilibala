@@ -10,7 +10,7 @@ import type { ManagedGitInspectionDiagnostic, PersistedWorkspaceSourceReasonCode
 const exec = promisify(execFile);
 type SourceWorkspace = Pick<ExecutionWorkspace,
   "id" | "companyId" | "projectId" | "projectWorkspaceId" | "repoUrl" | "baseRef" | "cwd" | "providerRef"
->;
+> & { branchName?: string | null };
 
 function fail(workspace: SourceWorkspace, reasonCode: PersistedWorkspaceSourceReasonCode): never {
   throw new WorkspaceRuntimeValidationFailure(
@@ -85,6 +85,50 @@ async function canMaterializeManagedCandidate(root: string, candidate: string): 
   return true;
 }
 
+/** Resolve a possibly missing path through its deepest existing ancestor. */
+async function canonicalMissingPath(value: string): Promise<string | null> {
+  const missing: string[] = [];
+  let current = path.resolve(value);
+  for (;;) {
+    const resolved = await fs.realpath(current).catch(() => null);
+    if (resolved) return path.join(resolved, ...missing.reverse());
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    missing.push(path.basename(current));
+    current = parent;
+  }
+}
+
+async function hasLocalBranch(repo: string, branchName: string): Promise<boolean> {
+  if (branchName.startsWith("-")) return false;
+  const ref = `refs/heads/${branchName}`;
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  const valid = await exec("git", ["check-ref-format", ref], { cwd: repo, env, timeout: 10_000 }).then(() => true, () => false);
+  if (!valid) return false;
+  return exec("git", ["show-ref", "--verify", "--quiet", ref], { cwd: repo, env, timeout: 10_000 }).then(() => true, () => false);
+}
+
+/**
+ * Fallback for a legacy worktree recorded without `repoUrl` (created before
+ * origin recording) whose directory has disappeared. The bound project's
+ * current cwd alone cannot prove ownership, because it may have been
+ * re-pointed. Accept its Git owner only when the persisted worktree path lies
+ * inside that owner's checkout (reached without symlinks and outside `.git`)
+ * and the recorded branch still exists there. A re-pointed binding cannot
+ * contain the old path, so historical work is never rebuilt from another
+ * repository.
+ */
+async function provesLegacyLocalOwner(owner: string, cwd: string, branchName: string | null | undefined): Promise<boolean> {
+  const branch = branchName?.trim();
+  if (!branch) return false;
+  const target = await canonicalMissingPath(cwd);
+  if (!target) return false;
+  const relative = path.relative(owner, target);
+  if (!relative || relative.split(path.sep)[0] === ".git") return false;
+  if (!await canMaterializeManagedCandidate(owner, target)) return false;
+  return hasLocalBranch(owner, branch);
+}
+
 /** Source candidates come from scoped project state and the instance's managed path generator, never Git output. */
 export async function resolvePersistedGitWorkspaceSource(input: {
   companyId: string;
@@ -126,10 +170,11 @@ export async function resolvePersistedGitWorkspaceSource(input: {
     return new Set(candidates.filter((value): value is string => value !== null));
   };
   const knownRoots = await roots();
+  let localOwner: string | null = null;
   if (binding?.cwd) {
     // A configured local path may be a repository subfolder or another linked
     // checkout. Resolve its Git owner as the old restore path already did.
-    const localOwner = await resolveBoundLocalOwner(binding.cwd);
+    localOwner = await resolveBoundLocalOwner(binding.cwd);
     if (localOwner) knownRoots.add(localOwner);
   }
   const existing = await canonicalDirectory(cwd);
@@ -161,8 +206,12 @@ export async function resolvePersistedGitWorkspaceSource(input: {
   }
 
   // A mutable local project cwd alone cannot prove the repository that owned a
-  // now-missing worktree. Do not reconstruct historical work from its new cwd.
-  if (!workspace.repoUrl) fail(workspace, "source_repository_unavailable");
+  // now-missing worktree. Do not reconstruct historical work from its new cwd
+  // unless the old worktree path and branch still place it in that checkout.
+  if (!workspace.repoUrl) {
+    if (localOwner && await provesLegacyLocalOwner(localOwner, cwd, workspace.branchName)) return localOwner;
+    fail(workspace, "source_repository_unavailable");
+  }
 
   // Reconstruct only from a source authorized by the old binding. A new project
   // primary is never a fallback for a missing historical worktree.

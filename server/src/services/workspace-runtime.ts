@@ -4069,10 +4069,11 @@ export async function ensurePersistedExecutionWorkspaceAvailable(input: {
   const repoRoot = await runGit(["rev-parse", "--show-toplevel"], baseCwd);
   await input.beforeSourceCopy?.(repoRoot, realized.worktreePath ?? cwd);
   const recordedBaseRefSha = readRecordedBaseRefSha(input.workspace.metadata);
+  // Backfill a worktree created before origin recording once its owning
+  // repository is proven (reused directory, or a legacy rebuild accepted by
+  // persisted-workspace-source); the caller persists realized.repoUrl.
+  if (!realized.repoUrl) realized.repoUrl = await readPersistableOriginUrl(repoRoot);
   if (await directoryExists(cwd)) {
-    // Backfill a worktree created before origin recording while its directory
-    // still proves the owning repository; the caller persists realized.repoUrl.
-    if (!realized.repoUrl) realized.repoUrl = await readPersistableOriginUrl(repoRoot);
     const reuseBaseRef = input.workspace.baseRef ?? input.base.repoRef ?? null;
     const reuseWorktreePath = realized.worktreePath ?? cwd;
     const repairWarnings: string[] = [];
