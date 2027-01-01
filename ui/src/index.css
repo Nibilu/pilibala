@@ -6121,4 +6121,7 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
      consuming the viewport and making the task list look horizontally indented. */
   .design-page-navigation { display: none; }
   .design-task-list-panel .task-row-refreshed { padding-inline-start: 0; }
+  .design-task-list-panel .task-row-refreshed [data-slot="task-row-leading-control"]:empty {
+    display: none;
+  }
 }
