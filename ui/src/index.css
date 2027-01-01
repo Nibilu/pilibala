@@ -4701,7 +4701,7 @@ html:has(.design-proposal-theme) [data-slot="card-title"] { color: var(--foregro
 }
 .task-list-sort-button svg { width: var(--task-list-sort-icon-size); height: var(--task-list-sort-icon-size); flex-shrink: 0; }
 .task-list-column-header [data-column="task"] {
-  padding-inline-start: calc(var(--task-list-column-status) + var(--task-row-gap));
+  padding-inline-start: 0;
 }
 .task-list-sort-button[data-active="true"] { background: var(--muted-highlight); color: var(--foreground); }
 .task-list-sort-button:hover { background: var(--muted-highlight); color: var(--foreground); }
@@ -6121,8 +6121,8 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
      consuming the viewport and making the task list look horizontally indented. */
   .design-page-navigation { display: none; }
   .design-task-search {
-    flex: 0 0 100%;
-    width: 100%;
+    flex: 1 1 0;
+    width: auto;
     min-width: 0;
   }
   .design-task-list-panel .task-row-refreshed { padding-inline-start: 0; }
