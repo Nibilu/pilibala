@@ -20,7 +20,13 @@ import type { RunProcessResult } from "./server-utils.js";
 import type { DirectorySnapshot } from "./workspace-restore-merge.js";
 import { heavyDirExcludePatterns, WORKSPACE_HEAVY_DIR_NAMES } from "./workspace-heavy-dirs.js";
 
-import { mergeDirectoryWithBaseline } from "./workspace-restore-merge.js";
+import { disposeDirectorySnapshot, mergeDirectoryWithBaseline } from "./workspace-restore-merge.js";
+import {
+  readCheckpointSnapshot,
+  validateCheckpointPayload,
+  workspaceCheckpointScript,
+  writeCheckpointBaseline,
+} from "./workspace-checkpoint.js";
 import {
   createRuntimeProgressReporter,
   type RuntimeProgressDirection,
@@ -473,8 +479,8 @@ async function createSshAuthArgs(
   };
 }
 
-function tarExcludeArgs(exclude: string[] | undefined): string[] {
-  const combined = ["._*", ...(exclude ?? [])];
+function tarExcludeArgs(exclude: string[] | undefined, options: { keepAppleDouble?: boolean } = {}): string[] {
+  const combined = [...(options.keepAppleDouble ? [] : ["._*"]), ...(exclude ?? [])];
   return combined.flatMap((entry) => ["--exclude", entry]);
 }
 
@@ -1678,12 +1684,18 @@ export async function syncDirectoryFromSsh(input: {
   preserveLocalPaths?: string[];
   onProgress?: RuntimeProgressSink;
   progressLabel?: string;
+  /** Copy every entry with its exact permission bits (no `._*` filter, no
+   * umask). A checkpoint payload is validated entry by entry, so the ordinary
+   * filters would turn a legitimate file into a mismatch. */
+  exactEntries?: boolean;
+  /** Log how long the post-transfer unpack took (restore tail timing). */
+  reportUnpackTime?: boolean;
 }): Promise<void> {
   const auth = await createSshAuthArgs(input.spec);
   const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "pilibala-ssh-sync-back-"));
   const remoteTarScript = [
     `cd ${shellQuote(input.remoteDir)}`,
-    `tar ${[...tarExcludeArgs(input.exclude).map(shellQuote), "-cf", "-", "."].join(" ")}`,
+    `tar ${[...tarExcludeArgs(input.exclude, { keepAppleDouble: input.exactEntries }).map(shellQuote), "-cf", "-", "."].join(" ")}`,
   ].join(" && ");
   const sshArgs = [
     ...auth.args,
@@ -1713,7 +1725,7 @@ export async function syncDirectoryFromSsh(input: {
       const ssh = spawn("ssh", sshArgs, {
         stdio: ["ignore", "pipe", "pipe"],
       });
-      const tar = spawn("tar", ["-xf", "-", "-C", stagingDir], {
+      const tar = spawn("tar", [input.exactEntries ? "-xpf" : "-xf", "-", "-C", stagingDir], {
         stdio: ["pipe", "ignore", "pipe"],
         env: tarSpawnEnv(),
       });
@@ -1776,8 +1788,14 @@ export async function syncDirectoryFromSsh(input: {
     });
     await progress?.finish();
 
+    const unpackStartedAt = Date.now();
     await clearLocalDirectory(input.localDir, input.preserveLocalEntries, input.preserveLocalNamesAtAnyDepth, input.preserveLocalPaths);
     await copyDirectoryContents(stagingDir, input.localDir);
+    if (input.reportUnpackTime) {
+      await input.onProgress?.(
+        `[pilibala] Unpacked ${input.progressLabel ?? "directory"} from ssh in ${formatElapsedSeconds(unpackStartedAt)}\n`,
+      );
+    }
   } catch (error) {
     await progress?.fail();
     throw error;
@@ -1924,6 +1942,112 @@ export async function restoreWorkspaceFromSshExecution(input: {
   });
 }
 
+function formatElapsedSeconds(startedAt: number): string {
+  return `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+}
+
+interface SshWorkspaceCheckpoint {
+  snapshot: DirectorySnapshot;
+  payloadDir: string;
+}
+
+const SSH_CHECKPOINT_PROBE =
+  `node --input-type=module -e ${shellQuote("import {DatabaseSync} from 'node:sqlite'; new DatabaseSync(':memory:').close()")}`;
+const SSH_CHECKPOINT_ROOT_PATTERN = /^\/[^\n]*\/pilibala-ssh-checkpoint\.[A-Za-z0-9]+$/;
+const SSH_CHECKPOINT_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * Captures the remote workspace as a sparse checkpoint: the remote helper
+ * (shared with the sandbox path) walks `remoteDir`, writes a manifest of every
+ * entry and copies only entries that differ from `baseline` into a payload.
+ * Returns null, after logging why, when the remote cannot produce or deliver a
+ * valid checkpoint, so the caller falls back to a full restore. Nothing is
+ * written to the local workspace here.
+ */
+async function captureSshWorkspaceCheckpoint(input: {
+  spec: SshRemoteExecutionSpec;
+  remoteDir: string;
+  baseline: DirectorySnapshot;
+  localTempDir: string;
+  onProgress?: RuntimeProgressSink;
+  progressLabel: string;
+}): Promise<SshWorkspaceCheckpoint | null> {
+  const startedAt = Date.now();
+  let remoteRoot: string | null = null;
+  let snapshot: DirectorySnapshot | null = null;
+  try {
+    try {
+      await runSshCommand(input.spec, SSH_CHECKPOINT_PROBE, { timeoutMs: 15_000, maxBuffer: 64 * 1024 });
+    } catch {
+      await input.onProgress?.(
+        `[pilibala] Restore checkpoint for ${input.progressLabel} from ssh unavailable (remote node lacks node:sqlite); restoring the full tree\n`,
+      );
+      return null;
+    }
+    const inputDir = path.join(input.localTempDir, "checkpoint-in");
+    const outputDir = path.join(input.localTempDir, "checkpoint-out");
+    await fs.mkdir(inputDir, { recursive: true });
+    await writeCheckpointBaseline(input.baseline, path.join(inputDir, "baseline.sqlite"));
+    await fs.writeFile(path.join(inputDir, "checkpoint.mjs"), workspaceCheckpointScript());
+
+    const created = await runSshCommand(
+      input.spec,
+      `umask 077; mktemp -d "\${TMPDIR:-/tmp}/pilibala-ssh-checkpoint.XXXXXXXXXX"`,
+      { timeoutMs: 15_000, maxBuffer: 16 * 1024 },
+    );
+    const candidate = created.stdout.trim();
+    if (!SSH_CHECKPOINT_ROOT_PATTERN.test(candidate)) throw new Error("SSH checkpoint directory unavailable");
+    remoteRoot = candidate;
+    const remoteInput = path.posix.join(remoteRoot, "in");
+    const remoteOutput = path.posix.join(remoteRoot, "out");
+    await syncDirectoryToSsh({ spec: input.spec, localDir: inputDir, remoteDir: remoteInput });
+    await runSshCommand(
+      input.spec,
+      [
+        "node",
+        path.posix.join(remoteInput, "checkpoint.mjs"),
+        input.remoteDir,
+        path.posix.join(remoteInput, "baseline.sqlite"),
+        remoteOutput,
+        JSON.stringify(input.baseline.exclude),
+      ].map(shellQuote).join(" "),
+      { timeoutMs: SSH_CHECKPOINT_TIMEOUT_MS, maxBuffer: 256 * 1024 },
+    );
+    await syncDirectoryFromSsh({
+      spec: input.spec,
+      remoteDir: remoteOutput,
+      localDir: outputDir,
+      exactEntries: true,
+      onProgress: input.onProgress,
+      progressLabel: `${input.progressLabel} checkpoint`,
+    });
+    snapshot = readCheckpointSnapshot(path.join(outputDir, "manifest.sqlite"), input.baseline);
+    const payloadDir = path.join(outputDir, "payload");
+    const metrics = await validateCheckpointPayload({ baseline: input.baseline, snapshot, payload: payloadDir });
+    await input.onProgress?.(
+      `[pilibala] Restore checkpoint for ${input.progressLabel} from ssh: ${metrics.changedFiles ?? 0} changed files, ` +
+        `${((metrics.payloadBytes ?? 0) / (1024 * 1024)).toFixed(2)} MB payload ` +
+        `(${metrics.scannedEntries ?? 0} entries compared in ${formatElapsedSeconds(startedAt)})\n`,
+    );
+    const result = { snapshot, payloadDir };
+    snapshot = null;
+    return result;
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 240);
+    await input.onProgress?.(
+      `[pilibala] Restore checkpoint for ${input.progressLabel} from ssh failed (${reason}); restoring the full tree\n`,
+    );
+    await fs.rm(path.join(input.localTempDir, "checkpoint-out"), { recursive: true, force: true }).catch(() => undefined);
+    return null;
+  } finally {
+    await disposeDirectorySnapshot(snapshot).catch(() => undefined);
+    await fs.rm(path.join(input.localTempDir, "checkpoint-in"), { recursive: true, force: true }).catch(() => undefined);
+    if (remoteRoot) {
+      await runSshCommand(input.spec, `rm -rf -- ${shellQuote(remoteRoot)}`, { timeoutMs: 60_000 }).catch(() => undefined);
+    }
+  }
+}
+
 async function restoreWorkspaceRootFromSsh(input: {
   spec: SshRemoteExecutionSpec;
   localDir: string;
@@ -1940,6 +2064,7 @@ async function restoreWorkspaceRootFromSsh(input: {
     const importedRef = input.restoreGitHistory
       ? `refs/pilibala/ssh-sync/imported/${randomUUID()}`
       : null;
+    let checkpoint: SshWorkspaceCheckpoint | null = null;
     try {
       const importedHead = input.restoreGitHistory
         ? await exportGitWorkspaceFromSsh({
@@ -1951,17 +2076,34 @@ async function restoreWorkspaceRootFromSsh(input: {
           onProgress: input.onProgress,
         })
         : null;
-      await syncDirectoryFromSsh({
+      // Download only what changed since upload (AMB-579). The remote side
+      // compares its tree with the upload baseline and packs the changed
+      // entries; deletions follow from the manifest. A full tar remains the
+      // fallback when the remote cannot run the checkpoint helper.
+      checkpoint = await captureSshWorkspaceCheckpoint({
         spec: input.spec,
         remoteDir,
-        localDir: stagingDir,
-        exclude: input.baselineSnapshot.exclude,
+        baseline: input.baselineSnapshot,
+        localTempDir: stagingDir,
         onProgress: input.onProgress,
         progressLabel: input.progressLabel,
       });
+      if (!checkpoint) {
+        await syncDirectoryFromSsh({
+          spec: input.spec,
+          remoteDir,
+          localDir: stagingDir,
+          exclude: input.baselineSnapshot.exclude,
+          onProgress: input.onProgress,
+          progressLabel: input.progressLabel,
+          reportUnpackTime: true,
+        });
+      }
+      const mergeStartedAt = Date.now();
       await mergeDirectoryWithBaseline({
         baseline: input.baselineSnapshot,
-        sourceDir: stagingDir,
+        sourceDir: checkpoint?.payloadDir ?? stagingDir,
+        ...(checkpoint ? { snapshots: { source: checkpoint.snapshot } } : {}),
         targetDir: input.localDir,
         // Git history advances via integrateImportedGitHead; the working tree
         // still comes from the remote file snapshot so dirty remote edits win.
@@ -1981,7 +2123,11 @@ async function restoreWorkspaceRootFromSsh(input: {
           }
           : undefined,
       });
+      await input.onProgress?.(
+        `[pilibala] Merged ${input.progressLabel} from ssh into the local workspace in ${formatElapsedSeconds(mergeStartedAt)}\n`,
+      );
     } finally {
+      await disposeDirectorySnapshot(checkpoint?.snapshot ?? null).catch(() => undefined);
       if (importedRef) {
         await runLocalGit(input.localDir, ["update-ref", "-d", importedRef], {
           timeout: 10_000,

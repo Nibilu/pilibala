@@ -1295,6 +1295,100 @@ describe("ssh env-lab fixture", () => {
     expect(await git(localRepo, ["diff", "--cached", "--name-status"])).toBe("");
   }, SSH_FIXTURE_TEST_TIMEOUT_MS);
 
+  it("restores an unchanged workspace with no checkpoint payload (AMB-579)", async () => {
+    const rootDir = await createFixtureRootDir();
+    const statePath = path.join(rootDir, "state.json");
+    const localRepo = path.join(rootDir, "local-workspace");
+
+    await mkdir(path.join(localRepo, "nested"), { recursive: true });
+    await git(localRepo, ["init"]);
+    await git(localRepo, ["checkout", "-b", "main"]);
+    await git(localRepo, ["config", "user.name", "Pilibala Test"]);
+    await git(localRepo, ["config", "user.email", "test@pilibala.dev"]);
+    await writeFile(path.join(localRepo, "tracked.txt"), "base\n", "utf8");
+    await writeFile(path.join(localRepo, "nested", "big.bin"), Buffer.alloc(512 * 1024, 3));
+    await git(localRepo, ["add", "."]);
+    await git(localRepo, ["commit", "-m", "initial"]);
+    await writeFile(path.join(localRepo, "untracked.txt"), "local only\n", "utf8");
+
+    const started = await startSshEnvLabFixtureOrSkip(statePath, "SSH sparse restore (unchanged) test");
+    if (!started) return;
+    const config = await buildSshEnvLabFixtureConfig(started);
+    const spec = { ...config, remoteCwd: started.workspaceDir } as const;
+
+    const prepared = await prepareRemoteManagedRuntime({
+      spec,
+      runId: "run-unchanged",
+      adapterKey: "test-adapter",
+      workspaceLocalDir: localRepo,
+    });
+    const lines: string[] = [];
+    await prepared.restoreWorkspace((line) => { lines.push(line); });
+
+    const checkpoint = lines.find((line) => line.includes("[pilibala] Restore checkpoint for workspace from ssh:"));
+    expect(checkpoint, lines.join("\n")).toBeDefined();
+    expect(checkpoint).toContain(": 0 changed files, 0.00 MB payload");
+    // Nothing but the checkpoint manifest crosses the wire: no full workspace tar.
+    expect(lines.some((line) => /Restoring workspace from ssh:/.test(line)), lines.join("\n")).toBe(false);
+    // The tail phase is timed in the run log.
+    expect(lines.some((line) => /\[pilibala\] Merged workspace from ssh into the local workspace in \d+\.\ds\n?$/.test(line)), lines.join("\n")).toBe(true);
+    await expect(readFile(path.join(localRepo, "tracked.txt"), "utf8")).resolves.toBe("base\n");
+    await expect(readFile(path.join(localRepo, "untracked.txt"), "utf8")).resolves.toBe("local only\n");
+    await expect(readFile(path.join(localRepo, "nested", "big.bin"))).resolves.toEqual(Buffer.alloc(512 * 1024, 3));
+    expect(await git(localRepo, ["status", "--short"])).toBe("?? untracked.txt");
+  }, SSH_FIXTURE_TEST_TIMEOUT_MS);
+
+  it("round-trips changed, added, deleted and re-moded files through a sparse SSH restore (AMB-579)", async () => {
+    const rootDir = await createFixtureRootDir();
+    const statePath = path.join(rootDir, "state.json");
+    const localRepo = path.join(rootDir, "local-workspace");
+
+    await mkdir(path.join(localRepo, "gone-dir"), { recursive: true });
+    await git(localRepo, ["init"]);
+    await git(localRepo, ["checkout", "-b", "main"]);
+    await git(localRepo, ["config", "user.name", "Pilibala Test"]);
+    await git(localRepo, ["config", "user.email", "test@pilibala.dev"]);
+    await writeFile(path.join(localRepo, "changed.txt"), "before\n", "utf8");
+    await writeFile(path.join(localRepo, "deleted.txt"), "delete me\n", "utf8");
+    await writeFile(path.join(localRepo, "kept.txt"), "kept\n", "utf8");
+    await writeFile(path.join(localRepo, "script.sh"), "#!/bin/sh\necho hi\n", "utf8");
+    await writeFile(path.join(localRepo, "gone-dir", "inner.txt"), "inner\n", "utf8");
+    await git(localRepo, ["add", "."]);
+    await git(localRepo, ["commit", "-m", "initial"]);
+    await writeFile(path.join(localRepo, "untracked-deleted.txt"), "untracked\n", "utf8");
+
+    const started = await startSshEnvLabFixtureOrSkip(statePath, "SSH sparse restore (changes) test");
+    if (!started) return;
+    const config = await buildSshEnvLabFixtureConfig(started);
+    const spec = { ...config, remoteCwd: started.workspaceDir } as const;
+
+    const prepared = await prepareRemoteManagedRuntime({
+      spec,
+      runId: "run-changes",
+      adapterKey: "test-adapter",
+      workspaceLocalDir: localRepo,
+    });
+    await runSshCommand(
+      config,
+      `cd ${JSON.stringify(prepared.workspaceRemoteDir)} && printf "after\\n" > changed.txt && rm deleted.txt untracked-deleted.txt && rm -r gone-dir && mkdir -p added/deep && printf "new\\n" > added/deep/file.txt && chmod 755 script.sh`,
+      { timeoutMs: 30_000, maxBuffer: 256 * 1024 },
+    );
+
+    const lines: string[] = [];
+    await prepared.restoreWorkspace((line) => { lines.push(line); });
+
+    const checkpoint = lines.find((line) => line.includes("[pilibala] Restore checkpoint for workspace from ssh:"));
+    expect(checkpoint, lines.join("\n")).toBeDefined();
+    expect(checkpoint).toContain(": 3 changed files,");
+    await expect(readFile(path.join(localRepo, "changed.txt"), "utf8")).resolves.toBe("after\n");
+    await expect(readFile(path.join(localRepo, "added", "deep", "file.txt"), "utf8")).resolves.toBe("new\n");
+    await expect(readFile(path.join(localRepo, "kept.txt"), "utf8")).resolves.toBe("kept\n");
+    await expect(stat(path.join(localRepo, "deleted.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(path.join(localRepo, "untracked-deleted.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(path.join(localRepo, "gone-dir"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await stat(path.join(localRepo, "script.sh"))).mode & 0o777).toBe(0o755);
+  }, SSH_FIXTURE_TEST_TIMEOUT_MS);
+
   it("propagates remote commits to the local worktree with no git remote configured (no-remote-git contract)", async () => {
     // Locks in the architectural contract documented in
     // packages/adapter-utils/README.md and packages/adapters/AUTHORING.md:
