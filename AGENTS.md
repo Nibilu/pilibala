@@ -9,7 +9,6 @@ The invariants and rules below record what has been decided so far. If you think
 
 Pilibala is a control plane for AI-agent companies.
 The current implementation target is V1 and is defined in `doc/SPEC-implementation.md`.
-Pilibala is a control plane for AI-agent companies.
 The code and its tests are the source of truth for current behavior.
 The focused docs under `doc/` are background. They can be out of date, so do not treat them as requirements when they disagree with the code or with the task.
 
@@ -66,7 +65,6 @@ names, and verbs. Do not keep growing the main file: new material lands in
 `references/` and gets a map entry, and cross-references inside moved sections
 are repointed for their new depth (`references/x.md` → `x.md`,
 `scripts/` → `../scripts/`). Existing example: `skills/pilibala/SKILL.md`.
-See [`rules/README.md`](rules/README.md) for rule authoring and Greptile setup.
 You do not need to read the rule bodies before every change. List the headers to
 see which rules exist and what each one asks for:
 
@@ -166,14 +164,14 @@ services") owns the service-side runtime contract.
    policy must not require a Core code change. See
    [harness availability](doc/harness-availability.md) for an example contract.
 
-5. Keep repo plan docs dated and centralized.
-When you are creating a plan file in the repository itself, new plan documents belong in `doc/plans/` and should use `YYYY-MM-DD-slug.md` filenames. This does not replace Pilibala issue planning: if a Pilibala issue asks for a plan, update the issue `plan` document per the `pilibala` skill instead of creating a repo markdown file.
+6. **Keep repo plan docs dated and centralized.**
+   When you are creating a plan file in the repository itself, new plan documents belong in `doc/plans/` and should use `YYYY-MM-DD-slug.md` filenames. This does not replace Pilibala issue planning: if a Pilibala issue asks for a plan, update the issue `plan` document per the `pilibala` skill instead of creating a repo markdown file.
 
-6. Attach inspectable generated artifacts.
-When your task produces a user-inspectable deliverable file, follow the Pilibala skill's "Generated Artifacts and Work Products" workflow before final disposition. In this repo, prefer the self-contained skill helper at `skills/pilibala/scripts/pilibala-upload-artifact.sh` so the file is available through the Pilibala API, create/update an artifact work product when the file is the deliverable, link the uploaded artifact in the final issue comment, and then set status. Do not rely on local filesystem paths as the only access path. If an important file intentionally remains workspace-only, create/update a work product with `metadata.resourceRef.kind: "workspace_file"` and a workspace-relative path, then name that work product and path in the final comment. Treat browse/search as a fallback for recovering workspace files, not the preferred deliverable path. See `doc/AGENT-ARTIFACTS.md` for details and `.mp4`/`.webm` examples.
+7. **Attach inspectable generated artifacts.**
+   When your task produces a user-inspectable deliverable file, follow the Pilibala skill's "Generated Artifacts and Work Products" workflow before final disposition. In this repo, prefer the self-contained skill helper at `skills/pilibala/scripts/pilibala-upload-artifact.sh` so the file is available through the Pilibala API, create/update an artifact work product when the file is the deliverable, link the uploaded artifact in the final issue comment, and then set status. Do not rely on local filesystem paths as the only access path. If an important file intentionally remains workspace-only, create/update a work product with `metadata.resourceRef.kind: "workspace_file"` and a workspace-relative path, then name that work product and path in the final comment. Treat browse/search as a fallback for recovering workspace files, not the preferred deliverable path. See `doc/AGENT-ARTIFACTS.md` for details and `.mp4`/`.webm` examples.
 
-7. Name the three data paths correctly.
-This repo has three separate data paths. Do not confuse them. Match a change to a path by its file path, not by the word "observability" or "telemetry" alone.
+8. **Name the three data paths correctly.**
+   This repo has three separate data paths. Do not confuse them. Match a change to a path by its file path, not by the word "observability" or "telemetry" alone.
 
 - **Telemetry** is the Pilibala first-party event system. It is opt-out and it sends data to a Pilibala endpoint by default. Its paths are:
   - `packages/shared/src/telemetry/`
@@ -198,65 +196,46 @@ Apply a review level that matches the path:
 
 **Exclusion.** The word "observability" in a file such as `server/src/services/recovery-observability.ts` names a different concept. Apply this rule by path, not by word match.
 
-## 6. Database Change Workflow
-
-When changing data model:
-
-1. Edit `packages/db/src/schema/*.ts`
-2. Ensure new tables are exported from `packages/db/src/schema/index.ts`
-3. Generate migration:
-
-```sh
-pnpm db:generate
-```
-
-4. Validate compile:
-
-```sh
-pnpm -r typecheck
-```
-
-Notes:
-- `packages/db/drizzle.config.ts` reads compiled schema from `dist/schema/*.js`
-- `pnpm db:generate` compiles `packages/db` first
-
-## 7. Verification Before Hand-off
-
-[maps/feature-map/README.md](maps/feature-map/README.md) is an optional reference for user
-entry points, verification recipes, and coverage gaps. The map records coverage
-scope, not proof that a live journey passed.
-
-The sibling [agent access map](maps/agent-access-map/README.md) records APIs,
-agent entry points and permission boundaries using the same capability IDs.
-Follow [the feature-map scope rule](rules/feature-map-scope.mdc): additions require
-substantial new features. Routine fixes, polish, refactors, and test changes do
-not require map updates. Follow [the map contract](maps/README.md) for minimal
-corrections when existing entries become materially inaccurate, and run
-`node scripts/check-maps.mjs` after map edits.
-Its structural checks do not prove live behavior or authorization.
-
-Storybook has a downstream [feature catalog](maps/storybook-map/README.md).
-Use `maintain-storybook` for story/fixture drift and `review-storybook` for browser
-evidence. Keep the feature-map skills independent of this catalog. After story or recipe changes, update the affected source annotations or
-recipe and run `node scripts/storybook-catalog.mjs`. Indexes are generated and
-ignored; never commit aggregate catalogs, refresh review fingerprints, or append
-a shared review journal. Use Git diffs and keep review evidence in the PR or issue.
-Structural checks are not production acceptance.
-
-Prepare a new or updated worktree with `node scripts/agent-preflight.mjs` instead of running
-`pnpm install`, the Runner build and `build:rust` by hand. It skips unchanged
-steps and reuses other worktrees' Runner builds, debug binaries and third-party
-crates from a content-keyed cache in `~/.cache/pilibala/agent-build`. Do not
-share `CARGO_TARGET_DIR` between worktrees. See "Agent worktree preflight" in
-`doc/DEVELOPING.md`.
-
-Default local/agent verification path:
 ## 6. Database Changes
 
-Follow "Schema change workflow" in `doc/DATABASE.md`: edit the schema, run
-`pnpm db:generate`, then typecheck.
+Follow "Schema change workflow" in `doc/DATABASE.md`: edit
+`packages/db/src/schema/*.ts`, export new tables from
+`packages/db/src/schema/index.ts`, run `pnpm db:generate` (it compiles
+`packages/db` first, because `drizzle.config.ts` reads `dist/schema/*.js`), then
+typecheck.
 
 ## 7. Verification Before Hand-off
+
+### Execution rules (read before running any command)
+
+These rules exist because breaking them has cost whole runs 10–40 minutes
+(AMB-577). They apply to every agent, local or remote.
+
+- **Prepare a worktree only with `node scripts/agent-preflight.mjs`.** Never run
+  `pnpm install` (and never `pnpm install --force`), the Runner build, or
+  `build:rust` by hand in a task worktree. Preflight skips unchanged steps and
+  reuses Runner builds, debug binaries and crates from
+  `~/.cache/pilibala/agent-build`. Do not share `CARGO_TARGET_DIR` between
+  worktrees. See "Agent worktree preflight" in `doc/DEVELOPING.md`.
+- **Pass explicit test files to Vitest.** Vitest treats each positional argument
+  as a substring filter, so a directory or prefix such as
+  `src/__tests__/heartbeat` matches hundreds of files. List the exact
+  `*.test.ts` files, or use `pnpm verify`.
+- **Keep command output inspectable.** For any command that may print more than a
+  screen or run longer than a minute, redirect to a log file
+  (`> /tmp/<task>-<step>.log 2>&1; echo exit=$?`) and then read its tail. Do not
+  pipe test, build or typecheck output through `grep`/`head` in a way that can
+  hide the failure summary.
+- **Never rerun a timed-out command unchanged.** Read its log, then narrow the
+  scope (fewer files, one package) or raise the timeout once with a reason.
+- **Do not `sleep` to wait for a restart or deploy.** Poll a readiness check
+  (for example `/api/health`) with a bounded loop.
+- **Remote (SSH) runs copy the workspace.** The remote run directory is a copy
+  that is uploaded before and downloaded after every run. Do not create large
+  generated trees (`node_modules`, `target/`, `dist/`, caches) inside it, and run
+  heavy tests and builds where the host instructions say to run them.
+
+### Default verification path
 
 Run the smallest check that proves the change. The default local and agent path is:
 
@@ -326,7 +305,11 @@ map updates. When you do edit a map, follow
 After story or recipe changes, update the affected source annotations or recipe
 and run `node scripts/storybook-catalog.mjs`. Indexes are generated and ignored;
 never commit them. See the [Storybook feature catalog](maps/storybook-map/README.md)
-for the full workflow. Structural checks are not production acceptance.
+for the full workflow. Use `maintain-storybook` for story/fixture drift and
+`review-storybook` for browser evidence; keep the feature-map skills independent
+of this catalog. Never commit aggregate catalogs, refresh review fingerprints, or
+append a shared review journal; keep review evidence in the PR or issue.
+Structural checks are not production acceptance.
 
 ## 8. API and Auth
 
