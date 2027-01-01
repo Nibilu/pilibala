@@ -6112,6 +6112,9 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
     min-width: 0;
     gap: var(--collection-toolbar-gap);
   }
-  [data-canonical-toolbar="tasks"] .design-toolbar-actions { flex-wrap: nowrap; }
+  [data-canonical-toolbar="tasks"] .design-toolbar-actions {
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+  }
   [data-canonical-toolbar="tasks"] .design-new-task { min-width: 0; margin-inline-start: 0; }
 }
