@@ -221,6 +221,7 @@ These rules exist because breaking them has cost whole runs 10–40 minutes
   as a substring filter, so a directory or prefix such as
   `src/__tests__/heartbeat` matches hundreds of files. List the exact
   `*.test.ts` files, or use `pnpm verify`.
+- **Run Vitest through `node scripts/agent-test.mjs <file.test.ts> ...`.** It rejects directories and prefixes, switches to Node 24, logs to `/tmp/agent-test-<ts>.log`, stops after 540 s (`--timeout` up to 570) and prints the exit code and last 50 lines.
 - **Keep command output inspectable.** For any command that may print more than a
   screen or run longer than a minute, redirect to a log file
   (`> /tmp/<task>-<step>.log 2>&1; echo exit=$?`) and then read its tail. Do not
