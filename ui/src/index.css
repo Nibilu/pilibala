@@ -6126,7 +6126,9 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
     min-width: 0;
   }
   .design-task-list-panel .task-row-refreshed { padding-inline-start: 0; }
+  /* Preserve the disclosure track for leaf rows so the status icon and title
+     move together at every tree depth, without an extra gap after the icon. */
   .design-task-list-panel .task-row-refreshed [data-slot="task-row-leading-control"]:empty {
-    display: none;
+    visibility: hidden;
   }
 }
